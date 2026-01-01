@@ -779,7 +779,76 @@ def _build_parser() -> argparse.ArgumentParser:
     followups_extract_mode.add_argument("--apply", action="store_true")
     followups_extract.set_defaults(func=_followups_extract)
 
+    outcome_p = memory_subparsers.add_parser("outcome", help="離線工程結果匯入、重播與唯讀查詢")
+    outcome_sub = outcome_p.add_subparsers(dest="outcome_command", required=True)
+    outcome_import = outcome_sub.add_parser("import", help="驗證快照並匯入工程結果")
+    outcome_import.add_argument("--file", required=True)
+    outcome_import.add_argument("--sha256", required=True)
+    outcome_import.add_argument("--repo", required=True)
+    outcome_import.add_argument("--memory-root", required=True)
+    outcome_import.set_defaults(func=_outcome_import)
+    outcome_replay = outcome_sub.add_parser("replay", help="從同一摘要快照重播指定 ID 或行號區間")
+    outcome_replay.add_argument("--file", required=True)
+    outcome_replay.add_argument("--sha256", required=True)
+    outcome_replay.add_argument("--repo", required=True)
+    outcome_replay.add_argument("--memory-root", required=True)
+    replay_selector = outcome_replay.add_mutually_exclusive_group(required=True)
+    replay_selector.add_argument("--id")
+    replay_selector.add_argument("--from-line", type=int)
+    outcome_replay.add_argument("--to-line", type=int)
+    outcome_replay.set_defaults(func=_outcome_replay)
+    outcome_show = outcome_sub.add_parser("show", help="唯讀顯示工程結果 ledger")
+    outcome_show.add_argument("--memory-root", required=True)
+    outcome_show.add_argument("--repo")
+    outcome_show.set_defaults(func=_outcome_show)
+
     return parser
+
+
+def _outcome_store(args):
+    from paulsha_hippo.outcome_store import OutcomeStore
+    return OutcomeStore(args.memory_root)
+
+
+def _outcome_import(args):
+    try:
+        result = _outcome_store(args).import_file(args.file, expected_sha256=args.sha256, repo=args.repo)
+    except (OSError, ValueError, sqlite3.Error) as exc:
+        print(f"hippo outcome import: failed ({type(exc).__name__})", file=sys.stderr)
+        return 1
+    print(json.dumps(result, sort_keys=True))
+    return 0
+
+
+def _outcome_replay(args):
+    if args.id is not None and args.to_line is not None:
+        print("hippo outcome replay: --id cannot be combined with line bounds", file=sys.stderr)
+        return 2
+    if args.id is not None:
+        start = end = None
+    else:
+        start, end = args.from_line, args.to_line
+        if end is None:
+            print("hippo outcome replay: --to-line is required with --from-line", file=sys.stderr)
+            return 2
+    try:
+        result = _outcome_store(args).replay(args.file, expected_sha256=args.sha256, repo=args.repo, outcome_id=args.id, start_line=start, end_line=end)
+    except (OSError, ValueError, sqlite3.Error) as exc:
+        print(f"hippo outcome replay: failed ({type(exc).__name__})", file=sys.stderr)
+        return 1
+    print(json.dumps(result, sort_keys=True))
+    return 0
+
+
+def _outcome_show(args):
+    try:
+        from paulsha_hippo.outcome_store import OutcomeStore
+        result = OutcomeStore(args.memory_root, create=False).show(repo=args.repo)
+    except (OSError, sqlite3.Error) as exc:
+        print(f"hippo outcome show: failed ({type(exc).__name__})", file=sys.stderr)
+        return 1
+    print(json.dumps(result, sort_keys=True, ensure_ascii=False))
+    return 0
 
 
 def _dry_run_policy(args: argparse.Namespace) -> int:

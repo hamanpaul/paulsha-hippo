@@ -57,3 +57,7 @@ Repo policy 由 canonical `.project-policy.yml` 宣告，並 pin paulsha-convent
 ## 家族
 
 `paulshaclaw`（agent 框架）｜`paulsha-hippo`（本 repo，記憶基座）｜`paulsha-conventions`（policy 引擎）
+
+### 離線工程結果
+
+經授權的 cortex/engineering-outcome/v1 JSONL 可透過 hippo outcome import 匯入 Hippo 專用 ledger；replay 可按 ID 或行號區間冪等重播，show 唯讀列出來源、衝突、隔離與歷史。所有匯入要求獨立取得的檔案 SHA-256 和明確 repo。正式資料沒有強信任來源，歷史結果最多形成 partial 關聯；不會自動調整權重或生命週期。詳見 docs/outcome-binding.md。
