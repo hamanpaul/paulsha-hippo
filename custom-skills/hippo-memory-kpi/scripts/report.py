@@ -8,6 +8,8 @@ The script deliberately reads ledger/index state directly.  It never invokes
 from __future__ import annotations
 
 import argparse
+import hashlib
+import hmac
 import json
 import os
 import sys
@@ -50,46 +52,81 @@ def _diagnostics() -> dict[str, int]:
     }
 
 
-def _read_jsonl(path: Path, diagnostics: dict[str, int]) -> Iterable[dict[str, Any]]:
-    """Stream a JSONL ledger fail-soft without modifying it."""
+def _read_jsonl(path: Path, diagnostics: dict[str, int]) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+    """Parse one open-file snapshot while hashing exactly the bytes consumed."""
+    events: list[dict[str, Any]] = []
+    digest = hashlib.sha256()
+    private_digest = hashlib.sha256(b"hippo-adoption-ledger-v1\0")
+    byte_count = 0
     try:
         handle = path.open("rb")
     except FileNotFoundError:
         diagnostics["missing_file"] += 1
-        return
+        return [], None
     except OSError:
         diagnostics["io_error"] += 1
-        return
+        return [], None
     try:
-        while True:
+        try:
+            stat = os.fstat(handle.fileno())
+        except OSError:
+            diagnostics["io_error"] += 1
+            return [], None
+        while byte_count < stat.st_size:
             try:
-                raw = handle.readline()
+                raw = handle.readline(stat.st_size - byte_count)
             except OSError:
                 diagnostics["io_error"] += 1
-                return
-            if raw == b"":
-                return
-            try:
-                line = raw.decode("utf-8").strip()
-            except UnicodeDecodeError:
-                diagnostics["utf8_decode_error"] += 1
-                continue
-            if not line:
-                continue
-            try:
-                event = json.loads(line)
-            except json.JSONDecodeError:
-                diagnostics["json_decode_error"] += 1
-                continue
-            if not isinstance(event, dict):
-                diagnostics["non_object"] += 1
-                continue
-            yield event
+                return events, None
+            if not raw:
+                break
+            digest.update(raw)
+            private_digest.update(raw)
+            byte_count += len(raw)
+            _parse_jsonl_line(raw, diagnostics, events)
     finally:
         try:
             handle.close()
         except OSError:
-            pass
+            diagnostics["io_error"] += 1
+    return events, {
+        "sha256": digest.hexdigest(),
+        "bytes": byte_count,
+        "read_limit_bytes": stat.st_size,
+        "mtime_utc": datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat(),
+        "_private_digest": private_digest.digest(),
+    }
+
+
+def _parse_jsonl_line(raw: bytes, diagnostics: dict[str, int], events: list[dict[str, Any]]) -> None:
+    try:
+        line = raw.decode("utf-8").strip()
+    except UnicodeDecodeError:
+        diagnostics["utf8_decode_error"] += 1
+        return
+    if not line:
+        return
+    try:
+        event = json.loads(line)
+    except json.JSONDecodeError:
+        diagnostics["json_decode_error"] += 1
+        return
+    if not isinstance(event, dict):
+        diagnostics["non_object"] += 1
+        return
+    events.append(event)
+
+
+def _triple_outcome(key: tuple[str, str, str], reads: dict, applied: dict) -> str:
+    read_time = reads.get(key)
+    applied_times = applied.get(key, [])
+    if read_time is not None and any(read_time < stamp for stamp in applied_times):
+        return "strict"
+    if applied_times:
+        return "applied_without_read"
+    if read_time is not None:
+        return "read_unadopted"
+    return "no_attributed_read"
 
 
 def _parse_time(value: object) -> datetime | None:
@@ -396,26 +433,55 @@ def _usage_metrics(
     excluded: set[str],
     offered_diagnostics: dict[str, int],
     usage_diagnostics: dict[str, int],
+    adoption_diagnostics: bool = False,
+    snapshot_id: str = "",
+    private_alias_key: bytes = b"",
 ) -> dict[str, Any]:
     noise = {
         key for key, event in processing.items() if event.get("state") == "no-findings"
     }
     offer_times: dict[tuple[str, str, str], datetime] = {}
+    offer_versions: dict[tuple[str, str, str], str] = {}
+    invalid_offers_before = offered_diagnostics["invalid_timestamp"]
+    invalid_usage_before = usage_diagnostics["invalid_timestamp"]
+    projects: dict[tuple[str, str, str], set[str]] = defaultdict(set)
+    paths: dict[tuple[str, str, str], set[str]] = defaultdict(set)
+    work_types: dict[tuple[str, str, str], set[str]] = defaultdict(set)
+    before_window: set[tuple[str, str, str]] = set()
+    truncated: set[tuple[str, str, str]] = set()
+    excluded_rows = {"session": 0, "no_findings": 0}
     offered_notes: set[str] = set()
     offered_by_tool: dict[str, set[str]] = defaultdict(set)
     for event in offered_rows:
         stamp = _event_time(event, offered_diagnostics, "ts")
-        if not _in_window(stamp, start, now):
+        if stamp is None or stamp > now or (stamp < start and not adoption_diagnostics):
             continue
         session_key = _usage_session_key(event)
-        if not session_key or session_key in excluded or session_key in noise:
+        if not session_key:
+            continue
+        if session_key in excluded or session_key in noise:
+            if stamp >= start:
+                excluded_rows["session" if session_key in excluded else "no_findings"] += 1
             continue
         tool, session_id = session_key.split(":", 1)
         for slice_id in _offered_ids(event):
             key = (tool, session_id, slice_id)
+            if stamp < start:
+                before_window.add(key)
+                continue
+            if adoption_diagnostics:
+                for field, index in (("project", projects), ("work_type", work_types)):
+                    value = event.get(field)
+                    if isinstance(value, str) and value.strip() not in ("", "unknown", "_unknown"):
+                        index[key].add(value.strip())
+                path = event.get("record_path")
+                if path in ("hook", "manual_recall", "task_provider"):
+                    paths[key].add(path)
             prior = offer_times.get(key)
             if prior is None or stamp < prior:
                 offer_times[key] = stamp
+                version = event.get("schema_version", event.get("version"))
+                offer_versions[key] = str(version) if version not in (None, "") else "unknown"
             offered_notes.add(slice_id)
             offered_by_tool[tool].add(slice_id)
 
@@ -432,7 +498,10 @@ def _usage_metrics(
         if not _in_window(stamp, start, now):
             continue
         session_key = _usage_session_key(event)
-        if not session_key or session_key in excluded or session_key in noise:
+        if not session_key:
+            continue
+        if session_key in excluded or session_key in noise:
+            excluded_rows["session" if session_key in excluded else "no_findings"] += 1
             continue
         tool, session_id = session_key.split(":", 1)
         if event.get("kind") == "applied":
@@ -456,6 +525,8 @@ def _usage_metrics(
             viewed_notes.add(slice_id)
             viewed_by_tool[tool].add(slice_id)
         else:
+            if key in before_window:
+                truncated.add(key)
             direct_events += 1
             direct_notes.add(slice_id)
 
@@ -464,11 +535,15 @@ def _usage_metrics(
     loose_by_tool: dict[str, set[str]] = defaultdict(set)
     strict_by_tool: dict[str, set[str]] = defaultdict(set)
     invalid_applied = 0
+    applied_by_key: dict[tuple[str, str, str], list[datetime]] = defaultdict(list)
     for key, applied_time in applied_events:
         offer_time = offer_times.get(key)
         if offer_time is None or not offer_time < applied_time:
+            if key in before_window:
+                truncated.add(key)
             invalid_applied += 1
             continue
+        applied_by_key[key].append(applied_time)
         tool, _, slice_id = key
         loose_notes.add(slice_id)
         loose_by_tool[tool].add(slice_id)
@@ -495,7 +570,7 @@ def _usage_metrics(
         }
 
     denominator = len(offered_notes)
-    return {
+    result = {
         "offered_unique_notes": denominator,
         "viewed": _measure(len(viewed_notes), denominator),
         "strict_adopted": _measure(len(strict_notes), denominator),
@@ -507,6 +582,103 @@ def _usage_metrics(
         "invalid_applied_events": invalid_applied,
         "by_tool": by_tool,
     }
+    if adoption_diagnostics:
+        # Select by the stable snapshot + triple hash first. Only keyed aliases leave this run.
+        def alias(value: str) -> str:
+            return hmac.new(private_alias_key, value.encode("utf-8"), hashlib.sha256).hexdigest()
+
+        def stratum(values: set[str], *, public: bool = False) -> str:
+            if not values:
+                return "unknown"
+            if len(values) > 1:
+                return "multiple"
+            value = next(iter(values))
+            return value if public or (len(value) <= 64 and all(c.isalnum() or c in "-_." for c in value)) else alias(value)
+
+        buckets = dict.fromkeys(("strict", "applied_without_read", "read_unadopted", "no_attributed_read"), 0)
+        unique_by_bucket: dict[str, set[str]] = defaultdict(set)
+        version_counts: dict[str, int] = defaultdict(int)
+        loose_refs: list[tuple[str, str]] = []
+        sample_groups: dict[tuple[str, str, str], list[tuple[str, str]]] = defaultdict(list)
+        strata_counts: dict[tuple[str, ...], int] = defaultdict(int)
+        for key in offer_times:
+            tool, _, slice_id = key
+            outcome = _triple_outcome(key, attributed_reads, applied_by_key)
+            buckets[outcome] += 1
+            unique_by_bucket[outcome].add(slice_id)
+            digest = hashlib.sha256(json.dumps(
+                [snapshot_id, *key], ensure_ascii=False, separators=(",", ":"),
+            ).encode("utf-8")).hexdigest()
+            protected_ref = alias(digest)
+            if outcome == "applied_without_read":
+                loose_refs.append((tool, protected_ref))
+            project = stratum(projects.get(key, set()))
+            work = stratum(work_types.get(key, set()))
+            path = stratum(paths.get(key, set()), public=True)
+            version = stratum({offer_versions[key]})
+            version_counts[version] += 1
+            strata_counts[(tool, project, work, version, path, outcome)] += 1
+            # Population per tool x project x outcome, irrespective of optional metadata.
+            sample_groups[(tool, project, outcome)].append((digest, protected_ref))
+        invalid_offers = offered_diagnostics["invalid_timestamp"] - invalid_offers_before
+        invalid_usage = usage_diagnostics["invalid_timestamp"] - invalid_usage_before
+        result["adoption_diagnostics"] = {
+            "schema_version": "hippo-memory-adoption-diagnostics/v1",
+            "eligible_triples": len(offer_times),
+            "buckets": buckets,
+            "unique_slices": {
+                name: len(unique_by_bucket[name]) for name in buckets
+            },
+            "strict_rate_pct": round(
+                buckets["strict"] * 100 / len(offer_times), 2
+            ) if offer_times else None,
+            "coverage_by_tool": {
+                tool: by_tool[tool]["attribution_coverage"] for tool in sorted(by_tool)
+            },
+            "record_versions": dict(sorted(version_counts.items())),
+            "error_counts": {
+                "invalid_applied_events": invalid_applied,
+                "direct_read_events": direct_events,
+                "invalid_offer_timestamps": invalid_offers,
+                "invalid_usage_timestamps": invalid_usage,
+            },
+            "snapshot_id": snapshot_id,
+            "loose_not_strict_triples": [
+                {"triple_ref": ref, "tool": tool}
+                for tool, ref in sorted(loose_refs, key=lambda item: item[1])
+            ],
+            "fixed_samples": {
+                f"{tool}:{project}:{outcome}": {
+                    "population": len(refs),
+                    "sampled": min(20, len(refs)),
+                    "triple_refs": sorted(ref for _, ref in sorted(refs)[:20]),
+                    "evidence_reviewed": 0,
+                    "without_evidence": min(20, len(refs)),
+                }
+                for (tool, project, outcome), refs in sorted(sample_groups.items())
+            },
+            "strata": [
+                {"tool": tool, "project": project, "work_type": work, "record_version": version,
+                 "record_path": path, "outcome": outcome, "count": count}
+                for (tool, project, work, version, path, outcome), count in sorted(strata_counts.items())
+            ],
+            "excluded_rows": excluded_rows,
+            "read_hook_coverage": {tool: by_tool[tool]["attribution_coverage"] for tool in sorted(by_tool)},
+            "codex_observation_lower_bound": "codex" in by_tool,
+            "triple_diagnostics": {
+                "direct_reads": direct_events,
+                "applied_without_offer": sum(1 for key, _ in applied_events if key not in offer_times),
+                "timestamp_anomalies": invalid_offers + invalid_usage,
+                "multi_project_keys": sum(len(v) > 1 for v in projects.values()) if projects else None,
+                "cross_window_truncated": len(truncated) if offered_rows and usage_rows else None,
+            },
+            "limitations": [
+                "unknown indicates absent evidence; no sample cause inferred",
+                "truncation counts in-window use with a pre-window offer and no preceding in-window offer",
+                "triple references are deterministic snapshot-scoped keyed digests reproducible across runs and windows for the same frozen ledger snapshot; raw content, paths, session identifiers, and the in-memory private key are not exposed",
+            ],
+        }
+    return result
 
 
 def _followups_metrics(root: Path, *, start: datetime, now: datetime) -> dict[str, int]:
@@ -542,13 +714,39 @@ def build_report(
     now: datetime,
     days: list[int],
     excluded_sessions: set[str],
+    adoption_diagnostics: bool = False,
 ) -> dict[str, Any]:
     ledger_root = root / "runtime" / "ledger"
     diagnostics = {name: _diagnostics() for name in LEDGERS}
-    rows = {
-        name: list(_read_jsonl(ledger_root / name, diagnostics[name]))
-        for name in LEDGERS
-    }
+    parsed = {name: _read_jsonl(ledger_root / name, diagnostics[name]) for name in LEDGERS}
+    rows = {name: data[0] for name, data in parsed.items()}
+    input_manifest = {}
+    snapshot_id = ""
+    private_alias_key = b""
+    if adoption_diagnostics:
+        private_hasher = hashlib.sha256(b"hippo-adoption-alias-key-v1\0")
+        for name in LEDGERS:
+            snapshot = parsed[name][1]
+            private_hasher.update(name.encode("utf-8") + b"\0")
+            private_hasher.update((snapshot or {}).get("bytes", 0).to_bytes(8, "big"))
+            private_hasher.update((snapshot or {}).get("_private_digest", hashlib.sha256(b"hippo-adoption-ledger-v1\0").digest()))
+            excluded_keys = [
+                key for event in rows[name]
+                if (key := _usage_session_key(event) or _session_key(event)) in excluded_sessions
+            ]
+            stats = diagnostics[name]
+            input_manifest[name] = {
+                **({key: value for key, value in snapshot.items() if not key.startswith("_")} if snapshot else {"sha256": None, "bytes": 0, "read_limit_bytes": 0, "mtime_utc": None}),
+                "parse_failures": stats["json_decode_error"] + stats["utf8_decode_error"] + stats["non_object"],
+                "excluded_sessions": len(set(excluded_keys)),
+                "excluded_rows": len(excluded_keys),
+                "errors": dict(stats),
+            }
+        snapshot_id = hashlib.sha256(json.dumps(
+            [(name, data["sha256"], data["bytes"]) for name, data in sorted(input_manifest.items())],
+            ensure_ascii=False, separators=(",", ":"),
+        ).encode("utf-8")).hexdigest()
+        private_alias_key = private_hasher.digest()
     processing = _fold_processing(
         rows["processing.jsonl"], now, diagnostics["processing.jsonl"]
     )
@@ -601,6 +799,9 @@ def build_report(
                 excluded=excluded_sessions,
                 offered_diagnostics=diagnostics["offered.jsonl"],
                 usage_diagnostics=diagnostics["memory_usage.jsonl"],
+                adoption_diagnostics=adoption_diagnostics,
+                snapshot_id=snapshot_id,
+                private_alias_key=private_alias_key,
             ),
             "followups": _followups_metrics(root, start=start, now=now),
         }
@@ -624,6 +825,20 @@ def build_report(
             "cortex_source_material": "neither-offer-nor-read",
         },
         "diagnostics": diagnostics,
+        **({"adoption_input_manifest": {
+            "inputs": input_manifest,
+            "commit": identity.get("build_commit", "unknown"),
+            "config_summary": {
+                "days": list(dict.fromkeys(days)),
+                "timezone": "UTC",
+                "excluded_session_count": len(excluded_sessions),
+                "summary_sha256": hashlib.sha256(json.dumps(
+                    {"days": list(dict.fromkeys(days)), "timezone": "UTC",
+                     "excluded_session_count": len(excluded_sessions)}, sort_keys=True,
+                    separators=(",", ":"),
+                ).encode()).hexdigest(),
+            },
+        }} if adoption_diagnostics else {}),
     }
 
 
@@ -710,6 +925,17 @@ def render_markdown(report: dict[str, Any]) -> str:
     exclusions = ", ".join(report["excluded_sessions"]) or "(none)"
     lines.append(f"- 排除目前稽核 session：`{exclusions}`。")
 
+    if "adoption_input_manifest" in report:
+        lines.extend(["", "## Adoption diagnostics", ""])
+        for key, payload in windows.items():
+            diag = payload["usage"].get("adoption_diagnostics")
+            if not diag:
+                continue
+            lines.append(f"- {key}: eligible triples={diag['eligible_triples']}; " + ", ".join(
+                f"{bucket}={count}" for bucket, count in diag["buckets"].items()
+            ))
+        lines.append("- Triple references are deterministic snapshot-scoped keyed digests reproducible across runs and windows for the same frozen ledger snapshot; raw content, paths, session identifiers, and the in-memory private key are not shown.")
+
     diagnostic_lines: list[str] = []
     for ledger_name, counters in report["diagnostics"].items():
         nonzero = [f"{name}={count}" for name, count in counters.items() if count]
@@ -765,6 +991,8 @@ def _parser() -> argparse.ArgumentParser:
         help="logical tool:session-id to exclude; repeatable",
     )
     parser.add_argument("--format", choices=("json", "markdown"), default="markdown")
+    parser.add_argument("--adoption-diagnostics", action="store_true",
+                        help="include privacy-preserving triple-level adoption diagnostics")
     return parser
 
 
@@ -788,6 +1016,7 @@ def main(argv: list[str] | None = None) -> int:
         now=now,
         days=days,
         excluded_sessions=set(args.exclude_session),
+        adoption_diagnostics=args.adoption_diagnostics,
     )
     if args.format == "json":
         print(json.dumps(report, ensure_ascii=False, sort_keys=True))

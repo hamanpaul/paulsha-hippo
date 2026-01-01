@@ -287,6 +287,211 @@ def test_report_is_read_only_and_surfaces_bounded_parse_diagnostics(tmp_path):
     assert report["windows"]["30d"]["usage"]["viewed"]["rate_pct"] == 75.0
 
 
+def test_strict_funnel_partitions_triples_without_cross_tool_or_session_join(tmp_path):
+    """三元組互斥分桶；slice 跨工具、session 時不能拼成成功。"""
+    root = tmp_path
+    # A: strict; B: applied before read; C: read only; D: applied without read;
+    # E: duplicate and out-of-order rows; G: same-second read/application;
+    # F: no-findings offer (excluded).
+    offered = [
+        {"ts": "2026-08-17T10:00:00Z", "tool": "claude-code", "session_id": "a", "offered": ["A", "B", "C", "D", "E", "G"]},
+        {"ts": "2026-08-17T10:00:00Z", "tool": "copilot-cli", "session_id": "b", "offered": ["A"]},
+        {"ts": "2026-08-17T10:00:00Z", "tool": "claude-code", "session_id": "noise", "offered": ["F"]},
+    ]
+    usage = [
+        {"ts": "2026-08-17T10:03:00Z", "tool": "claude-code", "session_id": "a", "slice_id": "A", "kind": "applied"},
+        {"ts": "2026-08-17T10:02:00Z", "tool": "claude-code", "session_id": "a", "sl_id": "A", "source": "read"},
+        {"ts": "2026-08-17T10:01:00Z", "tool": "claude-code", "session_id": "a", "sl_id": "A", "source": "read"},
+        {"ts": "2026-08-17T10:02:00Z", "tool": "claude-code", "session_id": "a", "slice_id": "B", "kind": "applied"},
+        {"ts": "2026-08-17T10:03:00Z", "tool": "claude-code", "session_id": "a", "sl_id": "B", "source": "read"},
+        {"ts": "2026-08-17T10:04:00Z", "tool": "claude-code", "session_id": "a", "sl_id": "C", "source": "read"},
+        {"ts": "2026-08-17T10:03:00Z", "tool": "claude-code", "session_id": "a", "slice_id": "D", "kind": "applied"},
+        {"ts": "2026-08-17T10:03:00Z", "tool": "claude-code", "session_id": "a", "slice_id": "E", "kind": "applied"},
+        {"ts": "2026-08-17T10:02:00Z", "tool": "claude-code", "session_id": "a", "slice_id": "E", "kind": "applied"},
+        {"ts": "2026-08-17T10:01:00Z", "tool": "claude-code", "session_id": "a", "sl_id": "E", "source": "read"},
+        {"ts": "2026-08-17T10:01:00Z", "tool": "claude-code", "session_id": "a", "sl_id": "G", "source": "read"},
+        {"ts": "2026-08-17T10:01:00Z", "tool": "claude-code", "session_id": "a", "slice_id": "G", "kind": "applied"},
+        {"ts": "2026-08-17T10:02:00Z", "tool": "claude-code", "session_id": "noise", "slice_id": "F", "kind": "applied"},
+    ]
+    _write_jsonl(root, "offered.jsonl", offered)
+    _write_jsonl(root, "memory_usage.jsonl", usage)
+    _write_jsonl(root, "processing.jsonl", [
+        {"ts": "2026-08-17T10:00:00Z", "session_key": "claude-code:noise", "state": "no-findings"},
+    ])
+
+    completed = subprocess.run(
+        [sys.executable, str(REPORT_SCRIPT), "--memory-root", str(root), "--now", NOW,
+         "--days", "7", "--format", "json", "--adoption-diagnostics"],
+        cwd=REPO_ROOT, text=True, capture_output=True, check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    report = json.loads(completed.stdout)
+    usage_report = report["windows"]["7d"]["usage"]
+    assert usage_report["strict_adopted"]["count"] == 2  # historical slice union
+    diagnostics = usage_report["adoption_diagnostics"]
+    assert diagnostics["eligible_triples"] == 7
+    assert diagnostics["buckets"] == {
+        "strict": 2, "applied_without_read": 3, "read_unadopted": 1,
+        "no_attributed_read": 1,
+    }
+    assert sum(diagnostics["buckets"].values()) == diagnostics["eligible_triples"]
+    assert diagnostics["unique_slices"]["strict"] == 2
+    assert diagnostics["record_versions"] == {"unknown": 7}
+    assert len(diagnostics["snapshot_id"]) == 64
+    assert len(diagnostics["loose_not_strict_triples"]) == 3
+    assert diagnostics["fixed_samples"]["claude-code:unknown:applied_without_read"]["sampled"] == 3
+    assert diagnostics["fixed_samples"]["claude-code:unknown:applied_without_read"]["evidence_reviewed"] == 0
+    refs = [item["triple_ref"] for item in diagnostics["loose_not_strict_triples"]]
+    assert all(len(ref) == 64 for ref in refs)
+    assert not any("sl-" in ref for ref in refs)
+    assert all(x["project"] == "unknown" for x in diagnostics["strata"])
+    assert diagnostics["codex_observation_lower_bound"] is False
+    manifest = report["adoption_input_manifest"]["inputs"]
+    assert manifest["offered.jsonl"]["bytes"] > 0
+    assert manifest["offered.jsonl"]["read_limit_bytes"] == manifest["offered.jsonl"]["bytes"]
+    assert manifest["offered.jsonl"]["sha256"] == hashlib.sha256(
+        (tmp_path / "runtime/ledger/offered.jsonl").read_bytes()
+    ).hexdigest()
+    assert len(manifest["offered.jsonl"]["sha256"]) == 64
+    assert manifest["offered.jsonl"]["parse_failures"] == 0
+    assert report["adoption_input_manifest"]["commit"]
+    assert report["adoption_input_manifest"]["config_summary"]["timezone"] == "UTC"
+
+
+def test_adoption_diagnostics_empty_denominator_is_null(tmp_path):
+    completed = _run_report(tmp_path, "--format", "json", "--adoption-diagnostics")
+    assert completed.returncode == 0, completed.stderr
+    usage_report = json.loads(completed.stdout)["windows"]["7d"]["usage"]
+    assert usage_report["adoption_diagnostics"]["eligible_triples"] == 0
+    assert usage_report["adoption_diagnostics"]["strict_rate_pct"] is None
+
+
+def test_adoption_diagnostics_are_opt_in_and_default_report_stays_compatible(tmp_path):
+    _seed_memory_root(tmp_path)
+    default = _run_report(tmp_path, "--format", "json")
+    opted_in = _run_report(tmp_path, "--format", "json", "--adoption-diagnostics")
+    assert default.returncode == opted_in.returncode == 0, default.stderr + opted_in.stderr
+    report = json.loads(default.stdout)
+    opted_report = json.loads(opted_in.stdout)
+    usage = report["windows"]["7d"]["usage"]
+    assert report["windows"] == {
+        key: {**value, "usage": {k: v for k, v in value["usage"].items() if k != "adoption_diagnostics"}}
+        for key, value in opted_report["windows"].items()
+    }
+    assert "adoption_input_manifest" not in report
+    assert "adoption_input_manifest" in opted_report
+    assert "adoption_diagnostics" not in usage
+
+
+def test_adoption_diagnostics_manifest_handles_missing_and_malformed_rows(tmp_path):
+    _write_jsonl(tmp_path, "offered.jsonl", [], bad_line=True)
+    completed = _run_report(tmp_path, "--format", "json", "--adoption-diagnostics")
+    assert completed.returncode == 0, completed.stderr
+    report = json.loads(completed.stdout)
+    assert report["adoption_input_manifest"]["inputs"]["offered.jsonl"]["parse_failures"] == 1
+    assert report["adoption_input_manifest"]["inputs"]["import.jsonl"]["sha256"] is None
+
+
+def test_adoption_diagnostics_markdown_flag_is_safe(tmp_path):
+    _seed_memory_root(tmp_path)
+    completed = _run_report(tmp_path, "--format", "markdown", "--adoption-diagnostics")
+    assert completed.returncode == 0, completed.stderr
+    assert "Hippo memory KPI" in completed.stdout
+    assert "## Adoption diagnostics" in completed.stdout
+
+
+def test_adoption_diagnostics_samples_are_deterministic_and_capped(tmp_path):
+    offers = [{"ts": "2026-08-17T10:00:00Z", "tool": "claude-code", "session_id": "many",
+               "offered": [f"slice-{i:02d}" for i in range(25)]}]
+    usage = [{"ts": "2026-08-17T10:02:00Z", "tool": "claude-code", "session_id": "many",
+              "slice_id": f"slice-{i:02d}", "kind": "applied"} for i in range(25)]
+    _write_jsonl(tmp_path, "offered.jsonl", offers)
+    _write_jsonl(tmp_path, "memory_usage.jsonl", usage)
+    argv = ("--format", "json", "--adoption-diagnostics")
+    first = _run_report(tmp_path, *argv)
+    second = _run_report(tmp_path, *argv)
+    assert first.returncode == second.returncode == 0
+    diag = json.loads(first.stdout)["windows"]["7d"]["usage"]["adoption_diagnostics"]
+    again = json.loads(second.stdout)["windows"]["7d"]["usage"]["adoption_diagnostics"]
+    sample = diag["fixed_samples"]["claude-code:unknown:applied_without_read"]
+    assert sample["sampled"] == 20
+    assert sample["triple_refs"] == sorted(sample["triple_refs"])
+    assert all(len(ref) == 64 for ref in sample["triple_refs"])
+    repeated = again["fixed_samples"]["claude-code:unknown:applied_without_read"]["triple_refs"]
+    assert repeated == sample["triple_refs"]
+    serialized = json.dumps(json.loads(first.stdout))
+    assert "_private_digest" not in serialized
+    public_only_ref = hashlib.sha256(json.dumps(
+        [diag["snapshot_id"], "claude-code", "many", "slice-00"],
+        ensure_ascii=False, separators=(",", ":"),
+    ).encode()).hexdigest()
+    assert public_only_ref not in sample["triple_refs"]
+
+
+def test_adoption_diagnostics_zero_and_missing_records_are_unknown_not_zero_claims(tmp_path):
+    completed = _run_report(tmp_path, "--format", "json", "--adoption-diagnostics")
+    assert completed.returncode == 0, completed.stderr
+    report = json.loads(completed.stdout)
+    diag = report["windows"]["7d"]["usage"]["adoption_diagnostics"]
+    assert diag["buckets"] == {"strict": 0, "applied_without_read": 0, "read_unadopted": 0, "no_attributed_read": 0}
+    assert diag["triple_diagnostics"]["multi_project_keys"] is None
+    assert diag["triple_diagnostics"]["cross_window_truncated"] is None
+    assert report["adoption_input_manifest"]["inputs"]["import.jsonl"]["sha256"] is None
+
+
+def test_adoption_diagnostics_missing_project_evidence_does_not_fake_multiple(tmp_path):
+    key = {"tool": "claude-code", "session_id": "project-evidence"}
+    _write_jsonl(tmp_path, "offered.jsonl", [
+        dict(key, ts="2026-08-17T10:00:00Z", offered=["only-unknown"]),
+        dict(key, ts="2026-08-17T10:01:00Z", project="alpha", offered=["mixed"]),
+        dict(key, ts="2026-08-17T10:02:00Z", offered=["mixed"]),
+    ])
+    report = json.loads(_run_report(tmp_path, "--format", "json", "--adoption-diagnostics").stdout)
+    diag = report["windows"]["7d"]["usage"]["adoption_diagnostics"]
+    assert diag["triple_diagnostics"]["multi_project_keys"] == 0
+    strata = {(row["project"], row["count"]) for row in diag["strata"]}
+    assert ("unknown", 1) in strata
+    assert ("alpha", 1) in strata
+
+
+def test_adoption_diagnostics_ignores_rows_missing_required_fields(tmp_path):
+    _write_jsonl(tmp_path, "offered.jsonl", [
+        {"tool": "claude-code", "session_id": "missing-time", "offered": ["missing-ts"]},
+        {"ts": "2026-08-17T10:00:00Z", "tool": "claude-code", "session_id": "missing-slices"},
+    ])
+    _write_jsonl(tmp_path, "memory_usage.jsonl", [
+        {"tool": "claude-code", "session_id": "missing-time", "sl_id": "missing-ts", "source": "read"},
+        {"ts": "2026-08-17T10:00:00Z", "tool": "claude-code", "session_id": "missing-id", "source": "read"},
+    ])
+    completed = _run_report(tmp_path, "--format", "json", "--adoption-diagnostics")
+    assert completed.returncode == 0, completed.stderr
+    report = json.loads(completed.stdout)
+    usage = report["windows"]["7d"]["usage"]
+    assert usage["adoption_diagnostics"]["eligible_triples"] == 0
+    assert sum(usage["adoption_diagnostics"]["buckets"].values()) == 0
+    # The report requests both 7d and 30d windows, so each malformed row is
+    # counted once in each window's existing diagnostics.
+    assert report["diagnostics"]["offered.jsonl"]["invalid_timestamp"] == 2
+    assert report["diagnostics"]["memory_usage.jsonl"]["invalid_timestamp"] == 2
+
+
+def test_adoption_diagnostics_do_not_join_same_slice_across_sessions(tmp_path):
+    _write_jsonl(tmp_path, "offered.jsonl", [
+        {"ts": "2026-08-17T10:00:00Z", "tool": "claude-code", "session_id": "read", "offered": ["same"]},
+        {"ts": "2026-08-17T10:00:00Z", "tool": "claude-code", "session_id": "apply", "offered": ["same"]},
+    ])
+    _write_jsonl(tmp_path, "memory_usage.jsonl", [
+        {"ts": "2026-08-17T10:01:00Z", "tool": "claude-code", "session_id": "read", "sl_id": "same", "source": "read"},
+        {"ts": "2026-08-17T10:02:00Z", "tool": "claude-code", "session_id": "apply", "slice_id": "same", "kind": "applied"},
+    ])
+    completed = _run_report(tmp_path, "--format", "json", "--adoption-diagnostics")
+    assert completed.returncode == 0, completed.stderr
+    diag = json.loads(completed.stdout)["windows"]["7d"]["usage"]["adoption_diagnostics"]
+    assert diag["buckets"]["strict"] == 0
+    assert diag["buckets"]["applied_without_read"] == 1
+    assert diag["buckets"]["read_unadopted"] == 1
+
+
 def test_report_markdown_keeps_proxies_and_cortex_caveats_explicit(tmp_path):
     _seed_memory_root(tmp_path)
 
@@ -472,3 +677,104 @@ def test_report_includes_followups_counts(tmp_path):
     assert markdown.returncode == 0, markdown.stderr
     assert "Follow-ups open／resolved(window)" in markdown.stdout
     assert "1／1" in markdown.stdout
+
+
+def test_diagnostic_sampling_includes_every_project_and_outcome(tmp_path):
+    offers, usage = [], []
+    for project in ("p1", "p2", None):
+        for i in range(100):
+            ids = {"tool": "codex", "session_id": f"private|{project}|{i}"}
+            sl = f"sl-{i:016d}"
+            offer = dict(ids, ts="2026-08-17T10:00:00Z", offered=[sl, sl])
+            if project:
+                offer["project"] = project
+            offers.append(offer)
+            if i % 4 in (0, 2):
+                usage.append(dict(ids, ts="2026-08-17T10:01:00Z", sl_id=sl, source="read"))
+            if i % 4 in (0, 1):
+                usage.append(dict(ids, ts="2026-08-17T10:02:00Z", slice_id=sl, kind="applied"))
+    _write_jsonl(tmp_path, "offered.jsonl", offers)
+    _write_jsonl(tmp_path, "memory_usage.jsonl", usage[::-1])
+    args = (tmp_path, "--format", "json", "--adoption-diagnostics")
+    actual = _run_report(*args)
+    assert actual.returncode == 0, actual.stderr
+    again = json.loads(_run_report(*args).stdout)
+    report = json.loads(actual.stdout)
+    d = report["windows"]["7d"]["usage"]["adoption_diagnostics"]
+    assert "private|" not in json.dumps(d)
+    assert d["buckets"] == again["windows"]["7d"]["usage"]["adoption_diagnostics"]["buckets"]
+    assert d["fixed_samples"] == again["windows"]["7d"]["usage"]["adoption_diagnostics"]["fixed_samples"]
+    assert d["loose_not_strict_triples"] == again["windows"]["7d"]["usage"]["adoption_diagnostics"]["loose_not_strict_triples"]
+    assert len(d["loose_not_strict_triples"]) == 75
+    assert set(d["buckets"].values()) == {75}
+    assert set(d["unique_slices"].values()) == {25}
+    samples = d["fixed_samples"]
+    assert len(samples) == 12
+    for group in samples.values():
+        assert group["population"] == 25
+        assert group["evidence_reviewed"] == 0
+        refs = group["triple_refs"]
+        assert refs == sorted(set(refs))
+        assert len(refs) == group["sampled"] == 20
+
+
+def test_diagnostic_window_evidence_and_frozen_input(tmp_path):
+    key = dict(tool="codex", session_id="private|key")
+    _write_jsonl(tmp_path, "offered.jsonl", [
+        dict(key, ts="2026-08-17T10:00:00Z", project="alpha", offered=["A", "B"]),
+        dict(key, ts="2026-08-17T10:03:00Z", project="beta", offered=["A"]),
+        dict(key, ts="2026-08-10T10:00:00Z", project="alpha", offered=["X"]),
+        dict(key, ts="invalid", offered=["Y"]),
+        dict(key, session_id="noise", ts="2026-08-17T10:00:00Z", offered=["Z"]),
+    ], bad_line=True)
+    _write_jsonl(tmp_path, "processing.jsonl", [
+        dict(ts="2026-08-17T11:00:00Z", session_key="codex:noise", state="no-findings"),
+    ])
+    _write_jsonl(tmp_path, "memory_usage.jsonl", [
+        dict(key, ts="2026-08-17T10:01:00Z", source="read", sl_id="X"),
+        dict(key, ts="2026-08-17T10:02:00Z", kind="applied", slice_id="X"),
+        dict(key, ts="bad", source="read", sl_id="A"),
+    ])
+    ledger = tmp_path / "runtime" / "ledger" / "offered.jsonl"
+    data = ledger.read_bytes()
+    default = json.loads(_run_report(tmp_path, "--format", "json").stdout)
+    actual = _run_report(tmp_path, "--format", "json", "--adoption-diagnostics")
+    assert actual.returncode == 0, actual.stderr
+    report = json.loads(actual.stdout)
+    manifest = report.pop("adoption_input_manifest")["inputs"]["offered.jsonl"]
+    assert ledger.read_bytes() == data
+    assert manifest["sha256"] == hashlib.sha256(data).hexdigest()
+    assert manifest["bytes"] == manifest["read_limit_bytes"] == len(data)
+    assert manifest["parse_failures"] == 1
+    window_diags = {}
+    for window, cuts in [("7d", 1), ("30d", 0)]:
+        d = report["windows"][window]["usage"].pop("adoption_diagnostics")
+        window_diags[window] = d
+        assert d["error_counts"]["invalid_offer_timestamps"] == 1
+        assert d["error_counts"]["invalid_usage_timestamps"] == 1
+        assert d["triple_diagnostics"]["multi_project_keys"] == 1
+        assert d["triple_diagnostics"]["cross_window_truncated"] == cuts
+        assert d["buckets"]["strict"] == 1 - cuts
+        assert d["codex_observation_lower_bound"]
+        assert "private|key" not in json.dumps(d)
+    seven_refs = {
+        ref for group in window_diags["7d"]["fixed_samples"].values()
+        for ref in group["triple_refs"]
+    }
+    thirty_refs = {
+        ref for group in window_diags["30d"]["fixed_samples"].values()
+        for ref in group["triple_refs"]
+    }
+    assert seven_refs & thirty_refs
+    assert seven_refs <= thirty_refs
+    first_run = {
+        window: {triple["triple_ref"] for triple in diag["loose_not_strict_triples"]}
+        for window, diag in window_diags.items()
+    }
+    repeat = json.loads(_run_report(tmp_path, "--format", "json", "--adoption-diagnostics").stdout)
+    for window in ("7d", "30d"):
+        again_diag = repeat["windows"][window]["usage"]["adoption_diagnostics"]
+        again_refs = {item["triple_ref"] for item in again_diag["loose_not_strict_triples"]}
+        assert again_refs == first_run[window]
+    assert first_run["7d"] <= first_run["30d"]
+    assert report == default
