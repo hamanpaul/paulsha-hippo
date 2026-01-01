@@ -29,3 +29,16 @@ def test_template_declares_flags():
     text = tpl.read_text(encoding="utf-8")
     for key in ("collapse_same_topic", "read_hint", "followups:", "episodic_filter"):
         assert key in text
+
+
+def test_bounded_delivery_defaults_false_and_validates_bool(tmp_path):
+    assert rf.HygieneFlags().bounded_delivery is False
+    assert rf.load_flags(tmp_path / "missing.yaml").bounded_delivery is False
+
+    p_true = tmp_path / "on.yaml"
+    p_true.write_text("shortlist:\n  bounded_delivery: true\n", encoding="utf-8")
+    assert rf.load_flags(p_true).bounded_delivery is True
+
+    p_bad = tmp_path / "bad.yaml"
+    p_bad.write_text("shortlist:\n  bounded_delivery: 'yes'\n", encoding="utf-8")
+    assert rf.load_flags(p_bad).bounded_delivery is False

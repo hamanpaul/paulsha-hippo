@@ -10,12 +10,27 @@ import secrets
 import shlex
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any, Callable, Mapping, Sequence
 
 from paulsha_hippo import push_shadow
 from paulsha_hippo.importer.config import default_projects_path, load_projects_config
 from paulsha_hippo.importer.project_resolver import resolve_project
-from paulsha_hippo.moc import search as search_mod
-from paulsha_hippo.retrieval import format_shortlist, shortlist_header, shortlist_row, to_fts_query
+from paulsha_hippo.moc import frontmatter_io as fio, search as search_mod
+from paulsha_hippo.retrieval import (
+    ShortlistPackReport,
+    WIRE_MAX_BYTES,
+    encode_claude_envelope,
+    encode_copilot_envelope,
+    first_informative_line as _first_informative_line,
+    format_shortlist,
+    is_policy_rejected_meta,
+    is_safe_locator,
+    is_valid_slice_id,
+    pack_shortlist_detailed,
+    shortlist_header,
+    shortlist_row,
+    to_fts_query,
+)
 from paulsha_hippo.runtime_flags import load_flags
 from paulsha_hippo.topic import collapse_same_topic
 from paulsha_hippo.hooks._wakeup_common import (
@@ -541,3 +556,122 @@ def build_shortlist_and_record(root: Path, tool: str, session_id: str,
     except Exception as exc:
         log_warn(root, tool, f"shortlist failed: {exc}")
         return ""
+
+
+def envelope_encoder_for_tool(tool: str) -> Callable[[str], bytes]:
+    """依受支援的 prompt wrapper 回傳固定 JSON wire 編碼器。"""
+    if tool == "claude-code":
+        return encode_claude_envelope
+    if tool == "copilot-cli":
+        return encode_copilot_envelope
+    raise ValueError(f"unsupported bounded-delivery tool: {tool!r}")
+
+
+def read_safe_source(root: Path, hit: Mapping[str, Any]) -> dict[str, Any]:
+    """安全讀取單筆候選全文與 frontmatter：檢查識別、路徑不越界、政策狀態與完整性。"""
+    sid = hit.get("slice_id")
+    raw_path = hit.get("path")
+    if not is_valid_slice_id(sid):
+        return {"slice_id": sid, "path": raw_path, "pre_drop_reason": "missing_slice_id"}
+    slice_id = str(sid)
+    if not isinstance(raw_path, str) or not raw_path:
+        return {"slice_id": slice_id, "path": raw_path, "pre_drop_reason": "missing_locator"}
+
+    knowledge_root = Path(root) / "knowledge"
+    if not is_safe_locator(raw_path, allowed_root=knowledge_root):
+        return {"slice_id": slice_id, "path": raw_path, "pre_drop_reason": "path_out_of_bounds"}
+
+    try:
+        resolved_root = knowledge_root.resolve(strict=True)
+        resolved_target = Path(raw_path).resolve(strict=True)
+    except OSError:
+        return {"slice_id": slice_id, "path": raw_path, "pre_drop_reason": "path_out_of_bounds"}
+    if not resolved_target.is_file() or not resolved_target.is_relative_to(resolved_root):
+        return {"slice_id": slice_id, "path": raw_path, "pre_drop_reason": "path_out_of_bounds"}
+
+    try:
+        raw_text = resolved_target.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return {"slice_id": slice_id, "path": raw_path, "pre_drop_reason": "source_unreadable"}
+
+    fm, body = fio.read(raw_text)
+    if not isinstance(fm, Mapping) or not fm:
+        return {"slice_id": slice_id, "path": raw_path, "pre_drop_reason": "invalid_frontmatter"}
+    fm_sid = fm.get("slice_id")
+    if not is_valid_slice_id(fm_sid):
+        return {"slice_id": slice_id, "path": raw_path, "pre_drop_reason": "missing_slice_id"}
+    if str(fm_sid) != slice_id:
+        return {"slice_id": slice_id, "path": raw_path, "pre_drop_reason": "slice_id_mismatch"}
+    if is_policy_rejected_meta(fm) or is_policy_rejected_meta(hit):
+        return {"slice_id": slice_id, "path": raw_path, "pre_drop_reason": "policy_rejected"}
+    if fm.get("active") is False:
+        return {"slice_id": slice_id, "path": raw_path, "pre_drop_reason": "inactive_slice"}
+
+    title = str(fm.get("title") or fm.get("atom_title") or hit.get("title") or "").strip()
+    return {
+        "slice_id": slice_id,
+        "path": raw_path,
+        "allowed_root": str(knowledge_root),
+        "title": title,
+        "body": body,
+        "summary": _first_informative_line(body, title),
+        "conflict": bool(fm.get("conflict") is True or hit.get("conflict") is True),
+        "policy_rejected": bool(hit.get("policy_rejected") is True),
+        "classification": hit.get("classification") or fm.get("classification", ""),
+        "classification_level": hit.get("classification_level") or fm.get("classification_level", ""),
+        "policy_status": hit.get("policy_status") or fm.get("policy_status", ""),
+    }
+
+
+def _redact_strict(root: Path, tool: str, project: str, session_ref: str, text: str) -> str:
+    """呼叫外部邊界遮蔽器；失敗時外拋，由 pack_shortlist 整包空回（fail-closed）。"""
+    from paulsha_hippo import policy
+
+    try:
+        return policy.check_boundary(
+            "external_to_raw",
+            text,
+            project_slug=project or "_unknown",
+            session_ref=session_ref,
+        ).text
+    except Exception as exc:
+        log_warn(root, tool, f"shortlist bounded redaction failed; suppressing pack: {exc}")
+        raise
+
+
+def pack_bounded_shortlist(
+    root: Path,
+    tool: str,
+    session_id: str,
+    project: str,
+    claim: Sequence[Mapping[str, Any]],
+    *,
+    flags=None,
+    presentation: str = "structured",
+    encode: Callable[[str], bytes] | None = None,
+    wire_limit: int = WIRE_MAX_BYTES,
+) -> ShortlistPackReport:
+    """離線／純組包入口：固定取前 SHORTLIST_K 候選（不補位），檢查安全來源並組出有界 wire。
+
+    不寫 ledger、不更新 map、不輸出 stdout；專供離線驗證與後續送達管線共用。
+    """
+    active_flags = flags if flags is not None else load_flags()
+    encoder = encode if encode is not None else envelope_encoder_for_tool(tool)
+    pool = list(claim[:SHORTLIST_K])
+    if not pool:
+        return ShortlistPackReport(b"", (), {}, {}, "")
+    show_cmd = " ".join(shlex.quote(a) for a in hippo_invocation(root) + [
+        "show", "--memory-root", str(root), "--agent", "--tool", tool, "--session-id", session_id])
+    header = shortlist_header(hint=active_flags.read_hint, show_command=show_cmd)
+    hint = _applied_hint(root, tool, session_id)
+    rows = [read_safe_source(root, h) for h in pool]
+    return pack_shortlist_detailed(
+        rows,
+        header=header,
+        hint=hint,
+        redact=lambda s: _redact_strict(root, tool, project, session_id, s),
+        encode=encoder,
+        wire_limit=wire_limit,
+        presentation=presentation,
+        allowed_root=Path(root) / "knowledge",
+    )
