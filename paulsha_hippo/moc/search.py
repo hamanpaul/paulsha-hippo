@@ -7,6 +7,8 @@ import logging
 import os
 import secrets
 import sqlite3
+import shutil
+import hashlib
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -21,6 +23,7 @@ from ..ledger import retrieval_set
 from ..ledger import usage as usage_ledger
 from ..noise import classify_noise, pool_exclude_reason
 from ..retrieval import to_fts_query
+from .. import cjk_terms
 from . import frontmatter_io as fio
 
 INDEX_WRITE_BATCH_SIZE = 100
@@ -29,6 +32,202 @@ LOGGER = logging.getLogger("paulsha_hippo.moc.search")
 # 跨批次契約 #6：build_index() 回傳 dict 的六個 coverage 鍵。
 COVERAGE_KEYS = ("scanned", "invalid_frontmatter", "pool_excluded",
                  "noise_excluded", "eligible", "indexed")
+CJK_REVISION = cjk_terms.REVISION
+CJK_SNAPSHOT_NAME = "retrieval.cjk-experiment.db"
+
+
+def _cjk_terms(text: str) -> list[str]:
+    """Compatibility wrapper for the canonical cjk-bigram-v1 document encoder."""
+    return cjk_terms.document_terms(text)
+
+
+def _cjk_query(raw: str) -> tuple[str, str | None]:
+    compiled = cjk_terms.compile_query(cjk_terms.raw_query(raw))
+    reasons = {"char_limit": "query_character_limit", "phrase_limit": "query_phrase_limit"}
+    return compiled.phrase_match, reasons.get(compiled.fallback_reason)
+
+
+def cjk_snapshot_path(memory_root: Path) -> Path:
+    return memory_root / "runtime" / "indexes" / CJK_SNAPSHOT_NAME
+
+
+def _original_experiment_route(conn: sqlite3.Connection, raw: str, project: str | None,
+                               boosts: dict[str, float] | None, boost_mode: str) -> list[dict[str, object]]:
+    """Run the legacy MATCH route on the selected DB with experiment score controls."""
+    match = to_fts_query(raw)
+    if not match:
+        return []
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(slice_meta)")}
+    read_count = "m.read_count" if "read_count" in columns else "0"
+    sql = (f"SELECT f.slice_id,bm25(slices_fts),m.link_weight,{read_count} "
+           "FROM slices_fts f JOIN slice_meta m ON m.slice_id=f.slice_id "
+           "WHERE slices_fts MATCH ? AND m.active=1")
+    params: list[object] = [match]
+    if project:
+        sql += " AND m.project=?"; params.append(project)
+    rows = conn.execute(sql, params).fetchall()
+    def adjusted(row: tuple) -> float:
+        if boost_mode == "unboosted":
+            return row[1]
+        return row[1] - 0.1 * (row[2] or 0) - usage_ledger.usage_boost(row[3] or 0) - float((boosts or {}).get(row[0], 0.0))
+    rows.sort(key=lambda row: (adjusted(row), row[1], row[0]))
+    return [{"slice_id": row[0], "rank": rank, "bm25": row[1], "adjusted_score": adjusted(row)}
+            for rank, row in enumerate(rows[:12], 1)]
+
+
+def _fuse_experiment_routes(original: list[dict[str, object]],
+                            derived: list[dict[str, object]]) -> list[dict[str, object]]:
+    """Fuse two independently ranked routes with deterministic RRF tie breaks."""
+    positions: dict[str, dict[str, tuple[int, float]]] = {}
+    for name, items in (("original", original), ("derived", derived)):
+        for item in items:
+            positions.setdefault(str(item["slice_id"]), {})[name] = (int(item["rank"]), float(item["bm25"]))
+    ranked = sorted(positions, key=lambda sid: (
+        -sum(1 / (60 + value[0]) for value in positions[sid].values()),
+        positions[sid].get("original", (float("inf"), 0))[0],
+        positions[sid].get("derived", (float("inf"), 0))[0], sid))
+    return [{"slice_id": sid,
+             "fusion_score": sum(1 / (60 + value[0]) for value in positions[sid].values()),
+             "original_rank": positions[sid].get("original", (None, None))[0],
+             "original_bm25": positions[sid].get("original", (None, None))[1],
+             "derived_rank": positions[sid].get("derived", (None, None))[0],
+             "derived_bm25": positions[sid].get("derived", (None, None))[1]}
+            for sid in ranked[:12]]
+
+
+def build_cjk_snapshot(memory_root: Path) -> dict[str, object]:
+    """Create an opt-in derived snapshot under the shared index writer lock."""
+    source = index_path(memory_root)
+    target = cjk_snapshot_path(memory_root)
+    if not source.exists():
+        raise SearchIndexError("search index not built")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = _unique_tmp(target)
+    try:
+      with _index_write_lock(memory_root):
+        shutil.copyfile(source, tmp)
+        conn = sqlite3.connect(tmp)
+        try:
+            conn.execute("CREATE VIRTUAL TABLE cjk_fts USING fts5(slice_id UNINDEXED, terms)")
+            rows = conn.execute("SELECT slice_id,title,tags,body FROM slices_fts ORDER BY rowid").fetchall()
+            expected = conn.execute("SELECT slice_id FROM slice_meta ORDER BY slice_id").fetchall()
+            actual = sorted((row[0],) for row in rows)
+            if actual != expected:
+                raise SearchIndexError("CJK snapshot source rows do not match slice metadata")
+            for sid, title, tags, body in rows:
+                text = "\n".join((title or "", tags or "", body or ""))
+                conn.execute("INSERT INTO cjk_fts VALUES (?,?)", (sid, " ".join(cjk_terms.document_terms(text))))
+            conn.execute("CREATE TABLE cjk_meta (revision TEXT, coverage INTEGER, compiler_sha256 TEXT)")
+            compiler_hash = hashlib.sha256((cjk_terms.document_terms.__code__.co_code + cjk_terms.compile_query.__code__.co_code)).hexdigest()
+            conn.execute("INSERT INTO cjk_meta VALUES (?,?,?)", (CJK_REVISION, len(rows), compiler_hash))
+            conn.commit()
+            indexed = conn.execute("SELECT slice_id FROM cjk_fts ORDER BY slice_id").fetchall()
+            if indexed != expected:
+                raise SearchIndexError("CJK snapshot row coverage mismatch")
+        finally:
+            conn.close()
+        os.replace(tmp, target)
+    except BaseException:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
+    return {"path": str(target), "revision": CJK_REVISION, "coverage": len(rows)}
+
+
+def search_experiment(memory_root: Path | sqlite3.Connection, raw: str, *, project: str | None,
+                      revision: str = CJK_REVISION,
+                      boosts: dict[str, float] | None = None,
+                      boost_mode: str = "boosted") -> dict[str, object]:
+    """Offline-only dual-route ranking. Fused scores are never exposed as BM25."""
+    if boost_mode not in {"boosted", "unboosted"}:
+        raise ValueError("boost_mode must be 'boosted' or 'unboosted'")
+    owns_conn = not isinstance(memory_root, sqlite3.Connection)
+    path = cjk_snapshot_path(memory_root) if owns_conn else None
+    def fallback(reason: str) -> dict[str, object]:
+        fallback_conn = None
+        try:
+            if owns_conn:
+                fallback_path = path if path is not None and path.exists() else index_path(memory_root)
+                if fallback_path.exists():
+                    fallback_conn = sqlite3.connect(fallback_path)
+                    original = _original_experiment_route(fallback_conn, raw, project, boosts, boost_mode)
+                else:
+                    original = []
+            else:
+                original = _original_experiment_route(memory_root, raw, project, boosts, boost_mode)
+        except (SearchIndexError, sqlite3.DatabaseError):
+            original = []
+        finally:
+            if fallback_conn is not None:
+                fallback_conn.close()
+        return {"revision": revision, "degradation_reason": reason, "fallback": "A-prime",
+                "original": original, "derived": [], "candidates": original}
+    if revision != CJK_REVISION:
+        return fallback("revision_mismatch")
+    if owns_conn and not path.exists():
+        return fallback("snapshot_missing")
+    compiled = cjk_terms.compile_query(cjk_terms.raw_query(raw))
+    legacy_q = compiled.original_match
+    cjk_q = compiled.phrase_match
+    degradation = {"char_limit": "query_character_limit", "phrase_limit": "query_phrase_limit"}.get(compiled.fallback_reason)
+    if degradation:
+        return fallback(degradation)
+    conn = sqlite3.connect(path) if owns_conn else memory_root
+    try:
+        meta = conn.execute("SELECT revision,coverage,compiler_sha256 FROM cjk_meta").fetchone()
+        total = conn.execute("SELECT COUNT(*) FROM cjk_fts").fetchone()[0]
+        indexed_ids = conn.execute("SELECT slice_id FROM cjk_fts ORDER BY slice_id").fetchall()
+        eligible_ids = conn.execute("SELECT slice_id FROM slice_meta ORDER BY slice_id").fetchall()
+        compiler_hash = hashlib.sha256(cjk_terms.document_terms.__code__.co_code + cjk_terms.compile_query.__code__.co_code).hexdigest()
+        if meta is None:
+            degradation = "metadata_missing"
+        elif meta[0] != revision:
+            degradation = "revision_mismatch"
+        elif meta[1] != total:
+            degradation = "coverage_mismatch"
+        elif indexed_ids != eligible_ids:
+            degradation = "row_mismatch"
+        elif meta[2] != compiler_hash:
+            degradation = "compiler_mismatch"
+        if degradation:
+            if owns_conn:
+                conn.close()
+            return fallback(degradation)
+        def route(table: str, query: str) -> list[dict[str, object]]:
+            if not query:
+                return []
+            columns = {r[1] for r in conn.execute("PRAGMA table_info(slice_meta)")}
+            usage_select = ",m.read_count" if "read_count" in columns else ",0"
+            sql = (f"SELECT f.slice_id,bm25({table}),m.link_weight{usage_select} FROM {table} f "
+                   "JOIN slice_meta m ON m.slice_id=f.slice_id WHERE " + table + " MATCH ?")
+            params: list[object] = [query]
+            if project:
+                sql += " AND m.project=?"; params.append(project)
+            sql += " AND m.active=1"
+            rows = conn.execute(sql, params).fetchall()
+            def adjusted(row: tuple) -> float:
+                if boost_mode == "unboosted":
+                    return row[1]
+                usage = usage_ledger.usage_boost(row[3] or 0)
+                return row[1] - 0.1 * (row[2] or 0) - usage - float((boosts or {}).get(row[0], 0.0))
+            rows.sort(key=lambda row: (adjusted(row), row[1], row[0]))
+            return [{"slice_id": row[0], "rank": rank, "bm25": row[1], "adjusted_score": adjusted(row)}
+                    for rank, row in enumerate(rows[:12], 1)]
+        original = route("slices_fts", legacy_q)
+        derived = route("cjk_fts", cjk_q)
+        if not derived:
+            return {"revision": revision, "degradation_reason": None, "original": original,
+                    "derived": [], "candidates": original}
+        candidates = _fuse_experiment_routes(original, derived)
+        return {"revision": revision, "degradation_reason": None, "original": original,
+                "derived": derived, "candidates": candidates}
+    except sqlite3.DatabaseError as exc:
+        return fallback(f"derived_index_invalid:{type(exc).__name__}")
+    finally:
+        if owns_conn:
+            conn.close()
 
 
 @dataclass
@@ -186,6 +385,7 @@ def build_index(
     *,
     usage_now: "datetime | None" = None,
     usage_window_days: int = usage_ledger.USAGE_BOOST_WINDOW_DAYS,
+    cjk_experiment: bool = False,
 ) -> dict[str, object]:
     """建 retrieval index（temp DB + atomic replace）並回傳 coverage 報表。
 
@@ -226,6 +426,7 @@ def build_index(
             doc_corpus,
             usage_now=effective_usage_now,
             usage_window_days=usage_window_days,
+            cjk_experiment=cjk_experiment,
         )
 
 
@@ -236,8 +437,9 @@ def _build_index_locked(
     *,
     usage_now: datetime,
     usage_window_days: int,
+    cjk_experiment: bool = False,
 ) -> dict[str, object]:
-    path = index_path(memory_root)
+    path = cjk_snapshot_path(memory_root) if cjk_experiment else index_path(memory_root)
     path.parent.mkdir(parents=True, exist_ok=True)
     # 持鎖中無其他活 writer：目錄裡任何 *.tmp 都是 crash 殘留的半成品
     # （含舊版固定名 retrieval.db.tmp），可安全清掉。
@@ -273,6 +475,8 @@ def _build_index_locked(
         conn.execute("CREATE TABLE slice_meta (slice_id TEXT PRIMARY KEY, project TEXT, "
                      "captured_at TEXT, active INTEGER, link_weight INTEGER, path TEXT, "
                      "read_count INTEGER NOT NULL DEFAULT 0, last_read_at TEXT)")
+        if cjk_experiment:
+            conn.execute("CREATE VIRTUAL TABLE cjk_fts USING fts5(slice_id UNINDEXED, terms)")
         knowledge = memory_root / "knowledge"
         events = lifecycle.read_events(memory_root)
         # v5 requirement #2/#9: read_count/last_read_at per slice, fed from the
@@ -307,6 +511,12 @@ def _build_index_locked(
                     for sid, project, _title, _tags, _body, captured_at, fpath in rows
                 ],
             )
+            if cjk_experiment:
+                conn.executemany(
+                    "INSERT INTO cjk_fts VALUES (?,?)",
+                    [(sid, " ".join(cjk_terms.document_terms("\n".join((title, tags, body)))))
+                     for sid, _project, title, tags, body, _captured_at, _path in rows],
+                )
 
         def project_corpus(project: str) -> object:
             cached = corpus_by_project.get(project)
@@ -419,6 +629,14 @@ def _build_index_locked(
             )
             LOGGER.warning(warning)
             warnings.append(warning)
+        if cjk_experiment:
+            compiler_hash = hashlib.sha256(cjk_terms.document_terms.__code__.co_code + cjk_terms.compile_query.__code__.co_code).hexdigest()
+            conn.execute("CREATE TABLE cjk_meta (revision TEXT, coverage INTEGER, compiler_sha256 TEXT)")
+            conn.execute("INSERT INTO cjk_meta VALUES (?,?,?)", (CJK_REVISION, coverage["eligible"], compiler_hash))
+            source_ids = conn.execute("SELECT slice_id FROM slice_meta ORDER BY slice_id").fetchall()
+            cjk_ids = conn.execute("SELECT slice_id FROM cjk_fts ORDER BY slice_id").fetchall()
+            if source_ids != cjk_ids:
+                raise SearchIndexError("CJK indexed rows do not match eligible slice metadata")
         conn.commit()
         # indexed 從 DB 讀回而非回抄迴圈計數——報表對 DB 的最小自檢
         coverage["indexed"] = conn.execute(
@@ -438,6 +656,8 @@ def _build_index_locked(
         raise
     conn.close()
     os.replace(tmp_path, path)  # atomic：索引＋coverage 一次發布，讀者永遠看到完整成對
+    if cjk_experiment:
+        return {**coverage, "path": str(path), "revision": CJK_REVISION}
     try:
         _write_coverage(memory_root, coverage)  # 派生 JSON；權威版已隨 DB 發布
     except OSError as exc:

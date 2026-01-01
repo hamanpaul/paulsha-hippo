@@ -24,6 +24,21 @@ def _slice(root: Path, slice_id: str, project: str, title: str, body: str) -> No
 
 
 class SearchTests(unittest.TestCase):
+    def test_experiment_api_is_opt_in_and_legacy_search_unchanged(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _slice(root, "sl-cjk", "proj", "uart", "韌體更新失敗時先檢查序列埠 UART")
+            search.build_index(root, link_weights={})
+            fallback = search.search_experiment(root, "序列埠", project="proj", revision="cjk-bigram-v1")
+            self.assertEqual(fallback["degradation_reason"], "snapshot_missing")
+            self.assertEqual(fallback["fallback"], "A-prime")
+            search.build_cjk_snapshot(root)
+            legacy = search.search(root, "UART", project="proj", limit=5, include_decayed=True)
+            self.assertEqual([x["slice_id"] for x in legacy], ["sl-cjk"])
+            result = search.search_experiment(root, "序列埠", project="proj", revision="cjk-bigram-v1")
+            self.assertEqual([x["slice_id"] for x in result["candidates"]], ["sl-cjk"])
+            self.assertEqual(result["degradation_reason"], None)
+
     def test_build_and_query_with_project_scope(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
