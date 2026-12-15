@@ -1,4 +1,4 @@
-"""A/B task-memory R75 mode; all search and JEV calls are deterministic fakes."""
+"""Production and A/B task-memory R75 mode; all search and JEV calls are deterministic fakes."""
 
 from __future__ import annotations
 
@@ -129,6 +129,9 @@ def test_ab_grouping_is_stable_and_seed_controls_group():
 
 
 def test_mode_accepts_ab_case_insensitively_and_unknown_values_are_off():
+    assert task_memory_rerank.mode({}) == "r75"
+    assert task_memory_rerank.mode({task_memory_rerank.RERANK_ENV: " R75 "}) == "r75"
+    assert task_memory_rerank.mode({task_memory_rerank.RERANK_ENV: ""}) == "off"
     assert task_memory_rerank.mode({task_memory_rerank.RERANK_ENV: " AB "}) == "ab"
     assert task_memory_rerank.mode({task_memory_rerank.RERANK_ENV: "Shadow"}) == "shadow"
     assert task_memory_rerank.mode({task_memory_rerank.RERANK_ENV: "anything-else"}) == "off"
@@ -137,7 +140,7 @@ def test_mode_accepts_ab_case_insensitively_and_unknown_values_are_off():
 def test_a_arm_matches_off_and_records_ab_receipt(tmp_path):
     hits = _notes(tmp_path)
     request = _request(task_id=_arm_task_id("A"))
-    off = _provider(tmp_path, FakeSearch(hits), {}).provide(request)
+    off = _provider(tmp_path, FakeSearch(hits), {task_memory_rerank.RERANK_ENV: "off"}).provide(request)
     jev = FakeJev({"Note 9": 0.99, "Note 5": 0.95, "Note 1": 0.1})
     search = FakeSearch(hits)
     result = _provider(tmp_path, search, _env(tmp_path), jev).provide(request)
@@ -157,7 +160,7 @@ def test_a_arm_matches_off_and_records_ab_receipt(tmp_path):
 def test_a_arm_keeps_cli_shadow_deferred(tmp_path):
     hits = _notes(tmp_path)
     request = _request(task_id=_arm_task_id("A"))
-    off = _provider(tmp_path, FakeSearch(hits), {}).provide(request)
+    off = _provider(tmp_path, FakeSearch(hits), {task_memory_rerank.RERANK_ENV: "off"}).provide(request)
     search = FakeSearch(hits)
     provider = _provider(tmp_path, search, _env(tmp_path), FakeJev({}), defer_shadow=True)
     result = provider.provide(request)
@@ -171,7 +174,7 @@ def test_a_arm_keeps_cli_shadow_deferred(tmp_path):
 def test_r75_arm_delivers_reranked_notes_and_receipt(tmp_path):
     hits = _notes(tmp_path)
     request = _request(task_id=_arm_task_id("R75"))
-    off = _provider(tmp_path, FakeSearch(hits), {}).provide(request)
+    off = _provider(tmp_path, FakeSearch(hits), {task_memory_rerank.RERANK_ENV: "off"}).provide(request)
     jev = FakeJev({"Note 9": 0.99, "Note 5": 0.95, "Note 1": 0.1})
     search = FakeSearch(hits)
     result = _provider(tmp_path, search, _env(tmp_path), jev).provide(request)
@@ -194,7 +197,7 @@ def test_r75_validate_failure_falls_back_to_a(tmp_path, monkeypatch):
 
     hits = _notes(tmp_path)
     request = _request(task_id=_arm_task_id("R75"))
-    off = _provider(tmp_path, FakeSearch(hits), {}).provide(request)
+    off = _provider(tmp_path, FakeSearch(hits), {task_memory_rerank.RERANK_ENV: "off"}).provide(request)
     a_ids = [candidate["note_id"] for candidate in off["candidates"]]
     original_validate = provider_module.validate_task_memory_payload
 
@@ -220,11 +223,14 @@ def test_r75_validate_failure_falls_back_to_a(tmp_path, monkeypatch):
     [("jev-error", "error:transport"), ("jev-timeout", "jev-timeout"), ("deny", "deny"),
      ("no-api-key", "no-api-key"), ("search-error", "search-error"), ("scope-hit", "scope-mismatch")],
 )
-def test_r75_failures_fall_back_to_a_with_receipt(tmp_path, case, expected):
+@pytest.mark.parametrize("production", [False, True])
+def test_r75_failures_fall_back_to_a_with_receipt(tmp_path, case, expected, production):
     hits = _notes(tmp_path)
     request = _request(task_id=_arm_task_id("R75"),
                        intent="ACME private constraint" if case == "deny" else None)
     env = _env(tmp_path)
+    if production:
+        del env[task_memory_rerank.RERANK_ENV]
     jev = FakeJev({"Note 9": 0.99}, failure="error" if case == "jev-error" else
                   "timeout" if case == "jev-timeout" else None)
     search = FakeSearch(hits, fail_limit=12 if case == "search-error" else None,
@@ -232,25 +238,31 @@ def test_r75_failures_fall_back_to_a_with_receipt(tmp_path, case, expected):
     if case == "no-api-key":
         env.pop("TYPESAFE_API_KEY")
     result = _provider(tmp_path, search, env, None if case == "no-api-key" else jev).provide(request)
-    off = _provider(tmp_path, FakeSearch(hits), {}).provide(request)
+    off = _provider(tmp_path, FakeSearch(hits), {task_memory_rerank.RERANK_ENV: "off"}).provide(request)
     receipt = _receipts(tmp_path)[0]
 
     assert result == off
     assert receipt["arm"] == "R75" and receipt["applied_arm"] == "A"
+    assert receipt.get("mode") == ("r75" if production else None)
+    if case in {"deny", "scope-hit", "no-api-key"}:
+        assert not jev.calls
     assert receipt["fallback"] == expected
     assert receipt["delivery_manifest_sha256"] == off["delivery"]["manifest"]["sha256"]
     if case == "no-api-key":
         assert search.calls == [3]
 
 
-def test_r75_without_deny_terms_falls_back_before_scoring(tmp_path):
+@pytest.mark.parametrize("production", [False, True])
+def test_r75_without_deny_terms_falls_back_before_scoring(tmp_path, production):
     hits = _notes(tmp_path)
     request = _request(task_id=_arm_task_id("R75"))
     env = _env(tmp_path)
+    if production:
+        del env[task_memory_rerank.RERANK_ENV]
     env.pop(task_memory_rerank.DENY_TERMS_ENV)
     search = FakeSearch(hits)
     result = _provider(tmp_path, search, env, None).provide(request)
-    off = _provider(tmp_path, FakeSearch(hits), {}).provide(request)
+    off = _provider(tmp_path, FakeSearch(hits), {task_memory_rerank.RERANK_ENV: "off"}).provide(request)
     receipt = _receipts(tmp_path)[0]
     assert result == off
     assert search.calls == [3]
@@ -274,7 +286,7 @@ def test_out_of_scope_task_is_off_with_fallback_receipt(tmp_path):
 
 def test_off_mode_does_not_import_task_memory_rerank(tmp_path, monkeypatch):
     search = FakeSearch(_notes(tmp_path))
-    provider = _provider(tmp_path, search, {})
+    provider = _provider(tmp_path, search, {task_memory_rerank.RERANK_ENV: "off"})
     original_import = builtins.__import__
     attempted = []
 
@@ -321,3 +333,62 @@ def test_sigalrm_provider_deadline_returns_timeout_not_a_fallback(tmp_path):
         with deadline(seconds=0.05):
             provider.provide(request)
     assert raised.value.code == "timeout"
+
+
+@pytest.mark.parametrize("delivery", ["inline", "snapshot", "note_fetch"])
+@pytest.mark.parametrize("setting,old_arm", [(None, "A"), (None, "R75"), (" R75 ", "A"), ("ab", "R75")])
+def test_production_rerank_and_fetch(tmp_path, delivery, setting, old_arm):
+    env = _env(tmp_path)
+    if setting is None:
+        del env[task_memory_rerank.RERANK_ENV]
+    else:
+        env[task_memory_rerank.RERANK_ENV] = setting
+    request = _request(task_id=_arm_task_id(old_arm))
+    request["delivery"]["mode"] = delivery
+    search = FakeSearch(_notes(tmp_path))
+    jev = FakeJev({"Note 9": 0.99, "Note 5": 0.95, "Note 1": 0.1})
+    provider = _provider(tmp_path, search, env, jev, defer_shadow=True)
+
+    payload = provider.provide(request)
+    manifest = payload["delivery"]["manifest"]
+    [receipt] = _receipts(tmp_path)
+    assert provider.pending_shadow is None
+    assert receipt.get("mode") == (None if setting == "ab" else "r75")
+    assert receipt["arm"] == receipt["applied_arm"] == "R75"
+    assert receipt["fallback"] is None
+    assert receipt["production_a_top3"] == ["note-1", "note-2", "note-3"]
+    assert receipt["shadow_r75_top3"] == [e["note_id"] for e in manifest["entries"]]
+    # 原排名 1、5、9 與模型排名 3、2、1 加權後，等效排名為 2.5、2.75、3。
+    assert receipt["shadow_r75_top3"] == ["note-1", "note-5", "note-9"]
+    assert receipt["delivery_manifest_sha256"] == manifest["sha256"]
+    assert search.calls == [3, 12]
+    if delivery == "note_fetch":
+        wrapper = {"envelope": request, "manifest": manifest, "note_id": "note-9"}
+        assert "Note 9" in provider.fetch(wrapper)["content"]
+        with pytest.raises(TaskMemoryProviderError) as error:
+            provider.fetch(dict(wrapper, note_id="note-12"))
+        assert error.value.code == "manifest-mismatch"
+        assert search.calls == [3, 12, 12]
+        assert len(jev.calls) == 12 and len(_receipts(tmp_path)) == 1
+
+
+@pytest.mark.parametrize("setting", ["off", "", "typo"])
+def test_disabled_mode_never_scores_even_when_configured(tmp_path, setting):
+    search = FakeSearch(_notes(tmp_path))
+    env = _env(tmp_path, HIPPO_TASK_MEMORY_RERANK=setting)
+    jev = FakeJev({})
+    payload = _provider(tmp_path, search, env, jev).provide(_request())
+    assert [c["note_id"] for c in payload["candidates"]] == ["note-1", "note-2", "note-3"]
+    assert not jev.calls and search.calls == [3] and not _receipts(tmp_path)
+
+
+@pytest.mark.parametrize("repo,slug", [("acme/demo", SLUG), (REPO, "github.com/acme/private")])
+def test_production_requires_both_public_repo_and_slug(tmp_path, repo, slug):
+    env = _env(tmp_path)
+    del env[task_memory_rerank.RERANK_ENV]
+    search = FakeSearch(_notes(tmp_path))
+    jev = FakeJev({})
+    provider = _provider(tmp_path, search, env, jev)
+    provider.projects = ProjectsConfig(projects=(ProjectConfig(slug=slug, remotes=(repo,)),))
+    provider.provide(_request(repo=repo))
+    assert not jev.calls and search.calls == [3] and not _receipts(tmp_path)

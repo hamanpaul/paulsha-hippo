@@ -38,7 +38,7 @@ Store 佈局（#151）：`memory_root` 請放在持續同步／被掃描的目�
 設定：runtime distiller 唯一來源為 `~/.config/paulsha-hippo/config.yaml`；`HIPPO_*` 僅覆寫路徑。外部 CLI 自行負責登入與 launcher，Hippo 不讀取外部 agent 的認證狀態。
 Project registry：設 `project_registry.auto_write: true`（預設 off）後，importer 自動把已解析的 project mapping 寫入 generated 檔 `~/.agents/config/paulsha/project-hippo.yaml`（勿手改；讀取端自動 union-read legacy `projects.yaml`）。只登記 roots 的既有 project 可用 `hippo registry backfill-remotes`（預設 dry-run；`--apply` 寫前備份並輸出回復指令）補上 remotes，讓 worktree session 收斂回同一 slug。契約見 `docs/project-registry-contract.md`。
 Push shortlist 雜訊基準線（#158）：設 `shortlist.push_shadow.enabled: true`（預設 off）後，prompt hook 照舊注入，另把「BM25 分數門檻＋最多 0–3 則」的確定性收窄結果寫進 `runtime/ledger/push_shadow.jsonl`（注入內容逐位元不變、不呼叫 LLM）；`hippo shortlist eval` 在凍結 query 集上輸出 Precision@3／Noise@3／Relevant-missed@12／注入字元量並校準門檻。格式、指標與校準方式見 `docs/push-shadow-baseline.md`。
-Task memory provider：`hippo task-memory provide|fetch` 提供給外部 adapter 使用的 stdin/stdout JSON protocol；它只接受明確授權 Hippo 且能由 project registry 唯一映射的 repo，並以 manifest/hash 限制 note fetch。完整 envelope、錯誤碼與接線方式見 `docs/task-memory-provider.md`。
+Task memory provider：`hippo task-memory provide|fetch` 提供給外部 adapter 使用的 stdin/stdout JSON protocol；它只接受明確授權 Hippo 且能由 project registry 唯一映射的 repo，並以 manifest/hash 限制 note fetch。公開 `paulsha-cortex` 的合格任務預設以 JEV System One R75 同步重排。設定外送所需的憑證和私有字詞清單後，將送出任務意圖及允許的候選摘錄。可設 `HIPPO_TASK_MEMORY_RERANK=off` 停用，明確指定的 `ab`、`shadow` 仍生效。詳見 [授權、回退與操作方式](docs/task-memory-provider.md)。
 蒸餾只使用宣告式 external headless profiles：Tier 1 `claude`/`codex`、Tier 2 `agy`/`cg`、Tier 3 `co-gem`/`claude-gem`/custom local。每個 profile 自訂 traits、task classes、model、effort 與 tokenized argv；prompt 一律走 stdin，fallback 順序與 bounded budget 見 `docs/backend-matrix.md`。
 
 ## 架構

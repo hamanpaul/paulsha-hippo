@@ -393,10 +393,10 @@ def _build_parser() -> argparse.ArgumentParser:
         dest="task_memory_command", required=True
     )
     for command, help_text in (
-        ("provide", "從 stdin envelope 產生 task-memory payload"),
+        ("provide", "從 stdin envelope 產生 task-memory payload，合格的公開 Cortex 任務預設使用 JEV R75"),
         ("fetch", "依原 envelope、manifest 與 note_id 取回 note"),
     ):
-        task_memory_cmd = task_memory_sub.add_parser(command, help=help_text)
+        task_memory_cmd = task_memory_sub.add_parser(command, help=help_text, description=help_text)
         task_memory_cmd.add_argument(
             "--memory-root",
             default=None,

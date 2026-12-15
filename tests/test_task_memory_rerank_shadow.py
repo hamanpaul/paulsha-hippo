@@ -89,14 +89,14 @@ def _receipts(tmp_path):
 
 def test_off_is_unchanged_and_writes_nothing(tmp_path):
     search = Search(_notes(tmp_path))
-    payload = _provider(tmp_path, search, {}).provide(_request())
+    payload = _provider(tmp_path, search, {task_memory_rerank.RERANK_ENV: "off"}).provide(_request())
     assert search.calls == [3] and _receipts(tmp_path) == []
     assert [c["note_id"] for c in payload["candidates"]] == ["note-1", "note-2", "note-3"]
 
 
 def test_shadow_keeps_output_identical_and_records_receipt(tmp_path):
     hits = _notes(tmp_path, private=(2,))
-    off = _provider(tmp_path, Search(hits), {}).provide(_request())
+    off = _provider(tmp_path, Search(hits), {task_memory_rerank.RERANK_ENV: "off"}).provide(_request())
     transport = NoulTransport({"Note 9": 0.95, "Note 5": 0.9, "Note 1": 0.2})
     search = Search(hits)
     shadow = _provider(tmp_path, search, _env(tmp_path), transport).provide(_request())
@@ -136,7 +136,7 @@ def test_shadow_without_policy_or_key_never_sends(tmp_path, drop, expect):
 
 def test_shadow_failures_never_change_output(tmp_path):
     hits = _notes(tmp_path)
-    off = _provider(tmp_path, Search(hits), {}).provide(_request())
+    off = _provider(tmp_path, Search(hits), {task_memory_rerank.RERANK_ENV: "off"}).provide(_request())
     out = _provider(tmp_path, Search(hits), _env(tmp_path), NoulTransport({}, fail={"Note 4"})).provide(_request())
     assert out == off and _receipts(tmp_path)[-1]["fallback"] == "error:transport"
     out = _provider(tmp_path, Search(hits, fail_on_limit=12), _env(tmp_path), NoulTransport({})).provide(_request())
@@ -249,3 +249,16 @@ def test_deadline_expiry_during_sync_shadow_is_not_swallowed(tmp_path):
     provider = _provider(tmp_path, DeadlineSearch(_notes(tmp_path)), _env(tmp_path), NoulTransport({}))
     with pytest.raises(TimeoutError):
         provider.provide(_request())
+
+
+def test_default_production_keeps_excluded_slot_and_never_sends_its_content(tmp_path):
+    env = _env(tmp_path)
+    del env[task_memory_rerank.RERANK_ENV]
+    transport = NoulTransport({"Note 9": 0.95, "Note 5": 0.9, "Note 1": 0.2})
+    search = Search(_notes(tmp_path, private=(2,)))
+    payload = _provider(tmp_path, search, env, transport).provide(_request())
+    [receipt] = _receipts(tmp_path)
+    assert receipt["mode"] == "r75" and receipt["applied_arm"] == "R75"
+    assert [c["note_id"] for c in payload["candidates"]][:2] == ["note-9", "note-2"]
+    assert "Note 2" not in transport.calls and len(transport.calls) == 11
+    assert SECRET_BODY not in json.dumps(receipt)

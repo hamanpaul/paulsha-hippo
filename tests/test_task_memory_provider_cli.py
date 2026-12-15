@@ -85,4 +85,5 @@ def test_task_memory_help_lists_protocol_modes(capsys):
     assert "provide" in help_text
     assert "fetch" in help_text
     assert "stdin envelope" in help_text
+    assert "JEV R75" in help_text
     assert "取回 note" in help_text

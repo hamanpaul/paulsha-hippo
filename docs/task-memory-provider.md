@@ -7,7 +7,7 @@
 - provider 只接受 schema major `1` 的 Cortex task-memory envelope。
 - `delivery.host_scope.allowed_evidence_sources` 必須精確包含 `hippo`，否則回 `permission-denied` 且不呼叫搜尋。
 - envelope 的頂層 `project` 必須等於 `delivery.host_scope.repo`。Hippo 將 repo remote 正規化後，必須在既有 `projects.yaml` 與 generated `project-hippo.yaml` union registry 中唯一對應到一個 slug；沒有對應或對應多個 slug 都回 `scope-mismatch`。
-- MOC 搜尋固定傳入該 slug、`limit=3`、`include_decayed=false`。provider 不會以 `project=None` 執行全域搜尋。
+- MOC 搜尋固定傳入該 slug 及 `include_decayed=false`。基準排序 A 取前三名，R75 從最多 12 則中選出前三名。provider 不會以 `project=None` 執行全域搜尋。
 - 回傳 payload 的 `project` 保持 Cortex canonical repo；內部 Hippo slug 不作為跨程序 project identity。
 
 ## Provide
@@ -67,13 +67,20 @@ fetch 重新核對來源授權、registry project、task/project、manifest cano
 3. 建立 per-task `fetch_note(task_id, note_id)` closure，捕捉原 request 與已驗證 provider payload 的 manifest；核對 task ID 後將 `{envelope, manifest, note_id}` 傳給 `hippo task-memory fetch`。成功時解析 stdout 的 `content`，回傳字串給 Cortex callback；Hippo 與 Cortex 都驗 content hash。
 4. Cortex 負責自己的 receipt/sidecar。Hippo provider 不回寫 task KPI，也不改 legacy usage ledger。
 
-## R75 重排序 shadow 與 A/B（#176，決策紀錄 v5 Q1；預設關閉）
+## JEV System One 正式排序與回退
 
-`off` 不執行 rerank；`shadow` 只量測、不改正式輸出；`ab` 依 task ID 分組並允許 R75 組改變正式候選。`shadow` 與 `ab` 僅限 public cortex 的 repo 與 project slug，且送出前都需要 deny terms 檔與 `TYPESAFE_API_KEY`。真正打開會把 live public cortex 記憶送往 TypeSafe 的模式，需先核准。
+`provide` 預設採用 `r75`。僅當 repo 與 registry slug 都符合公開的 `github.com/hamanpaul/paulsha-cortex` 時才啟用。其他專案直接交付 A，沒有模型呼叫或正式重排收據。一般提示注入與 `hippo recall` 不走此路徑。
+
+**升級注意**　已設定私有字詞清單與 TypeSafe 存取憑證的環境，若省略模式，合格任務會將 intent、候選標題及內文前 800 字元送到 TypeSafe System One。僅在已核准外送的環境提供這兩項設定。原有 `ab` 或 `shadow` 設定會繼續生效，移除設定或明確指定 `r75` 才切換到正式排序。撤銷授權或要停用時，在呼叫端設 `HIPPO_TASK_MEMORY_RERANK=off`。
+
+1. 每個合格任務都同步執行下述 A/B 流程中的 R75 路徑，略過雜湊分組。每次最多 12 次平行評分，模型為 `jev-1.13.0`。禁止送出的候選保留原位。
+2. 缺少必要設定、任務命中禁止詞、可送出候選少於兩則、模型錯誤或單次評分逾時，交付原本 A 的結果。整個 provider 超時仍回傳 exit 11。
+3. 正式收據沿用下方檔案與欄位，額外標記 `mode=r75`。核對 `applied_arm`、`fallback` 及交付 manifest 雜湊。統計 A/B 時請排除正式收據。排序生效不代表下游已使用記憶。
+4. `note_fetch` 仍逐一檢查 manifest 成員、範圍及內容雜湊。正式排序和 A/B 的 R75 組從同專案前 12 名定位已交付項目，不再次呼叫 JEV。請在 provide 與 fetch 間保持相同模式及分組設定。
 
 | 環境變數 | 說明 |
 |---|---|
-| `HIPPO_TASK_MEMORY_RERANK` | `off`（預設）、`shadow` 或 `ab`，大小寫不敏感；其他值都視為 off。off 時不做任何事、零外部呼叫 |
+| `HIPPO_TASK_MEMORY_RERANK` | 未設定時使用 `r75`。可指定 `r75`、`off`、`shadow` 或 `ab`，忽略大小寫。空字串與未知值視同 `off`，不呼叫模型 |
 | `HIPPO_TASK_MEMORY_RERANK_DENY_TERMS` | 私有字詞清單檔路徑（一行一個）。缺少或空白時回退，不送出 |
 | `TYPESAFE_API_KEY` | TypeSafe key，只從 environment 讀取。缺少時回退，不送出 |
 | `HIPPO_TASK_MEMORY_AB_SEED` | A/B 分組 seed；預設固定為 `q2-2026-10` |

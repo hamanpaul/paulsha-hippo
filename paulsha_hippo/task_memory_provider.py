@@ -83,7 +83,6 @@ class TaskMemoryProvider:
         self.memory_root = Path(memory_root).expanduser() if memory_root is not None else paths.memory_root()
         self.projects = projects
         self.search_fn = search_fn or moc_search
-        # #176：R75 重排序 shadow 的 feature flag 與注入點（預設 off，不影響正式輸出）
         self.environ = environ
         self.rerank_jev_factory = rerank_jev_factory
         # CLI 設 defer_shadow=True：正式輸出寫出後才由脫離的背景行程跑 shadow，不增加 pull 延遲
@@ -96,17 +95,10 @@ class TaskMemoryProvider:
         self.pending_shadow = None
         request = _validate_envelope(envelope)
         project_slug = self._resolve_project(request["project"])
-        env = os.environ if self.environ is None else self.environ
-        rerank_mode = "off"
-        rerank_module = None
-        if env.get("HIPPO_TASK_MEMORY_RERANK", "").strip().lower() in {"shadow", "ab"}:
-            # Keep off fully lazy: the default path does not import task_memory_rerank.
+        rerank_mode, arm, in_scope = self._rerank_plan(request, project_slug)
+        if arm is not None:
             from . import task_memory_rerank as rerank_module
 
-            rerank_mode = rerank_module.mode(env)
-        ab_arm = rerank_module.ab_arm(request["task_id"], env) if rerank_mode == "ab" else None
-        ab_in_scope = (rerank_module.in_scope(request, project_slug)
-                       if rerank_mode == "ab" else False)
         try:
             hits = self.search_fn(
                 self.memory_root,
@@ -164,27 +156,24 @@ class TaskMemoryProvider:
         notes_a = load_candidates(hits)
         notes = notes_a
         rerank_result = None
-        ab_applied_arm = "A"
-        ab_fallback = None
-        if rerank_mode == "ab" and ab_arm == "R75":
-            if ab_in_scope:
-                rerank_result = rerank_module.production_rerank(
-                    memory_root=self.memory_root, request=request, project_slug=project_slug,
-                    search_fn=self.search_fn, read_note=_read_note, environ=self.environ,
-                    jev_factory=self.rerank_jev_factory)
-                if rerank_result.get("selected_hits"):
-                    try:
-                        notes = load_candidates(rerank_result["selected_hits"], rerank_result.get("notes_by_id"))
-                        ab_applied_arm = "R75"
-                    except _DeadlineExpired:
-                        raise
-                    except Exception:  # noqa: BLE001 - keep A if R75 results cannot form a payload
-                        notes = notes_a
-                        ab_fallback = "payload-error"
-                else:
-                    ab_fallback = rerank_result.get("fallback") or "top-empty"
+        applied_arm = "A"
+        fallback = "out-of-scope" if arm and not in_scope else None
+        if arm == "R75" and in_scope:
+            rerank_result = rerank_module.production_rerank(
+                memory_root=self.memory_root, request=request, project_slug=project_slug,
+                search_fn=self.search_fn, read_note=_read_note, environ=self.environ,
+                jev_factory=self.rerank_jev_factory)
+            if rerank_result.get("selected_hits"):
+                try:
+                    notes = load_candidates(rerank_result["selected_hits"], rerank_result.get("notes_by_id"))
+                    applied_arm = "R75"
+                except _DeadlineExpired:
+                    raise
+                except Exception:  # noqa: BLE001 - keep A if R75 results cannot form a payload
+                    notes = notes_a
+                    fallback = "payload-error"
             else:
-                ab_fallback = "out-of-scope"
+                fallback = rerank_result.get("fallback") or "top-empty"
 
         # 先交由 #146 純函式做欄位驗證、遮蔽與 excerpt 截斷，再為 inline
         # 綁定「實際會交給 Cortex 的 excerpt」bytes 計算 content_hash。
@@ -242,38 +231,44 @@ class TaskMemoryProvider:
             except (TypeError, ValueError):
                 raise TaskMemoryProviderError("provider-error") from None
 
-        if ab_applied_arm == "R75":
+        if applied_arm == "R75":
             try:
                 validated = finalize(notes)
             except TaskMemoryProviderError:
                 # R75 任何失敗一律回退 A：payload、manifest 或 validate 出錯都交付 A 的三則。
                 notes = notes_a
-                ab_applied_arm = "A"
-                ab_fallback = "payload-error"
+                applied_arm = "A"
+                fallback = "payload-error"
                 validated = finalize(notes)
         else:
             validated = finalize(notes)
-        if rerank_mode == "ab":
-            if ab_arm == "R75":
-                receipt = rerank_module.ab_receipt(
-                    memory_root=self.memory_root, request=request, project_slug=project_slug,
-                    production_payload=validated, arm="R75", applied_arm=ab_applied_arm,
-                    rerank_result=rerank_result, fallback=ab_fallback or (rerank_result or {}).get("fallback"),
-                    production_a_top3=[note.get("note_id") for note in notes_a])
-                if ab_fallback:
-                    receipt["fallback"] = ab_fallback
-                self._append_rerank_receipt(rerank_module, receipt)
-            elif not ab_in_scope:
-                receipt = rerank_module.ab_receipt(
-                    memory_root=self.memory_root, request=request, project_slug=project_slug,
-                    production_payload=validated, arm="A", applied_arm="A", fallback="out-of-scope",
-                    production_a_top3=[note.get("note_id") for note in notes_a])
-                self._append_rerank_receipt(rerank_module, receipt)
-            else:
-                self._rerank_shadow(request, project_slug, validated, arm="A")
-        elif rerank_mode == "shadow":
-            self._rerank_shadow(request, project_slug, validated)
+        if arm == "R75" or fallback == "out-of-scope":
+            receipt = rerank_module.ab_receipt(
+                memory_root=self.memory_root, request=request, project_slug=project_slug,
+                production_payload=validated, arm=arm, applied_arm=applied_arm,
+                rerank_result=rerank_result, fallback=fallback,
+                production_a_top3=[note["note_id"] for note in notes_a])
+            if rerank_mode == "r75":
+                receipt["mode"] = "r75"
+            self._append_rerank_receipt(rerank_module, receipt)
+        elif rerank_mode in {"ab", "shadow"}:
+            self._rerank_shadow(request, project_slug, validated, arm=arm)
         return validated
+
+    def _rerank_plan(self, request: Mapping[str, Any], project_slug: str) -> tuple[str, str | None, bool]:
+        """Provide 與 fetch 共用同一個分組及範圍判定。明確關閉時不載入重排模組。"""
+        env = os.environ if self.environ is None else self.environ
+        if env.get("HIPPO_TASK_MEMORY_RERANK", "").strip().lower() == "off":
+            return "off", None, False
+        from . import task_memory_rerank
+
+        mode = task_memory_rerank.mode(env)
+        in_scope = task_memory_rerank.in_scope(request, project_slug)
+        if mode == "r75" and in_scope:
+            return mode, "R75", True
+        if mode == "ab":
+            return mode, task_memory_rerank.ab_arm(request["task_id"], env), in_scope
+        return mode, None, in_scope
 
     def _append_rerank_receipt(self, rerank_module, receipt: Mapping[str, Any]) -> None:
         try:
@@ -289,7 +284,7 @@ class TaskMemoryProvider:
         env = os.environ if self.environ is None else self.environ
         flag = env.get("HIPPO_TASK_MEMORY_RERANK", "").strip().lower()
         if flag not in {"shadow", "ab"} or (flag == "ab" and arm != "A"):
-            return  # 預設 off：不 import、不做任何事
+            return
         from . import task_memory_rerank
 
         if self.defer_shadow:
@@ -325,12 +320,19 @@ class TaskMemoryProvider:
             project=request["project"],
             note_id=note_id,
         )
+        # R75 交付的前三名可能來自原始第 4–12 名。只定位已驗證的 manifest 成員，不重送評分。
+        _, arm, in_scope = self._rerank_plan(request, project_slug)
+        limit = MAX_CANDIDATES
+        if arm == "R75" and in_scope:
+            from .task_memory_rerank import SHADOW_LIMIT
+
+            limit = SHADOW_LIMIT
         try:
             hits = self.search_fn(
                 self.memory_root,
                 request["intent"],
                 project=project_slug,
-                limit=MAX_CANDIDATES,
+                limit=limit,
                 include_decayed=False,
             )
         except PermissionError:
@@ -342,7 +344,7 @@ class TaskMemoryProvider:
 
         selected = next(
             (
-                hit for hit in hits[:MAX_CANDIDATES]
+                hit for hit in hits[:limit]
                 if isinstance(hit, Mapping) and hit.get("slice_id") == note_id
             ),
             None,

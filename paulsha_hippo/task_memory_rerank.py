@@ -1,8 +1,9 @@
-"""#176：task-memory R75 重排序 shadow（決策紀錄 v5 Q1；feature flag，預設關閉）。
+"""Task memory 的 JEV System One R75 重排序。
 
 ``HIPPO_TASK_MEMORY_RERANK``：
 
-- ``off``（預設）：什麼都不做，零 TypeSafe 呼叫、不增加延遲。
+- ``r75``（預設）：符合外送條件的 public paulsha-cortex 任務同步重排，失敗時交付 A。
+- ``off``：什麼都不做，零 TypeSafe 呼叫、不增加延遲。
 - ``shadow``：只對 public paulsha-cortex 生效。正式輸出維持 A（``moc.search(limit=3)``），本模組另外做一次
   ``moc.search(limit=12)``，經送出前過濾後以 R75-slot-v1（``h2_bench.rerank_r75``）重排，並寫一筆 shadow
   receipt。任何失敗都只記在 receipt，不影響正式輸出。
@@ -10,7 +11,7 @@
   嘗試 R75，遇到前置條件或 rerank 失敗時正式輸出回退至 A。
 
 receipt 不保存記憶內容與原始 intent，只存 note ID、content digest、分數與排序。缺 TypeSafe key 或私有
-字詞清單時直接回退，完全不送出。真正打開 shadow 需要 Paul 核准 live public-memory egress。
+字詞清單時直接回退，完全不送出。僅允許已核准的公開專案範圍。
 
 CLI（``hippo task-memory provide``）不同步跑 shadow：正式輸出寫出後，``spawn_detached`` 把最小 job 寫進私有
 暫存檔（0600），再起一個脫離的背景行程（``python -m paulsha_hippo.task_memory_rerank --job <檔>``）計算並寫
@@ -46,8 +47,8 @@ RECEIPT_SCHEMA = "hippo/task-memory-rerank-shadow/v1"
 
 def mode(environ: Mapping[str, str] | None = None) -> str:
     env = os.environ if environ is None else environ
-    value = env.get(RERANK_ENV, "").strip().lower()
-    return value if value in {"shadow", "ab"} else "off"
+    value = env.get(RERANK_ENV, "r75").strip().lower()
+    return value if value in {"r75", "shadow", "ab"} else "off"
 
 
 def ab_arm(task_id: str, environ: Mapping[str, str] | None = None) -> str:
