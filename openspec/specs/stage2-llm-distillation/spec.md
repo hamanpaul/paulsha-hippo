@@ -1,11 +1,16 @@
 # stage2-llm-distillation Specification
 
 ## Purpose
-TBD - created by archiving change stage2-phase2-llm-promoter. Update Purpose after archive.
+定義單一工作階段的內容如何經外部代理蒸餾為知識切片，涵蓋代理選擇、資源預算、輸出驗證、來源追蹤與失敗復原。
+
 ## Requirements
 ### Requirement: Per-session LLM atomic distillation
 
-When the atomizer runs with `promoter: llm`, the system SHALL distill one session's fragments into one or more knowledge atoms via the canonical configured backend, allowing cross-fragment merge and single-fragment split, and SHALL attach per-batch `relates_to` and `mentions` relations and `tags`. Promotion MUST be per-session logically all-or-nothing: every produced atom MUST pass the semantic, title, project, provenance, and `slice_frontmatter.validate` gates before publication begins. Publication SHALL use a recoverable transaction journal and commit marker so a crash or I/O failure cannot make a partially published session eligible for MOC/index; the next run SHALL deterministically finish or roll back the prepared transaction before new work. Each atom's `slice_id` MUST be content-derived so identical content yields a stable ID across re-runs. The processing ledger record MUST carry `promoter="llm"` and the verifiable provenance defined by this change, including `skill_hash`.
+When the atomizer runs with `promoter: llm`, the system SHALL distill one session's fragments into one or more knowledge atoms via the canonical configured backend, allowing cross-fragment merge and single-fragment split, and SHALL attach per-batch `relates_to` and `mentions` relations and `tags`. Promotion MUST be per-session logically all-or-nothing: every produced atom MUST pass the semantic, title, project, provenance, and `slice_frontmatter.validate` gates before publication begins.
+
+#### Scenario: Recoverable session publication
+- **WHEN** a session is ready for publication
+- **THEN** Publication SHALL use a recoverable transaction journal and commit marker so a crash or I/O failure cannot make a partially published session eligible for MOC/index; the next run SHALL deterministically finish or roll back the prepared transaction before new work. Each atom's `slice_id` MUST be content-derived so identical content yields a stable ID across re-runs. The processing ledger record MUST carry `promoter="llm"` and the verifiable provenance defined by this change, including `skill_hash`.
 
 #### Scenario: Session distilled into multiple atoms
 - **WHEN** a session with multiple concepts is promoted with `promoter: llm`
@@ -33,7 +38,11 @@ The atomize LLM call SHALL set the agent subprocess output-token ceiling from co
 
 ### Requirement: Fail-closed distillation under agent unavailability
 
-LLM distillation MUST be fail-closed across the configured external-agent chain. When one profile is missing, ineligible, rate-limited, unavailable, times out, exits non-zero, returns empty output, or returns unparseable/invalid JSON, no atom for that attempt SHALL be published and no source data SHALL be lost. Only an explicitly allowlisted retryable category MAY advance to the next profile within the global fallback budget. The complete session SHALL restart from its frozen input with one profile pinned for that attempt; staged chunks from different profiles MUST NOT be combined. After the acyclic chain or global deadline/attempt/call budget is exhausted, the session SHALL enter `parked` once with sanitized attempt-chain evidence and SHALL NOT be retried automatically until an explicit gated requeue. Input-contract, policy, unsafe, invalid configuration, and context-budget failures MUST stop without fallback. Logs and evidence MUST NOT contain raw backend output, prompts, session content, credentials, credential env names, or secret paths.
+LLM distillation MUST be fail-closed across the configured external-agent chain. When one profile is missing, ineligible, rate-limited, unavailable, times out, exits non-zero, returns empty output, or returns unparseable/invalid JSON, no atom for that attempt SHALL be published and no source data SHALL be lost. Only an explicitly allowlisted retryable category MAY advance to the next profile within the global fallback budget.
+
+#### Scenario: Retry and exhaustion limits
+- **WHEN** the router handles a failed attempt
+- **THEN** The complete session SHALL restart from its frozen input with one profile pinned for that attempt; staged chunks from different profiles MUST NOT be combined. After the acyclic chain or global deadline/attempt/call budget is exhausted, the session SHALL enter `parked` once with sanitized attempt-chain evidence and SHALL NOT be retried automatically until an explicit gated requeue. Input-contract, policy, unsafe, invalid configuration, and context-budget failures MUST stop without fallback. Logs and evidence MUST NOT contain raw backend output, prompts, session content, credentials, credential env names, or secret paths.
 
 #### Scenario: Backend unavailable follows bounded retry then park
 - **WHEN** the service-effective backend is unavailable for a session attempt
@@ -53,7 +62,11 @@ Switching the dream loop to `promoter: llm` SHALL apply LLM distillation to newl
 
 ### Requirement: Two-layer MOC rendering of distilled atoms
 
-The MOC builder SHALL group a project's active knowledge slices by their agent-qualified session key (`distilled_from`, falling back to `source_session`) and render each session's per-session title as the navigational spine with that session's slices nested beneath it. A slice lacking a session title SHALL degrade to its basename label (or a neutral spine when no session key is present). Rendering MUST remain deterministic and MUST NOT fail on a mixed `identity`/`llm` knowledge layer. (Only active knowledge slices are enumerated; a session with no slice is not listed.)
+The MOC builder SHALL group a project's active knowledge slices by their agent-qualified session key (`distilled_from`, falling back to `source_session`) and render each session's per-session title as the navigational spine with that session's slices nested beneath it. A slice lacking a session title SHALL degrade to its basename label (or a neutral spine when no session key is present).
+
+#### Scenario: Mixed knowledge layers
+- **WHEN** the builder enumerates active slices
+- **THEN** Rendering MUST remain deterministic and MUST NOT fail on a mixed `identity`/`llm` knowledge layer. (Only active knowledge slices are enumerated; a session with no slice is not listed.)
 
 #### Scenario: Session with atoms renders hierarchically
 - **WHEN** the MOC builder renders a session that has distilled atoms
@@ -65,7 +78,19 @@ The MOC builder SHALL group a project's active knowledge slices by their agent-q
 
 ### Requirement: External CLI-only credential boundary
 
-Hippo SHALL invoke distillation agents only as external headless CLI processes. Hippo MUST NOT accept, resolve, persist, log, or attest provider API-key values, credential env names, OAuth state, secret-file paths, provider base URLs, or direct provider HTTP/SDK configuration. Legacy `openai-compatible`, `base_url`, `api_key_env`, direct HTTP clients, provider proxy environment wiring, and direct Gemma TCP routes SHALL be removed from runtime and either rejected or explicitly removed by migration. Any prohibited direct-provider field containing a non-empty value—including a credential, credential env name, OAuth state, secret path, or provider URL—SHALL block migration as `operator-redaction-required`; Hippo SHALL report only the field/path and MUST NOT copy, back up, apply, resolve, or log the value. The operator MUST sanitize it outside Hippo before migration can continue. Atomization, importer title generation, and SkillOpt SHALL use the same external-agent router so no provider-specific side channel bypasses the profile and provenance contract.
+Hippo SHALL invoke distillation agents only as external headless CLI processes. Hippo MUST NOT accept, resolve, persist, log, or attest provider API-key values, credential env names, OAuth state, secret-file paths, provider base URLs, or direct provider HTTP/SDK configuration.
+
+#### Scenario: Removing legacy provider routes
+- **WHEN** Hippo loads or migrates legacy settings
+- **THEN** Legacy `openai-compatible`, `base_url`, `api_key_env`, direct HTTP clients, provider proxy environment wiring, and direct Gemma TCP routes SHALL be removed from runtime and either rejected or explicitly removed by migration.
+
+#### Scenario: External redaction before migration
+- **WHEN** migration encounters a direct-provider field
+- **THEN** Any prohibited direct-provider field containing a non-empty value—including a credential, credential env name, OAuth state, secret path, or provider URL—SHALL block migration as `operator-redaction-required`; Hippo SHALL report only the field/path and MUST NOT copy, back up, apply, resolve, or log the value. The operator MUST sanitize it outside Hippo before migration can continue.
+
+#### Scenario: Router consistency
+- **WHEN** a supported task invokes an agent
+- **THEN** Atomization, importer title generation, and SkillOpt SHALL use the same external-agent router so no provider-specific side channel bypasses the profile and provenance contract.
 
 #### Scenario: Legacy direct-provider configuration is rejected
 - **WHEN** runtime or migration input contains a provider base URL, API-key field/env-name, or direct HTTP backend
@@ -77,7 +102,15 @@ Hippo SHALL invoke distillation agents only as external headless CLI processes. 
 
 ### Requirement: Declarative external-agent profiles
 
-Each profile SHALL declare at least `id`, `tier`, `priority`, typed `traits`, allowed `task_classes`, `model`, `effort`, `supported_efforts`, `argv`, `timeout`, eligibility constraints, and fallback policy. Dream SHALL select only profiles whose `task_classes` include `atomization` and whose zero-tool/no-MCP/no-custom-instructions/no-ask-user/no-remote restrictions are verifiably effective. `argv` SHALL be a token list executed with `shell=False`; aliases, shell functions, `bash -c`, `sh -c`, shell interpolation, permission bypass, `--yolo`, `--autopilot`, and tool-enabled execution are forbidden. The prompt SHALL be supplied only through stdin and `{PROMPT}` SHALL be invalid in command templates. Only complete-token `{MODEL}` and `{EFFORT}` placeholders MAY be rendered, after profile-specific allowlist validation. The executable SHALL resolve in the service environment; a `.bashrc` alias such as `cg` is insufficient and requires a real external launcher executable. Child processes SHALL receive a fixed minimal non-secret environment allowlist instead of inherited `os.environ`; provider credential variables and configurable credential pass-through are forbidden. A CLI that needs env-based authentication SHALL use an external launcher that obtains and injects credentials outside Hippo.
+Each profile SHALL declare at least `id`, `tier`, `priority`, typed `traits`, allowed `task_classes`, `model`, `effort`, `supported_efforts`, `argv`, `timeout`, eligibility constraints, and fallback policy. Dream SHALL select only profiles whose `task_classes` include `atomization` and whose zero-tool/no-MCP/no-custom-instructions/no-ask-user/no-remote restrictions are verifiably effective.
+
+#### Scenario: Command rendering
+- **WHEN** the router prepares a profile invocation
+- **THEN** `argv` SHALL be a token list executed with `shell=False`; aliases, shell functions, `bash -c`, `sh -c`, shell interpolation, permission bypass, `--yolo`, `--autopilot`, and tool-enabled execution are forbidden. The prompt SHALL be supplied only through stdin and `{PROMPT}` SHALL be invalid in command templates. Only complete-token `{MODEL}` and `{EFFORT}` placeholders MAY be rendered, after profile-specific allowlist validation.
+
+#### Scenario: Service environment
+- **WHEN** the service launches a profile
+- **THEN** The executable SHALL resolve in the service environment; a `.bashrc` alias such as `cg` is insufficient and requires a real external launcher executable. Child processes SHALL receive a fixed minimal non-secret environment allowlist instead of inherited `os.environ`; provider credential variables and configurable credential pass-through are forbidden. A CLI that needs env-based authentication SHALL use an external launcher that obtains and injects credentials outside Hippo.
 
 #### Scenario: Interactive shell alias is not deployable
 - **WHEN** a profile command resolves only because an interactive shell defines an alias or function
@@ -97,13 +130,23 @@ Each profile SHALL declare at least `id`, `tier`, `priority`, typed `traits`, al
 
 ### Requirement: Deterministic tiered fallback
 
-The default ordered groups SHALL be Tier 1 `claude` and `codex` as difficult-decision judges, Tier 2 `agy` and `cg` as fast-response/heavy-work agents, and Tier 3 `co-gem`, `claude-gem`, and custom local profiles as low-cost fallback. Exact order within a tier SHALL use explicit numeric priority. Traits SHALL be reviewable routing metadata, not free-form instructions that permit the model to choose its successor. The fallback graph SHALL be acyclic and constrained by a global deadline, maximum attempts, maximum agent calls, and per-profile circuit breaker/cooldown. Dream profiles SHALL disable CLI-native model fallback/retry; a CLI for which preflight cannot prove native fallback is disabled SHALL be ineligible, so Hippo remains the sole routing and budget authority.
+The default ordered groups SHALL be Tier 1 `claude` and `codex` as difficult-decision judges, Tier 2 `agy` and `cg` as fast-response/heavy-work agents, and Tier 3 `co-gem`, `claude-gem`, and custom local profiles as low-cost fallback. Exact order within a tier SHALL use explicit numeric priority. Traits SHALL be reviewable routing metadata, not free-form instructions that permit the model to choose its successor.
 
-The global deadline SHALL scale with the number of prompt chunks the session was packed into, bounded by a fixed floor and a fixed ceiling, so that a session's chain budget bears a defined relationship to the work it contains. The per-call timeout SHALL remain a separate fixed bound and MUST NOT be widened by this scaling; hang protection is not negotiable. A profile MAY declare a maximum session size it is suited for; when a session exceeds that declaration the profile SHALL be ineligible for that session, SHALL be recorded in attempt provenance, and MUST NOT consume an agent call.
+#### Scenario: Routing and retry authority
+- **WHEN** the router builds a chain
+- **THEN** The fallback graph SHALL be acyclic and constrained by a global deadline, maximum attempts, maximum agent calls, and per-profile circuit breaker/cooldown. Dream profiles SHALL disable CLI-native model fallback/retry; a CLI for which preflight cannot prove native fallback is disabled SHALL be ineligible, so Hippo remains the sole routing and budget authority.
 
-A valid `no_findings` response SHALL be success and MUST NOT trigger fallback. Allowlisted profile-ineligible, auth, rate-limit, capacity, timeout, transport/process, empty-output, and invalid-output categories MAY advance; deterministic input-contract, policy/config, unsafe, or context-budget failures MUST NOT. Success after one or more failed profiles SHALL be reported as `degraded-success`, retaining every prior failure and the fallback reason. Exhaustion SHALL park the session once.
+#### Scenario: Session and call bounds
+- **WHEN** the session has been packed into chunks
+- **THEN** The global deadline SHALL scale with the number of prompt chunks the session was packed into, bounded by a fixed floor and a fixed ceiling, so that a session's chain budget bears a defined relationship to the work it contains. The per-call timeout SHALL remain a separate fixed bound and MUST NOT be widened by this scaling; hang protection is not negotiable. A profile MAY declare a maximum session size it is suited for; when a session exceeds that declaration the profile SHALL be ineligible for that session, SHALL be recorded in attempt provenance, and MUST NOT consume an agent call.
 
-Chunk outputs that already passed response validation SHALL be retained across profile transitions: the next eligible profile SHALL resume from the first chunk that has no validated output rather than repeating validated work. The prompt sequence SHALL remain frozen and every chunk SHALL still be validated individually. Retention MUST NOT weaken exhaustion semantics: when no profile can complete the remaining chunks the session SHALL still be parked exactly once with no partial publication.
+#### Scenario: Routing after a response
+- **WHEN** the router evaluates an attempt outcome
+- **THEN** A valid `no_findings` response SHALL be success and MUST NOT trigger fallback. Allowlisted profile-ineligible, auth, rate-limit, capacity, timeout, transport/process, empty-output, and invalid-output categories MAY advance; deterministic input-contract, policy/config, unsafe, or context-budget failures MUST NOT. Success after one or more failed profiles SHALL be reported as `degraded-success`, retaining every prior failure and the fallback reason. Exhaustion SHALL park the session once.
+
+#### Scenario: Resuming a partial session
+- **WHEN** the router advances to another profile
+- **THEN** Chunk outputs that already passed response validation SHALL be retained across profile transitions: the next eligible profile SHALL resume from the first chunk that has no validated output rather than repeating validated work. The prompt sequence SHALL remain frozen and every chunk SHALL still be validated individually. Retention MUST NOT weaken exhaustion semantics: when no profile can complete the remaining chunks the session SHALL still be parked exactly once with no partial publication.
 
 #### Scenario: Primary auth failure falls back deterministically
 - **WHEN** the first Tier 1 profile returns a sanitized auth failure and policy allows fallback
@@ -135,9 +178,19 @@ Chunk outputs that already passed response validation SHALL be retained across p
 
 ### Requirement: Profile-bound cache and attempt provenance
 
-Distillation cache identity SHALL include task class/operation, response-schema hash/version, router-contract version, profile ID/revision, tier, requested model, requested effort, rendered command fingerprint, effective config hash, skill hash, and prompt hash. Processing records and atoms SHALL retain the selected profile/tier, attempt index, requested model/effort, observed model when verifiable, model-verification status, elapsed time, sanitized failure category, fallback reason, and command/config/skill/build identities. A cache entry or staged output from one operation, schema, profile, or profile revision MUST NOT satisfy another.
+Distillation cache identity SHALL include task class/operation, response-schema hash/version, router-contract version, profile ID/revision, tier, requested model, requested effort, rendered command fingerprint, effective config hash, skill hash, and prompt hash.
 
-When more than one profile contributed validated chunks to a single session, provenance SHALL identify the producing profile for each chunk, and the session-level record SHALL report `degraded-success`. A session completed by multiple profiles MUST NOT be recorded as the product of a single profile. Routing declarations that change which profile is eligible for a session SHALL participate in cache-namespace identity so that a routing change cannot replay outputs produced under different routing, while leaving the rendered command fingerprint unchanged when the command itself is unchanged.
+#### Scenario: Attempt identity and cache isolation
+- **WHEN** the router records or reuses a result
+- **THEN** Processing records and atoms SHALL retain the selected profile/tier, attempt index, requested model/effort, observed model when verifiable, model-verification status, elapsed time, sanitized failure category, fallback reason, and command/config/skill/build identities. A cache entry or staged output from one operation, schema, profile, or profile revision MUST NOT satisfy another.
+
+#### Scenario: Mixed-profile provenance
+- **WHEN** several profiles contribute validated chunks
+- **THEN** When more than one profile contributed validated chunks to a single session, provenance SHALL identify the producing profile for each chunk, and the session-level record SHALL report `degraded-success`. A session completed by multiple profiles MUST NOT be recorded as the product of a single profile.
+
+#### Scenario: Eligibility changes
+- **WHEN** a routing declaration changes
+- **THEN** Routing declarations that change which profile is eligible for a session SHALL participate in cache-namespace identity so that a routing change cannot replay outputs produced under different routing, while leaving the rendered command fingerprint unchanged when the command itself is unchanged.
 
 #### Scenario: Agent configuration change invalidates cache
 - **WHEN** task class, response schema, router contract, profile, model, effort, command template, config, skill, or prompt changes
@@ -149,7 +202,15 @@ When more than one profile contributed validated chunks to a single session, pro
 
 ### Requirement: Session semantic content preservation
 
-The importer SHALL represent the generated session title separately from all adapter-provided assistant outcomes. A normalized session SHALL preserve every ordered, complete assistant output in `assistant_messages`; `assistant_summary` SHALL remain a compatibility field equal to the final non-empty assistant message. Neither field MAY be truncated by the importer. Title generation MUST NOT overwrite or replace either semantic field. The rendered inbox artifact SHALL use the generated `session_title` for title metadata and SHALL preserve the original assistant outcomes in the semantic body consumed by atomization. Each snapshot SHALL carry a unique `capture_id`; an explicit `parent_session_id` SHALL be retained only when supported by source evidence. Legacy payloads SHALL derive `capture_id` from the byte-preserved raw payload SHA-256. When old source data no longer contains the original outcome, migration MUST report that evidence as unavailable and MUST NOT substitute a generated title as if it were the original outcome.
+The importer SHALL represent the generated session title separately from all adapter-provided assistant outcomes. A normalized session SHALL preserve every ordered, complete assistant output in `assistant_messages`; `assistant_summary` SHALL remain a compatibility field equal to the final non-empty assistant message. Neither field MAY be truncated by the importer. Title generation MUST NOT overwrite or replace either semantic field.
+
+#### Scenario: Inbox and snapshot identity
+- **WHEN** the importer renders a captured session
+- **THEN** The rendered inbox artifact SHALL use the generated `session_title` for title metadata and SHALL preserve the original assistant outcomes in the semantic body consumed by atomization. Each snapshot SHALL carry a unique `capture_id`; an explicit `parent_session_id` SHALL be retained only when supported by source evidence. Legacy payloads SHALL derive `capture_id` from the byte-preserved raw payload SHA-256.
+
+#### Scenario: Missing original outcomes
+- **WHEN** a legacy session is migrated
+- **THEN** When old source data no longer contains the original outcome, migration MUST report that evidence as unavailable and MUST NOT substitute a generated title as if it were the original outcome.
 
 #### Scenario: Generated title does not replace assistant outcome
 - **WHEN** an adapter supplies an assistant summary and title generation produces a different session title
@@ -169,9 +230,15 @@ The importer SHALL represent the generated session title separately from all ada
 
 ### Requirement: Bounded zero-tool distillation with a 32K minimum provider context
 
-Every eligible Dream external-agent profile SHALL declare a provider context of at least 32,768 tokens, while retaining fixed limits of at most 12,000 deterministically estimated input tokens, 2,048 output tokens, a 10 percent input safety margin, and an independent 48 KiB UTF-8 prompt-transport gate. A larger provider context MUST NOT raise these fixed execution limits. Fixed skill, schema, and project-registry prompt content SHALL be charged before session fragments. Fragments SHALL be packed in source order; an oversized individual fragment SHALL be split deterministically at paragraph boundaries, labeled `part n/m`, and fully covered without tail truncation. Chunks SHALL execute sequentially with parallelism one, a 300-second timeout, and at most two attempts per chunk. All chunk outputs SHALL remain staged until every chunk succeeds; the system SHALL use only deterministic local deduplication and MUST NOT invoke a reducer model. A budget that cannot be satisfied SHALL fail closed as `context_budget_exceeded`.
+Every eligible Dream external-agent profile SHALL declare a provider context of at least 32,768 tokens, while retaining fixed limits of at most 12,000 deterministically estimated input tokens, 2,048 output tokens, a 10 percent input safety margin, and an independent 48 KiB UTF-8 prompt-transport gate. A larger provider context MUST NOT raise these fixed execution limits. Fixed skill, schema, and project-registry prompt content SHALL be charged before session fragments.
 
-Each profile SHALL use its CLI-specific flags or isolation mechanism to enforce the equivalent of no available tools, no builtin MCPs, no custom instructions, no user interaction, and no remote export; inability to prove the restriction SHALL make that profile ineligible rather than silently falling back to a tool-enabled mode.
+#### Scenario: Chunk packing and execution
+- **WHEN** the distiller processes session fragments
+- **THEN** Fragments SHALL be packed in source order; an oversized individual fragment SHALL be split deterministically at paragraph boundaries, labeled `part n/m`, and fully covered without tail truncation. Chunks SHALL execute sequentially with parallelism one, a 300-second timeout, and at most two attempts per chunk. All chunk outputs SHALL remain staged until every chunk succeeds; the system SHALL use only deterministic local deduplication and MUST NOT invoke a reducer model. A budget that cannot be satisfied SHALL fail closed as `context_budget_exceeded`.
+
+#### Scenario: Profile isolation
+- **WHEN** Dream verifies an external CLI
+- **THEN** Each profile SHALL use its CLI-specific flags or isolation mechanism to enforce the equivalent of no available tools, no builtin MCPs, no custom instructions, no user interaction, and no remote export; inability to prove the restriction SHALL make that profile ineligible rather than silently falling back to a tool-enabled mode.
 
 #### Scenario: Large session is fully covered by ordered chunks
 - **WHEN** a session is approximately 53K estimated tokens
@@ -183,11 +250,23 @@ Each profile SHALL use its CLI-specific flags or isolation mechanism to enforce 
 
 ### Requirement: Explicit canonical LLM disposition
 
-The canonical response SHALL be exactly an object with fields `schema_version`, `disposition`, `reason`, and `findings`. `schema_version` SHALL equal `1`; `disposition` SHALL be either `findings` or `no_findings`; unknown fields on the canonical wrapper object and surrounding non-whitespace noise SHALL be invalid. `findings` SHALL contain one or more valid proposals and use `reason=null`. A proposal with a hard schema violation — missing or blank `title`, invalid `artifact_kind`, wrong field type, empty `body`, or empty `source_fragment_indices` — SHALL invalidate the entire response rather than publish a salvageable subset, because retrying a partially published response would non-deterministically lose findings. An unknown field on an individual proposal SHALL instead be a soft violation: the field SHALL be dropped deterministically, a warning naming the proposal index and the dropped field names SHALL be recorded for observability, the remaining fields of that proposal and every other proposal SHALL still be validated and produced, and the drop MUST NOT consume a retry or trigger fallback. When the source session has a known project, that pinned source project SHALL override model re-homing. `no_findings` SHALL contain an empty findings list and a non-empty reason. During one compatibility version, a non-empty legacy proposal array MAY be accepted. A legacy empty array, empty wrapper, empty stdout, malformed type, or unknown wrapper field SHALL be invalid and MUST NOT produce `promoted`.
+The canonical response SHALL be exactly an object with fields `schema_version`, `disposition`, `reason`, and `findings`. `schema_version` SHALL equal `1`; `disposition` SHALL be either `findings` or `no_findings`; unknown fields on the canonical wrapper object and surrounding non-whitespace noise SHALL be invalid. `findings` SHALL contain one or more valid proposals and use `reason=null`.
 
-`promoted` SHALL require `accepted_slices >= 1`. Only explicit successful `no_findings` responses from every chunk MAY terminate with zero slices, using the distinct terminal state `no-findings` and retaining the reasons.
+#### Scenario: Invalid proposals and extra fields
+- **WHEN** a proposed finding is validated
+- **THEN** A proposal with a hard schema violation — missing or blank `title`, invalid `artifact_kind`, wrong field type, empty `body`, or empty `source_fragment_indices` — SHALL invalidate the entire response rather than publish a salvageable subset, because retrying a partially published response would non-deterministically lose findings. An unknown field on an individual proposal SHALL instead be a soft violation: the field SHALL be dropped deterministically, a warning naming the proposal index and the dropped field names SHALL be recorded for observability, the remaining fields of that proposal and every other proposal SHALL still be validated and produced, and the drop MUST NOT consume a retry or trigger fallback.
 
-Parked evidence SHALL retain only structured failure metadata plus the byte count and SHA-256 of invalid model stdout; it MUST NOT persist the stdout text because a backend can echo private prompt content. Each chunk attempt SHALL clear any previous chunk's in-memory stdout before execution.
+#### Scenario: Source project and response compatibility
+- **WHEN** the distiller decodes a session response
+- **THEN** When the source session has a known project, that pinned source project SHALL override model re-homing. `no_findings` SHALL contain an empty findings list and a non-empty reason. During one compatibility version, a non-empty legacy proposal array MAY be accepted. A legacy empty array, empty wrapper, empty stdout, malformed type, or unknown wrapper field SHALL be invalid and MUST NOT produce `promoted`.
+
+#### Scenario: Terminal session status
+- **WHEN** all chunk results have been evaluated
+- **THEN** `promoted` SHALL require `accepted_slices >= 1`. Only explicit successful `no_findings` responses from every chunk MAY terminate with zero slices, using the distinct terminal state `no-findings` and retaining the reasons.
+
+#### Scenario: Failed attempt evidence
+- **WHEN** a chunk is retried or the session is parked
+- **THEN** Parked evidence SHALL retain only structured failure metadata plus the byte count and SHA-256 of invalid model stdout; it MUST NOT persist the stdout text because a backend can echo private prompt content. Each chunk attempt SHALL clear any previous chunk's in-memory stdout before execution.
 
 #### Scenario: Empty legacy array is invalid
 - **WHEN** the backend returns `[]` or a wrapper containing an empty findings array without an explicit `no_findings` disposition and reason
@@ -207,7 +286,11 @@ Parked evidence SHALL retain only structured failure metadata plus the byte coun
 
 ### Requirement: Canonical semantic atom title before publication
 
-Each LLM proposal title SHALL be persisted as canonical `title` and MAY also be mirrored to `atom_title` for compatibility. Before a session is recorded as promoted, every atom title MUST pass the same generic-title predicate used by retrieval-pool classification. The system MAY perform one bounded repair through the same canonical distiller; if the repaired title remains generic or invalid, the session SHALL follow the bounded retry/park path and no atom from that session SHALL be published. MOC naming MUST prefer canonical `title`, then compatibility `atom_title`, and MUST NOT replace a valid semantic title with an artifact/project fallback.
+Each LLM proposal title SHALL be persisted as canonical `title` and MAY also be mirrored to `atom_title` for compatibility. Before a session is recorded as promoted, every atom title MUST pass the same generic-title predicate used by retrieval-pool classification. The system MAY perform one bounded repair through the same canonical distiller; if the repaired title remains generic or invalid, the session SHALL follow the bounded retry/park path and no atom from that session SHALL be published.
+
+#### Scenario: Title selection in the MOC
+- **WHEN** the MOC builder labels a published atom
+- **THEN** MOC naming MUST prefer canonical `title`, then compatibility `atom_title`, and MUST NOT replace a valid semantic title with an artifact/project fallback.
 
 #### Scenario: Proposal title survives write, link, and index
 - **WHEN** the LLM returns a specific valid title for an atom
@@ -219,7 +302,11 @@ Each LLM proposal title SHALL be persisted as canonical `title` and MAY also be 
 
 ### Requirement: Rich project identity is distinct from filesystem placement
 
-The atomizer SHALL treat a validated project-registry ID as authoritative metadata even when the ID is not a safe single path component. Filesystem placement SHALL derive a collision-resistant stable directory key from a readable normalized prefix plus a canonical-ID hash at the path boundary, without changing the canonical project ID stored in frontmatter and ledgers. A known source project SHALL be inherited by all atoms by default and MUST NOT be silently changed by the LLM. Only a source project that is explicitly `_unknown` MAY be resolved from the union of legacy and generated project registries.
+The atomizer SHALL treat a validated project-registry ID as authoritative metadata even when the ID is not a safe single path component. Filesystem placement SHALL derive a collision-resistant stable directory key from a readable normalized prefix plus a canonical-ID hash at the path boundary, without changing the canonical project ID stored in frontmatter and ledgers.
+
+#### Scenario: Project inheritance
+- **WHEN** the atomizer assigns a project to a finding
+- **THEN** A known source project SHALL be inherited by all atoms by default and MUST NOT be silently changed by the LLM. Only a source project that is explicitly `_unknown` MAY be resolved from the union of legacy and generated project registries.
 
 #### Scenario: Remote-form project remains canonical
 - **WHEN** an imported session carries a registry-valid remote-form project ID
@@ -235,7 +322,11 @@ The atomizer SHALL treat a validated project-registry ID as authoritative metada
 
 ### Requirement: Verifiable and honest distillation provenance
 
-Every promoted processing record and atom SHALL carry distillation provenance sufficient to identify the profile revision, tier, attempt index, requested model and effort, observed model when verifiable, model-verification status, command fingerprint, fallback reason, config hash, skill hash, Hippo version, and build commit. Secrets, credential env names, secret paths, raw credentials, provider URLs, and personal executable paths MUST NOT be persisted. An external CLI that does not return authenticated model identity MUST record the observed model as unknown/unverified; a configured label MUST NOT be represented as the observed model.
+Every promoted processing record and atom SHALL carry distillation provenance sufficient to identify the profile revision, tier, attempt index, requested model and effort, observed model when verifiable, model-verification status, command fingerprint, fallback reason, config hash, skill hash, Hippo version, and build commit. Secrets, credential env names, secret paths, raw credentials, provider URLs, and personal executable paths MUST NOT be persisted.
+
+#### Scenario: Unverified model identity
+- **WHEN** the CLI provides no authenticated model identity
+- **THEN** An external CLI that does not return authenticated model identity MUST record the observed model as unknown/unverified; a configured label MUST NOT be represented as the observed model.
 
 #### Scenario: Custom argv model cannot be proven
 - **WHEN** a custom argv backend succeeds but returns no verifiable model identity
@@ -247,7 +338,11 @@ Every promoted processing record and atom SHALL carry distillation provenance su
 
 ### Requirement: Promotion and run-level publication integrity
 
-Per-session promotion SHALL require valid semantic content, canonical non-generic title, authoritative project identity, valid frontmatter, and valid checksum before the processing ledger records `promoted`. The atomizer SHALL accept a dream `run_id`, return the exact `produced_slice_ids`, and persist their correlation so dream can reconcile them after MOC/index publication across disk metadata and both metadata/FTS retrieval surfaces. A missing or excluded atom SHALL make the run degraded or failed with an explicit reason; process exit success alone MUST NOT be interpreted as publication success.
+Per-session promotion SHALL require valid semantic content, canonical non-generic title, authoritative project identity, valid frontmatter, and valid checksum before the processing ledger records `promoted`. The atomizer SHALL accept a dream `run_id`, return the exact `produced_slice_ids`, and persist their correlation so dream can reconcile them after MOC/index publication across disk metadata and both metadata/FTS retrieval surfaces.
+
+#### Scenario: Publication discrepancy
+- **WHEN** an expected atom is missing or excluded
+- **THEN** A missing or excluded atom SHALL make the run degraded or failed with an explicit reason; process exit success alone MUST NOT be interpreted as publication success.
 
 #### Scenario: Written atom missing from index degrades run
 - **WHEN** a session is promoted to a valid knowledge file but the run-level index reconciliation cannot find that atom
@@ -259,9 +354,12 @@ Per-session promotion SHALL require valid semantic content, canonical non-generi
 
 ### Requirement: Local-harness pass-2 input slicing by fragment indices
 
-The contrib local-vllm harness's second map-reduce pass (per-concept write) SHALL slice the rendered prompt down to the fragment blocks named by the concept's `fragment_indices`, expanded by a ±1 neighbor window, and SHALL preserve the prompt preamble and the `## Output` instruction block verbatim, instead of resending the full fragment payload for every concept. Slicing SHALL be a pure string transformation over the existing `[fragment N]` markers and MUST NOT require any change to the prompt contract produced by the atomizer prompt builder.
+The contrib local-vllm harness's second map-reduce pass (per-concept write) SHALL slice the rendered prompt down to the fragment blocks named by the concept's `fragment_indices`, expanded by a ±1 neighbor window, and SHALL preserve the prompt preamble and the `## Output` instruction block verbatim, instead of resending the full fragment payload for every concept.
 
-When slicing cannot be trusted — no fragment markers are found, the index set is empty, or every index is out of range — the harness SHALL fall back to the unmodified full prompt and SHALL emit a warning; a slicing failure MUST NOT cause the concept write itself to fail.
+#### Scenario: Slicing and fallback rules
+- **WHEN** the harness selects fragments from a rendered prompt
+- **THEN** Slicing SHALL be a pure string transformation over the existing `[fragment N]` markers and MUST NOT require any change to the prompt contract produced by the atomizer prompt builder.
+- **AND** When slicing cannot be trusted — no fragment markers are found, the index set is empty, or every index is out of range — the harness SHALL fall back to the unmodified full prompt and SHALL emit a warning; a slicing failure MUST NOT cause the concept write itself to fail.
 
 #### Scenario: Concept write sends only its fragment neighborhood
 - **WHEN** pass 2 writes a concept whose `fragment_indices` cover a strict subset of the session's fragments
@@ -273,7 +371,15 @@ When slicing cannot be trusted — no fragment markers are found, the index set 
 
 ### Requirement: Skipped-profile provenance on chain-budget exhaustion
 
-When the session chain budget runs out before the router has reached every enabled profile whose task classes match the session — whether the deadline expires at the pre-attempt check (reason `session_deadline`) or the deadline / agent-call budget is exhausted mid-attempt so the chunk loop raises the non-fallback `budget` category (reason `session_budget`) — the router SHALL append one attempt record for each remaining enabled, task-class-matching profile before breaking, using the existing ineligible provenance style: `failure_category="ineligible"`, the applicable reason string, zero elapsed time, and no agent call consumed. A remaining profile whose circuit breaker is currently open SHALL NOT receive a skip record, because the main loop would have silently skipped it even with budget to spare; recording it as budget-skipped would misstate provenance. Skipped-profile records MUST NOT alter dispatch order, deadline arithmetic, fallback semantics, or park behavior, and neither reason string may be added to the fallback-category allowlist. In particular, the exhausted-chain error raised for parking SHALL take its `category`, `profile_id`, `exit_code`, and `stderr` from the terminal attempt that actually ran (or was recorded by the pre-existing ineligible path), never from an appended skip record. Because skip records are appended only after the loop has already decided to break, the attempts list MAY exceed `max_attempts`; the records are provenance-only, park attempt counts derived from the list length therefore include never-executed profiles, and serialization stays bounded by the existing provenance attempt cap. The ordered attempt chain handed to parking SHALL therefore account for every enabled, task-class-matching, non-circuit-open profile, so a profile can no longer vanish from provenance because the chain budget was exhausted before its eligibility was evaluated.
+Before breaking on budget exhaustion, the router SHALL record one attempt per remaining enabled, task-class-matching profile except those with an open circuit. Use `failure_category="ineligible"`, zero elapsed time and no agent call. Use `session_deadline` for expiry before an attempt and `session_budget` when the deadline or call budget triggers a non-fallback `budget` error mid-attempt. Open circuits SHALL remain silent because they would also be skipped with sufficient budget.
+
+#### Scenario: Parking preserves the terminal attempt
+- **WHEN** the router appends provenance after exhausting the chain budget
+- **THEN** Skipped-profile records MUST NOT alter dispatch order, deadline arithmetic, fallback semantics, or park behavior, and neither reason string may be added to the fallback-category allowlist. In particular, the exhausted-chain error raised for parking SHALL take its `category`, `profile_id`, `exit_code`, and `stderr` from the terminal attempt that actually ran (or was recorded by the pre-existing ineligible path), never from an appended skip record.
+
+#### Scenario: Attempt counts after a budget break
+- **WHEN** the router serializes a chain with skipped profiles
+- **THEN** Because skip records are appended only after the loop has already decided to break, the attempts list MAY exceed `max_attempts`; the records are provenance-only, park attempt counts derived from the list length therefore include never-executed profiles, and serialization stays bounded by the existing provenance attempt cap. The ordered attempt chain handed to parking SHALL therefore account for every enabled, task-class-matching, non-circuit-open profile, so a profile can no longer vanish from provenance because the chain budget was exhausted before its eligibility was evaluated.
 
 #### Scenario: Deadline break records the profiles it skipped
 - **WHEN** earlier profile attempts consume the entire chain deadline before the router reaches later enabled, task-class-matching profiles
@@ -283,7 +389,7 @@ When the session chain budget runs out before the router has reached every enabl
 - **WHEN** the deadline or agent-call budget runs out inside an attempt (e.g. a multi-chunk session whose earlier chunks consume the whole budget), so the chunk loop raises the non-fallback `budget` category and the router breaks
 - **THEN** each remaining enabled, task-class-matching profile SHALL appear in attempt provenance as `ineligible` with reason `session_budget`, consuming no agent call, and the raised error SHALL report the terminal real attempt (`category="budget"`, the failing profile's id)
 
-#### Scenario: Circuit-open remaining profiles keep their silent-skip behavior
+#### Scenario: Open circuit at the chain-budget break
 - **WHEN** a chain-budget break occurs while a remaining profile's circuit breaker is open
 - **THEN** that profile SHALL NOT receive a skip record, matching the main loop's silent skip of circuit-open profiles
 

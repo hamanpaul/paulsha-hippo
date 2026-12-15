@@ -1,7 +1,7 @@
 # stage2-memory-usage-telemetry Specification
 
 ## Purpose
-TBD - created by archiving change stage2-memory-usage-telemetry. Update Purpose after archive.
+規範記憶的提供、閱讀與明確採用事件如何寫入及彙總，讓使用量報告與工作階段消費漏斗可由紀錄重建。分別呈現各工具的閱讀轉換率與不同切片的涵蓋率。
 
 ## Lifecycle mapping (post-archive canonical sync)
 
@@ -31,12 +31,18 @@ TBD - created by archiving change stage2-memory-usage-telemetry. Update Purpose 
 與 `runtime/ledger/memory_usage.jsonl`（read-based `used` 事件 `source:"read"`、applied 事件
 `kind:"applied"`），聚合出每 slice 的 `offered_count / read_count / last_read`（依 read 降冪）、
 彙總（總 session、平均每 session read、never-read 數＝offered 過但 read=0），以及 per-tool 的
-`offered / read / applied` 分列。`applied` 欄於該 tool 無任何 applied 事件時 SHALL 顯示
+`offered / read / applied` 分列。
+
+#### Scenario: 缺少事件時的統計
+- **WHEN** 系統彙整每個工具的閱讀與採用事件
+- **THEN** `applied` 欄於該 tool 無任何 applied 事件時 SHALL 顯示
 `n/a`（JSON 為 `null`），MUST NOT 以內容 substring 猜測補值。`read_count` SHALL 來自
 read-based `used` 事件（`source:"read"`）。即使 `runtime/wakeup/*.json` 全不存在，報告
 SHALL 正確（ledger 自足）。
 
-系統 SHALL 提供 `hippo usage mark-applied`（`--memory-root`、`--session-id`、`--slice-id`、
+#### Scenario: 驗證明確採用事件
+- **WHEN** 代理提交結構化採用確認
+- **THEN** 系統 SHALL 提供 `hippo usage mark-applied`（`--memory-root`、`--session-id`、`--slice-id`、
 `--tool` 皆必填）作為 applied 顯式訊號入口（agent structured acknowledgement）。寫入前
 SHALL 驗證參照完整性：同 `(session_id, tool)` 於 `runtime/ledger/offered.jsonl` 存在
 先行 offered 記錄、且 `slice_id` 屬於該些 offer 的 slice 集合；通過才 append 事件
@@ -63,8 +69,11 @@ SHALL 驗證參照完整性：同 `(session_id, tool)` 於 `runtime/ledger/offer
 ### Requirement: session-level consumption funnel report
 
 The system SHALL provide `hippo usage funnel --memory-root <path>` as a
-read-only, session-level report over the offered and memory-usage ledgers. The
-report MUST keep these meanings separate:
+read-only, session-level report over the offered and memory-usage ledgers.
+
+#### Scenario: Funnel metrics and denominators
+- **WHEN** the report aggregates offers, reads and acknowledgements
+- **THEN** The report MUST keep these meanings separate:
 
 - session citation: whether a logical tool/session produced an attributable
   read after an offer;
@@ -75,7 +84,7 @@ report MUST keep these meanings separate:
   at least one later attributable read;
 - applied: an explicit structured acknowledgement, not a read or citation.
 
-The report SHALL expose JSON output and MUST NOT infer any one metric from
+- **AND** The report SHALL expose JSON output and MUST NOT infer any one metric from
 another. Live counts are runtime state and MUST NOT be pinned as source
 requirements.
 
@@ -103,7 +112,9 @@ requirements.
 
 Issue #18 Luna recovery follow-up is governed by `issue-18-luna-closeout-followup-v7` planning artifacts only and SHALL NOT introduce runtime, testing, CI, versioning, or changelog behavior changes.
 
-- v7 artifacts are (前七件 authority + changelog，共八件)：
+#### Scenario: Accepted planning artifacts
+- **WHEN** a reviewer checks the recovery baseline
+- **THEN** v7 artifacts are (前七件 authority + changelog，共八件)：
   - `docs/superpowers/plans/2026-07-27-issue-18-luna-closeout-followup-v7.md`
   - `docs/superpowers/workstreams/issue-18-luna-closeout-followup-v7/todo.md`
   - `openspec/changes/issue-18-luna-closeout-followup-v7/.openspec.yaml`

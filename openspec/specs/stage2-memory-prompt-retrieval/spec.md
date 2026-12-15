@@ -1,11 +1,20 @@
 # stage2-memory-prompt-retrieval Specification
 
 ## Purpose
-TBD - created by archiving change stage2-memory-consumption-loop. Update Purpose after archive.
+規範如何依當前任務篩選、排序及合併相關記憶，讓代理在送出提示時取得可按需讀取的短清單。專案無法辨識或查無結果時允許任務照常進行。
+
 ## Requirements
 ### Requirement: 任務條件式短清單注入（UserPromptSubmit）
 
-memory prompt-retrieval hook SHALL 於 UserPromptSubmit 解析 session 的 project、由當前 prompt 建構 FTS 查詢、對該 project 跑既有 bm25 檢索（`search.py`）、套用 relevance gate，並將 top-k（預設 k=3、上限 5）結果以**短清單**注入為 additional context：每列為「標題 · 一行摘要 · 該 slice 的絕對路徑 · `slice_id`」。清單後的取用提示 SHALL 依 `shortlist.read_hint` 切換：`show`（預設）時提示「相關項用 `hippo show --agent <slice_id> --tool <tool> --session-id <session_id>` 取內容」且命令中的 tool／session_id SHALL 由 hook 填好；`read` 時維持「相關項用 Read 開啟路徑取全文」。無 prompt-time hook 平台的 recall 指引（`_wakeup_common.recall_guidance_hint`）SHALL 同步使用相同的 hint 模式。hook SHALL 為 best-effort：project 無法解析、index 不存在、無命中或任何例外時，MUST NOT 注入、MUST NOT 阻斷或干擾 prompt，且 exit 0。
+memory prompt-retrieval hook SHALL 於 UserPromptSubmit 解析 session 的 project、由當前 prompt 建構 FTS 查詢、對該 project 跑既有 bm25 檢索（`search.py`）、套用 relevance gate，並將 top-k（預設 k=3、上限 5）結果以**短清單**注入為 additional context：每列為「標題 · 一行摘要 · 該 slice 的絕對路徑 · `slice_id`」。
+
+#### Scenario: 取用指引
+- **WHEN** 系統顯示短清單或 recall 提示
+- **THEN** 清單後的取用提示 SHALL 依 `shortlist.read_hint` 切換：`show`（預設）時提示「相關項用 `hippo show --agent <slice_id> --tool <tool> --session-id <session_id>` 取內容」且命令中的 tool／session_id SHALL 由 hook 填好；`read` 時維持「相關項用 Read 開啟路徑取全文」。無 prompt-time hook 平台的 recall 指引（`_wakeup_common.recall_guidance_hint`）SHALL 同步使用相同的 hint 模式。
+
+#### Scenario: 無可用結果
+- **WHEN** hook 無法提供候選項
+- **THEN** hook SHALL 為 best-effort：project 無法解析、index 不存在、無命中或任何例外時，MUST NOT 注入、MUST NOT 阻斷或干擾 prompt，且 exit 0。
 
 #### Scenario: 相關 prompt 產生短清單
 - **WHEN** 在可解析 project 的 session 送出與某些 knowledge slice 相關的 prompt，且檢索有過 gate 的命中
@@ -98,7 +107,11 @@ prompt-retrieval hook SHALL 於注入前讀回 per-session offered 映射（`run
 
 ### Requirement: 短清單同主題折疊 keep-newest
 
-prompt-retrieval hook 在 `shortlist.collapse_same_topic`（預設 true）開啟時，SHALL 於 claim 前對過取的候選依 `paulsha_hippo/topic.py` 的同主題判定分組：兩筆同組 ⇔ 同 `project`（或同 `projects.yaml` 頂層 `families:` 宣告的 family）且（canonical title 相等 ∨ 任一 `aliases` 相等 ∨ 標題 token Jaccard ≥ 0.6 且 token 數 ≥ 4）；每組只保留 `captured_at` 最新者，其餘 sl_id SHALL 寫入該次 offered ledger 記錄的 `collapsed` 陣列（不進 per-session 去重集合，也不計入 offered 分母）。`search()` 本身 MUST NOT 加入新鮮度排序或改變既有 determinism；`search()` 回傳 SHALL 多帶 `captured_at`。flag 關閉時行為 MUST 與現行一致。沒有 family 設定時，不同 project 的候選 MUST NOT 被視為同主題。
+prompt-retrieval hook 在 `shortlist.collapse_same_topic`（預設 true）開啟時，SHALL 於 claim 前對過取的候選依 `paulsha_hippo/topic.py` 的同主題判定分組：兩筆同組 ⇔ 同 `project`（或同 `projects.yaml` 頂層 `families:` 宣告的 family）且（canonical title 相等 ∨ 任一 `aliases` 相等 ∨ 標題 token Jaccard ≥ 0.6 且 token 數 ≥ 4）；每組只保留 `captured_at` 最新者，其餘 sl_id SHALL 寫入該次 offered ledger 記錄的 `collapsed` 陣列（不進 per-session 去重集合，也不計入 offered 分母）。
+
+#### Scenario: 維持搜尋排序與專案邊界
+- **WHEN** 短清單使用搜尋結果
+- **THEN** `search()` 本身 MUST NOT 加入新鮮度排序或改變既有 determinism；`search()` 回傳 SHALL 多帶 `captured_at`。flag 關閉時行為 MUST 與現行一致。沒有 family 設定時，不同 project 的候選 MUST NOT 被視為同主題。
 
 #### Scenario: 同主題三筆只 claim 最新
 - **WHEN** 過取的 12 筆候選含 3 筆同 project、canonical title 相同但 `captured_at` 不同的 slice

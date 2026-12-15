@@ -5,7 +5,11 @@
 ## Requirements
 ### Requirement: 以 body 內容判定 noise
 
-系統 SHALL 提供純函式 `classify_noise(frontmatter, body)`，回傳 `(is_noise, reason)`，且判定**僅依 body 內容**，不依賴 frontmatter 的 `atom_title` / `title` / `project`。判定規則依序為：(1) **structural-echo**——(a) body 第一行為 importer-exclusive 結構 heading（`## CWD` / `## Source` / `## Prompts` / `## Touched files` / `## Referenced artifacts`）或 session metadata 區塊（`#{1,6} Session Metadata|Information`）→ **無條件** echo（這些段落名永遠不是合法的獨立知識原子標題）；(b) body 第一行為 `## Summary`（真筆記常見）→ 僅當散文行（非標題、非清單）≤1 時才 echo；(2) body **開頭附近**（前 12 字內）含 `尚未收到您的具體需求` / `目前尚未收到` / `(無內容)`，或本體僅 `- (none)` / `(unknown)` → `placeholder`；(3) body 去除標題行（`#`..）與空白行後無實質內容（涵蓋純標題片段如 `# Session <uuid>` 與真正空白）→ `empty`；皆不命中則非 noise。判定 SHALL 為 content-based，MUST NOT 以字元長度門檻判定。因 classifier 同時用於 hard-delete 路徑，規則 SHALL 為 deletion-grade：`## Summary` 的 ≤1 散文行 guard 與 placeholder 的開頭偵測，避免誤刪「以 `## Summary` 開頭但有多段真內容」或「引用 placeholder 字串」的真筆記。
+系統 SHALL 提供純函式 `classify_noise(frontmatter, body)`，回傳 `(is_noise, reason)`，且判定**僅依 body 內容**，不依賴 frontmatter 的 `atom_title` / `title` / `project`。
+
+#### Scenario: 結構回音、佔位文字與空內容
+- **WHEN** 分類器檢查切片本文
+- **THEN** 判定規則依序為：(1) **structural-echo**——(a) body 第一行為 importer-exclusive 結構 heading（`## CWD` / `## Source` / `## Prompts` / `## Touched files` / `## Referenced artifacts`）或 session metadata 區塊（`#{1,6} Session Metadata|Information`）→ **無條件** echo（這些段落名永遠不是合法的獨立知識原子標題）；(b) body 第一行為 `## Summary`（真筆記常見）→ 僅當散文行（非標題、非清單）≤1 時才 echo；(2) body **開頭附近**（前 12 字內）含 `尚未收到您的具體需求` / `目前尚未收到` / `(無內容)`，或本體僅 `- (none)` / `(unknown)` → `placeholder`；(3) body 去除標題行（`#`..）與空白行後無實質內容（涵蓋純標題片段如 `# Session <uuid>` 與真正空白）→ `empty`；皆不命中則非 noise。判定 SHALL 為 content-based，MUST NOT 以字元長度門檻判定。因 classifier 同時用於 hard-delete 路徑，規則 SHALL 為 deletion-grade：`## Summary` 的 ≤1 散文行 guard 與 placeholder 的開頭偵測，避免誤刪「以 `## Summary` 開頭但有多段真內容」或「引用 placeholder 字串」的真筆記。
 
 #### Scenario: importer-exclusive 結構段落無條件判為 noise
 
@@ -113,7 +117,9 @@ atomize 的 promote pass SHALL 在 slice 通過 frontmatter 驗證後、寫入 k
 
 atomize 的 promote pass 與 `psc memory knowledge prune-noise` SHALL 自 instruction-doc 語料來源組裝 `doc_corpus` 並傳入 `classify_noise`，使 doc-fragment 於產生端被阻斷新生、於回溯 prune 被清除。語料探測 SHALL 邊界化（限定安全 root、限深、skip 重目錄），探測不到語料時 doc-fragment 規則惰性而不致誤刪。
 
-`memory dream run` SHALL 提供 opt-in、repeatable 的 `--instruction-root` 參數（語意與 `memory atomize` 既有參數一致），並以 `corpus_for_roots` 組裝 `doc_corpus` 傳入 atomize pass，使 doc-fragment 規則在 dream 生產路徑生效、drop 計入 atomize summary 的 `noise_dropped`（隨 dream ledger 記錄）。未傳 `--instruction-root` 時 SHALL 組出空語料、doc-fragment 規則惰性，dream run 行為 MUST 與既有行為完全一致（行為契約）。生產 dream loop（`scripts/start.sh`）SHALL 對 `memory dream run` 傳入 instruction-doc 語料 roots，其來源 SHALL 與檢索 index 端 pool-exclude 所用的 curated default roots（`instruction_corpus.default_roots()`）一致，使產生端 drop 與 index 端排除的判定語料相同。
+#### Scenario: 排程蒸餾的語料來源
+- **WHEN** dream 啟動 atomize pass
+- **THEN** `memory dream run` SHALL 提供 opt-in、repeatable 的 `--instruction-root` 參數（語意與 `memory atomize` 既有參數一致），並以 `corpus_for_roots` 組裝 `doc_corpus` 傳入 atomize pass，使 doc-fragment 規則在 dream 生產路徑生效、drop 計入 atomize summary 的 `noise_dropped`（隨 dream ledger 記錄）。未傳 `--instruction-root` 時 SHALL 組出空語料、doc-fragment 規則惰性，dream run 行為 MUST 與既有行為完全一致（行為契約）。生產 dream loop（`scripts/start.sh`）SHALL 對 `memory dream run` 傳入 instruction-doc 語料 roots，其來源 SHALL 與檢索 index 端 pool-exclude 所用的 curated default roots（`instruction_corpus.default_roots()`）一致，使產生端 drop 與 index 端排除的判定語料相同。
 
 #### Scenario: 回溯 prune 清除 doc-fragment
 
@@ -166,7 +172,11 @@ offered pool（檢索 index 與 brief / 短清單）SHALL 排除 canary/smoke fi
 
 ### Requirement: generic 標題 artifact 之非刪除級池排除
 
-系統 SHALL 提供 title 級純函式 `is_generic_title(title)`：將 title 正規化（小寫、空白與底線折成 `-`）後，恰為 `overview` / `problem` / `untitled` / `review-summary` / `report` / `task` / `todo`，或以 `report-` / `task-` / `todo-` 為字首者，判為 generic 標題（session 產物型標籤、非知識原子）。`pool_exclude_reason(frontmatter)` SHALL 於 `atom_title` 或 `title` 命中 generic 標題時回傳 `generic-title`，使該 slice 於 `build_index` 重建檢索池時被排除（不進 offered pool / 短清單）。此排除為**池端、非刪除級**：MUST NOT 刪除或修改該檔（保留於 knowledge，供 retitle 重生標題後回池）。`session_title` 為 generic MUST NOT 觸發排除（session 標題非 slice 標題）。僅「包含」generic 詞而非恰為或字首命中者（如 `overview-of-uart-pinmux`、`problem-with-dma-burst`）MUST NOT 判為 generic。空字串或缺失 title MUST NOT 判為 generic（留給既有 untitled/retitle 治理）。
+系統 SHALL 提供 title 級純函式 `is_generic_title(title)`：將 title 正規化（小寫、空白與底線折成 `-`）後，恰為 `overview` / `problem` / `untitled` / `review-summary` / `report` / `task` / `todo`，或以 `report-` / `task-` / `todo-` 為字首者，判為 generic 標題（session 產物型標籤、非知識原子）。
+
+#### Scenario: 重建檢索池時的排除條件
+- **WHEN** 索引器檢查切片標題
+- **THEN** `pool_exclude_reason(frontmatter)` SHALL 於 `atom_title` 或 `title` 命中 generic 標題時回傳 `generic-title`，使該 slice 於 `build_index` 重建檢索池時被排除（不進 offered pool / 短清單）。此排除為**池端、非刪除級**：MUST NOT 刪除或修改該檔（保留於 knowledge，供 retitle 重生標題後回池）。`session_title` 為 generic MUST NOT 觸發排除（session 標題非 slice 標題）。僅「包含」generic 詞而非恰為或字首命中者（如 `overview-of-uart-pinmux`、`problem-with-dma-burst`）MUST NOT 判為 generic。空字串或缺失 title MUST NOT 判為 generic（留給既有 untitled/retitle 治理）。
 
 #### Scenario: generic 標題 slice 不進檢索 index
 

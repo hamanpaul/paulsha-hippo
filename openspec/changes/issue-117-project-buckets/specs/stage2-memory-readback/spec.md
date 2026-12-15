@@ -2,7 +2,15 @@
 
 ### Requirement: Hybrid project resolution
 
-`resolve_project` SHALL 依下列優先序由 session 工作目錄決定 project slug：(1) cwd 或顯式 git toplevel 命中 configured project root（最長前綴）時回傳該 slug；(2) 顯式 payload remote 命中 configured `remotes` 時回傳該 slug；(3) 工作目錄位於 linked worktree 時，SHALL 先歸併為主 repo root（`git rev-parse --git-common-dir`）再比對 roots；(4) 位於有 `origin` remote 的 git repository 內時，remote 命中 configured `remotes` 則回傳該 slug，否則回傳正規化的 `owner/repo` 形；(5) 位於無 remote 的 git repository 內時，回傳**主 repo root** 的目錄名；(6) 不在 repository 內時回傳工作目錄名。步驟 (5)(6) 的路徑位於暫存根（預設系統暫存目錄，`HIPPO_EPHEMERAL_ROOTS` 可覆寫）之下時，SHALL 回傳 `_unknown`，MUST NOT 以目錄名產生 project。父目錄含兩個以上 git repository 時，slug SHALL 為以父目錄名為前綴的 tree path。Resolution SHALL 同時以偵測到的 git remote 填入 provenance。Git 偵測 SHALL 為 best-effort，git 資訊不可得時 MUST 降級而不 raise。
+`resolve_project` SHALL 依下列優先序由 session 工作目錄決定 project slug：(1) cwd 或顯式 git toplevel 命中 configured project root（最長前綴）時回傳該 slug；(2) 顯式 payload remote 命中 configured `remotes` 時回傳該 slug；(3) 工作目錄位於 linked worktree 時，SHALL 先歸併為主 repo root（`git rev-parse --git-common-dir`）再比對 roots；(4) 位於有 `origin` remote 的 git repository 內時，remote 命中 configured `remotes` 則回傳該 slug，否則回傳正規化的 `owner/repo` 形；(5) 位於無 remote 的 git repository 內時，回傳**主 repo root** 的目錄名；(6) 不在 repository 內時回傳工作目錄名。
+
+#### Scenario: 暫存目錄的 fallback
+- **WHEN** 解析器考慮使用目錄名
+- **THEN** 步驟 (5)(6) 的路徑位於暫存根（預設系統暫存目錄，`HIPPO_EPHEMERAL_ROOTS` 可覆寫）之下時，SHALL 回傳 `_unknown`，MUST NOT 以目錄名產生 project。
+
+#### Scenario: Workspace layout and Git provenance
+- **WHEN** 解析器檢查工作目錄和 Git 資訊
+- **THEN** 父目錄含兩個以上 git repository 時，slug SHALL 為以父目錄名為前綴的 tree path。Resolution SHALL 同時以偵測到的 git remote 填入 provenance。Git 偵測 SHALL 為 best-effort，git 資訊不可得時 MUST 降級而不 raise。
 
 #### Scenario: Repo with a remote resolves to owner/repo
 - **WHEN** 工作目錄位於有 `origin` remote、且未登記的 git repository 內
@@ -36,7 +44,15 @@
 
 ### Requirement: Registry remotes backfill and bucket merge impact report
 
-Importer discovery SHALL 在 slug 由「恰等於主 repo root 的 registered root」派生時，以現場 git 探測的 origin remote 補登該 slug 的 `remotes`；registered root 僅為祖先目錄、同一 root 由多個 slug 登記、或 remote 已由其他 slug 認領時 MUST NOT 補登，payload 夾帶的 remote MUST NOT 經此路徑落盤。Hippo SHALL 提供 `hippo registry backfill-remotes`：預設 dry-run 且不寫檔，`--apply` 才寫入 generated registry；是否備份與回復方式 SHALL 在 registry lock 內、依寫入當下重讀的檔案決定（原檔存在即備份實際被覆寫的版本），並輸出回復指令；寫入當下已是目標狀態時 SHALL 視為成功且不變更，只有 schema_version 拒寫才回報錯誤；重跑 SHALL 冪等且不產生重複 remotes；legacy `projects.yaml` MUST NOT 被改寫。Hippo SHALL 提供唯讀的 `hippo knowledge bucket-report`，列出各 knowledge bucket 的合併去向與筆數、可執行的 rekey 指令與 `_unknown` 成因分類；判定 note 是否留在原處時 SHALL 同時比對 frontmatter `project` 與檔案實際所在的 bucket 目錄，frontmatter 已正確但目錄錯置者 SHALL 列為 relocation；MUST NOT 搬移或寫入任何檔案。
+Importer discovery SHALL 在 slug 由「恰等於主 repo root 的 registered root」派生時，以現場 git 探測的 origin remote 補登該 slug 的 `remotes`；registered root 僅為祖先目錄、同一 root 由多個 slug 登記、或 remote 已由其他 slug 認領時 MUST NOT 補登，payload 夾帶的 remote MUST NOT 經此路徑落盤。
+
+#### Scenario: 產生可回復的 registry 變更
+- **WHEN** 操作員執行 remote 回填命令
+- **THEN** Hippo SHALL 提供 `hippo registry backfill-remotes`：預設 dry-run 且不寫檔，`--apply` 才寫入 generated registry；是否備份與回復方式 SHALL 在 registry lock 內、依寫入當下重讀的檔案決定（原檔存在即備份實際被覆寫的版本），並輸出回復指令；寫入當下已是目標狀態時 SHALL 視為成功且不變更，只有 schema_version 拒寫才回報錯誤；重跑 SHALL 冪等且不產生重複 remotes；legacy `projects.yaml` MUST NOT 被改寫。
+
+#### Scenario: 預覽 bucket 合併與搬移
+- **WHEN** 操作員查詢各 bucket 的合併影響
+- **THEN** Hippo SHALL 提供唯讀的 `hippo knowledge bucket-report`，列出各 knowledge bucket 的合併去向與筆數、可執行的 rekey 指令與 `_unknown` 成因分類；判定 note 是否留在原處時 SHALL 同時比對 frontmatter `project` 與檔案實際所在的 bucket 目錄，frontmatter 已正確但目錄錯置者 SHALL 列為 relocation；MUST NOT 搬移或寫入任何檔案。
 
 #### Scenario: Registration backfills remotes for a roots-only project
 - **WHEN** registry 只登記某 project 的主 repo root，且 auto-write 開啟時該 repo 或其 sibling worktree 有 session 被 ingest

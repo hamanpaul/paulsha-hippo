@@ -8,7 +8,11 @@ and installer wiring for the codex SessionStart hook.
 ## Requirements
 ### Requirement: Wake-up brief read-back injection
 
-On session start, the memory wake-up hook SHALL resolve the session's project and return a concise **orientation** as injected context: a short note that memory is active for the project (with active note count) and that task-relevant memories will surface per-prompt as a shortlist whose listed absolute paths the agent can Read to consume. The SessionStart brief SHALL NOT dump the project MOC or a large recent-slices list, and SHALL NOT prepend a 16-hex citation preamble. When the project cannot be resolved or has no memory, the hook SHALL return empty context. The hook SHALL NOT block, fail, or otherwise disrupt the agent session.
+On session start, the memory wake-up hook SHALL resolve the session's project and return a concise **orientation** as injected context: a short note that memory is active for the project (with active note count) and that task-relevant memories will surface per-prompt as a shortlist whose listed absolute paths the agent can Read to consume. The SessionStart brief SHALL NOT dump the project MOC or a large recent-slices list, and SHALL NOT prepend a 16-hex citation preamble.
+
+#### Scenario: Unresolved or empty project
+- **WHEN** the session-start hook attempts to provide context
+- **THEN** When the project cannot be resolved or has no memory, the hook SHALL return empty context. The hook SHALL NOT block, fail, or otherwise disrupt the agent session.
 
 #### Scenario: Known project yields a concise orientation
 - **WHEN** a session starts in a directory that resolves to a project with existing knowledge atoms
@@ -32,7 +36,11 @@ The memory hooks SHALL import the `paulshaclaw` package from a real installed/so
 
 ### Requirement: Hybrid project resolution
 
-`resolve_project` SHALL determine a project slug from the session's working directory using this precedence: (1) a configured project root match yields the configured canonical name; otherwise (2) when inside a git repository with a remote, the slug is the normalized `owner/repo`; otherwise (3) when inside a git repository without a remote, the slug is the repository directory name; otherwise (4) when not in a repository, the slug is the working-folder name. When the working directory's parent contains two or more git repositories, the slug SHALL be a tree path that prefixes the parent-workspace name. Resolution SHALL also populate provenance with the detected git remote. Git detection SHALL be best-effort and MUST degrade (never raise) when git information is unavailable.
+`resolve_project` SHALL determine a project slug from the session's working directory using this precedence: (1) a configured project root match yields the configured canonical name; otherwise (2) when inside a git repository with a remote, the slug is the normalized `owner/repo`; otherwise (3) when inside a git repository without a remote, the slug is the repository directory name; otherwise (4) when not in a repository, the slug is the working-folder name.
+
+#### Scenario: Workspace layout and Git provenance
+- **WHEN** the resolver inspects a session directory
+- **THEN** When the working directory's parent contains two or more git repositories, the slug SHALL be a tree path that prefixes the parent-workspace name. Resolution SHALL also populate provenance with the detected git remote. Git detection SHALL be best-effort and MUST degrade (never raise) when git information is unavailable.
 
 #### Scenario: Repo with a remote resolves to owner/repo
 - **WHEN** the working directory is inside a git repository that has an `origin` remote

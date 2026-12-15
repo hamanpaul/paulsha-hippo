@@ -1,7 +1,8 @@
 # stage2-knowledge-retitle Specification
 
 ## Purpose
-TBD - created by archiving change 2026-06-25-stage2-doc-fragment-noise-and-retitle. Update Purpose after archive.
+為缺少有效標題的知識切片產生可搜尋的標題與檔名，保留原有識別碼、內容及稽核紀錄，並排除文件碎片。規範試跑、套用與模型離線時的處理方式。
+
 ## Requirements
 ### Requirement: slugify 保留 CJK 文字
 
@@ -24,7 +25,11 @@ TBD - created by archiving change 2026-06-25-stage2-doc-fragment-noise-and-retit
 
 ### Requirement: untitled 真知識 slice 標題重生與重命名
 
-系統 SHALL 提供 `psc memory knowledge retitle-untitled` 子命令，掃描 `knowledge/**.md`（排除 `*-moc.md`、限 `memory_layer: knowledge`），對**符合掃描條件**且**非 doc-fragment**（以 `classify_noise` + 語料雙重防護排除）的 slice，用注入式 runner（預設 gemma4）對 body 蒸餾出 ≤20 字 zh-TW 標題，stamp `title` / `atom_title` / `aliases`，並**重命名檔案為 `<new-slug>--<slice_id>.md`（保留 slice_id 與 body 不變）**。掃描條件 SHALL 為：`title` 為 `untitled`、或檔名為 `untitled--` 前綴、**或 `title` 命中 generic 標題清單（`is_generic_title`，與 stage2-noise-governance 之池排除共用單一真相源）**。預設 `--dry-run` MUST NOT 修改任何檔；`--apply` SHALL 套用變更並重建 MOC。命令 SHALL 一律輸出稽核 manifest 至 `runtime/ledger/retitle-<now>.jsonl`。gemma4（runner）離線或標題重生失敗的 slice SHALL 被 skip 並於 manifest 記 `status`，命令 MUST NOT 因此失敗。
+系統 SHALL 提供 `psc memory knowledge retitle-untitled` 子命令，掃描 `knowledge/**.md`（排除 `*-moc.md`、限 `memory_layer: knowledge`），對**符合掃描條件**且**非 doc-fragment**（以 `classify_noise` + 語料雙重防護排除）的 slice，用注入式 runner（預設 gemma4）對 body 蒸餾出 ≤20 字 zh-TW 標題，stamp `title` / `atom_title` / `aliases`，並**重命名檔案為 `<new-slug>--<slice_id>.md`（保留 slice_id 與 body 不變）**。掃描條件 SHALL 為：`title` 為 `untitled`、或檔名為 `untitled--` 前綴、**或 `title` 命中 generic 標題清單（`is_generic_title`，與 stage2-noise-governance 之池排除共用單一真相源）**。
+
+#### Scenario: 重命名與稽核
+- **WHEN** 操作員執行試跑或套用變更
+- **THEN** 預設 `--dry-run` MUST NOT 修改任何檔；`--apply` SHALL 套用變更並重建 MOC。命令 SHALL 一律輸出稽核 manifest 至 `runtime/ledger/retitle-<now>.jsonl`。gemma4（runner）離線或標題重生失敗的 slice SHALL 被 skip 並於 manifest 記 `status`，命令 MUST NOT 因此失敗。
 
 #### Scenario: dry-run 不動檔
 

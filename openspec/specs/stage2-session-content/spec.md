@@ -1,7 +1,8 @@
 # stage2-session-content Specification
 
 ## Purpose
-TBD - created by archiving change stage2-content-extraction. Update Purpose after archive.
+規範從各代理的逐字稿擷取工作階段內容、產生標題和回填舊資料的流程，保留後續蒸餾需要的原始專案資訊。逐字稿缺失或標題服務離線時仍可繼續處理。
+
 ## Requirements
 ### Requirement: Session content extraction from transcripts
 

@@ -7,7 +7,11 @@ and hook substrate that writes canonical session artifacts into
 ## Requirements
 ### Requirement: Canonical memory routing path
 
-Stage 2 SHALL fix the canonical memory path as `inbox → work-centric → knowledge`. No producer MAY write directly to `knowledge` without first passing through `inbox` and `work-centric`. `inbox` MUST retain original source and ingestion metadata but MUST NOT serve as the long-term query entrypoint. `work-centric` MUST aggregate by project / workstream / story and MUST be where the classifier performs dedup, correlation, and replay-candidate preparation. `knowledge` MUST only hold reusable, citable, replayable conclusions that already have provenance and source references.
+Stage 2 SHALL fix the canonical memory path as `inbox → work-centric → knowledge`. No producer MAY write directly to `knowledge` without first passing through `inbox` and `work-centric`. `inbox` MUST retain original source and ingestion metadata but MUST NOT serve as the long-term query entrypoint.
+
+#### Scenario: Processing and publication
+- **WHEN** a record advances beyond the inbox
+- **THEN** `work-centric` MUST aggregate by project / workstream / story and MUST be where the classifier performs dedup, correlation, and replay-candidate preparation. `knowledge` MUST only hold reusable, citable, replayable conclusions that already have provenance and source references.
 
 #### Scenario: Scope declares the full path
 
@@ -35,7 +39,11 @@ Stage 2 SHALL separate `importer`, `classifier`, `replay`, and `janitor` as inde
 
 ### Requirement: decayed and reactivation events
 
-Stage 2 SHALL treat `decayed` and `reactivation` as first-class ledger events, not implicit states. A `decayed` event MUST fire when a fact expires, its source becomes invalid, or it is superseded by conflicting evidence; the handler MUST retain the original reference, annotate the decay reason, and remove the record from the high-trust retrieval set. A `reactivation` event MUST fire when new evidence, human confirmation, or replay validation re-supports an existing record; the handler MUST append a `record-agent-reference` and restore retrieval weight.
+Stage 2 SHALL treat `decayed` and `reactivation` as first-class ledger events, not implicit states. A `decayed` event MUST fire when a fact expires, its source becomes invalid, or it is superseded by conflicting evidence; the handler MUST retain the original reference, annotate the decay reason, and remove the record from the high-trust retrieval set.
+
+#### Scenario: Renewed support for a record
+- **WHEN** a prior fact regains evidentiary support
+- **THEN** A `reactivation` event MUST fire when new evidence, human confirmation, or replay validation re-supports an existing record; the handler MUST append a `record-agent-reference` and restore retrieval weight.
 
 #### Scenario: Scope names both events
 
@@ -44,7 +52,15 @@ Stage 2 SHALL treat `decayed` and `reactivation` as first-class ledger events, n
 
 ### Requirement: Executable sync-back gate to custom-skills
 
-Stage 2 SHALL provide an executable sync-back gate in `paulshaclaw/memory/syncback/` that governs when the project-tuned `paulsha-memory` package may be synced back to `hamanpaul/custom-skills`. The gate MUST evaluate all of: (a) importer / classifier / replay tests pass, (b) decayed/reactivation tests pass and evidence is present, (c) evidence files under `docs/superpowers/workstreams/stage2-paulsha-memory/evidence/` exist and are non-empty, (d) `review.md` contains a mergeable conclusion with no live blocking marker, (e) `lifecycle.schema.REQUIRED_FRONTMATTER_FIELDS` exactly matches the Stage 3 canonical required set `{phase, project, slice_id, artifact_kind, version, created_at, created_by, source_session, gate_required, supersedes, checksum}`. The verdict MUST report each condition's pass/fail with non-sensitive detail and an overall `ok` that is true only when all conditions pass. The gate MUST be exposed as `psc memory syncback check`, return exit 0 on pass and non-zero otherwise, and remain read-only: it MUST NOT copy the package into `custom-skills/paulsha-memory/` nor push to `hamanpaul/custom-skills`.
+Stage 2 SHALL provide an executable sync-back gate in `paulshaclaw/memory/syncback/` that governs when the project-tuned `paulsha-memory` package may be synced back to `hamanpaul/custom-skills`.
+
+#### Scenario: Evaluating sync prerequisites
+- **WHEN** the operator requests a sync-back check
+- **THEN** The gate MUST evaluate all of: (a) importer / classifier / replay tests pass, (b) decayed/reactivation tests pass and evidence is present, (c) evidence files under `docs/superpowers/workstreams/stage2-paulsha-memory/evidence/` exist and are non-empty, (d) `review.md` contains a mergeable conclusion with no live blocking marker, (e) `lifecycle.schema.REQUIRED_FRONTMATTER_FIELDS` exactly matches the Stage 3 canonical required set `{phase, project, slice_id, artifact_kind, version, created_at, created_by, source_session, gate_required, supersedes, checksum}`.
+
+#### Scenario: Read-only verdict
+- **WHEN** the gate finishes evaluating its conditions
+- **THEN** The verdict MUST report each condition's pass/fail with non-sensitive detail and an overall `ok` that is true only when all conditions pass. The gate MUST be exposed as `psc memory syncback check`, return exit 0 on pass and non-zero otherwise, and remain read-only: it MUST NOT copy the package into `custom-skills/paulsha-memory/` nor push to `hamanpaul/custom-skills`.
 
 #### Scenario: All conditions pass yields exit zero and a sync manifest
 
@@ -59,7 +75,11 @@ Stage 2 SHALL provide an executable sync-back gate in `paulshaclaw/memory/syncba
 
 ### Requirement: Sync-back gate is fail-closed and deterministic
 
-The sync-back gate MUST be fail-closed: a missing or unreadable file, an invalid UTF-8 review artifact, a test runner that raises, an all-skipped required suite, a disabled test run, or a `review.md` lacking a canonical `結論` / `Conclusion` section MUST cause the corresponding condition to fail and therefore the gate to fail — never a default pass. The gate MUST be deterministic: the timestamp MUST be injected rather than read from the wall clock inside the evaluator, and the test runner MUST be injectable so the gate's own unit tests do not invoke the real suite. Condition details MUST NOT contain secrets or raw exception text.
+The sync-back gate MUST be fail-closed: a missing or unreadable file, an invalid UTF-8 review artifact, a test runner that raises, an all-skipped required suite, a disabled test run, or a `review.md` lacking a canonical `結論` / `Conclusion` section MUST cause the corresponding condition to fail and therefore the gate to fail — never a default pass.
+
+#### Scenario: Reproducible gate evaluation
+- **WHEN** the evaluator runs with supplied inputs
+- **THEN** The gate MUST be deterministic: the timestamp MUST be injected rather than read from the wall clock inside the evaluator, and the test runner MUST be injectable so the gate's own unit tests do not invoke the real suite. Condition details MUST NOT contain secrets or raw exception text.
 
 #### Scenario: Test runner failure fails closed
 
@@ -78,7 +98,11 @@ The sync-back gate MUST be fail-closed: a missing or unreadable file, an invalid
 
 ### Requirement: Stage 2 integration check
 
-Stage 2 SHALL ship `paulshaclaw/memory/tests/stage2_integration_check.sh` as a guard that fails fast under `set -euo pipefail` and validates seven surfaces via literal `grep -Fq` against specific phrases: scope routing phrase, memory routing inbox/knowledge, janitor systemd/reactivation, sync-back gate phrases, Stage 3 frontmatter field names (slice_id / artifact_kind / supersedes / checksum), evidence template sections, and review.md non-blocking conclusion. Running the script in a clean checkout MUST exit zero and print `[stage2] ok`.
+Stage 2 SHALL ship `paulshaclaw/memory/tests/stage2_integration_check.sh` as a guard that fails fast under `set -euo pipefail` and validates seven surfaces via literal `grep -Fq` against specific phrases: scope routing phrase, memory routing inbox/knowledge, janitor systemd/reactivation, sync-back gate phrases, Stage 3 frontmatter field names (slice_id / artifact_kind / supersedes / checksum), evidence template sections, and review.md non-blocking conclusion.
+
+#### Scenario: Integration success marker
+- **WHEN** the integration script runs in a clean checkout
+- **THEN** Running the script in a clean checkout MUST exit zero and print `[stage2] ok`.
 
 #### Scenario: Clean run exits zero
 
@@ -101,7 +125,11 @@ Stage 2 SHALL keep workstream artefacts under `docs/superpowers/workstreams/stag
 
 ### Requirement: Stage 2 memory policy boundary contract
 
-Stage 2 SHALL define a memory security policy boundary contract with the canonical boundary identifiers `external_to_raw`, `raw_to_distilled`, `distilled_to_canonical`, `canonical_to_indexed`, and `indexed_to_consumer`. The boundary identifiers SHALL reuse the existing Stage 2 memory layer model and SHALL NOT redefine the physical memory tree. MVP execution MUST enforce policy at `external_to_raw` and `raw_to_distilled`; the other boundaries MUST be reserved in policy schema for future Stage 2 components.
+Stage 2 SHALL define a memory security policy boundary contract with the canonical boundary identifiers `external_to_raw`, `raw_to_distilled`, `distilled_to_canonical`, `canonical_to_indexed`, and `indexed_to_consumer`. The boundary identifiers SHALL reuse the existing Stage 2 memory layer model and SHALL NOT redefine the physical memory tree.
+
+#### Scenario: Enforcement in the MVP
+- **WHEN** the MVP loads the policy contract
+- **THEN** MVP execution MUST enforce policy at `external_to_raw` and `raw_to_distilled`; the other boundaries MUST be reserved in policy schema for future Stage 2 components.
 
 #### Scenario: Boundary schema lists all five identifiers
 
@@ -128,7 +156,11 @@ Stage 2 SHALL store default policy artifacts in `paulshaclaw/memory/policy/secre
 
 ### Requirement: Redaction at ingress boundaries
 
-Stage 2 SHALL run cheap regex redaction at `external_to_raw` before hook scripts write queue payloads. Stage 2 SHALL run the full policy library and gitleaks detector at `raw_to_distilled` before importer writes `inbox/`. Redaction action MUST be line-level: every line with one or more hits MUST be replaced with `[REDACTED LINE: <rule-id> x<count>]` or an equivalent multi-rule placeholder. The memory system MUST NOT store matched secret text or original matched lines in `inbox/`, ledger, audit, `archive/queue/`, or `runtime/queue/_failed/`.
+Stage 2 SHALL run cheap regex redaction at `external_to_raw` before hook scripts write queue payloads. Stage 2 SHALL run the full policy library and gitleaks detector at `raw_to_distilled` before importer writes `inbox/`.
+
+#### Scenario: Handling a matched line
+- **WHEN** a detector reports a match
+- **THEN** Redaction action MUST be line-level: every line with one or more hits MUST be replaced with `[REDACTED LINE: <rule-id> x<count>]` or an equivalent multi-rule placeholder. The memory system MUST NOT store matched secret text or original matched lines in `inbox/`, ledger, audit, `archive/queue/`, or `runtime/queue/_failed/`.
 
 #### Scenario: Hook redacts before queue write
 
@@ -145,7 +177,11 @@ Stage 2 SHALL run cheap regex redaction at `external_to_raw` before hook scripts
 
 ### Requirement: Classification tagging for distilled artifacts
 
-Stage 2 SHALL classify every distilled `inbox/` artifact with `classification_level`, `classification_reason`, `classification_policy_hash`, and `classification_source`. Allowed levels MUST be `public`, `private`, and `secret`. Unknown projects MUST default to `private`. Any artifact with redaction hits MUST be classified as `private` unless a more restrictive rule applies. Classification failure MUST fail open with warning by writing the artifact as `private` and recording `classification-warning`.
+Stage 2 SHALL classify every distilled `inbox/` artifact with `classification_level`, `classification_reason`, `classification_policy_hash`, and `classification_source`. Allowed levels MUST be `public`, `private`, and `secret`. Unknown projects MUST default to `private`. Any artifact with redaction hits MUST be classified as `private` unless a more restrictive rule applies.
+
+#### Scenario: Classification unavailable
+- **WHEN** the classifier cannot assign a level
+- **THEN** Classification failure MUST fail open with warning by writing the artifact as `private` and recording `classification-warning`.
 
 #### Scenario: Unknown project defaults private
 
@@ -170,7 +206,11 @@ Stage 2 SHALL record session-level policy summaries in the importer ledger and r
 
 ### Requirement: Policy failure behavior
 
-Stage 2 SHALL treat redaction failures at `external_to_raw` and `raw_to_distilled` as fail-closed with retry. Retry exhaustion MUST write only a metadata failure stub under `runtime/queue/_failed/`, unlink the queue payload, avoid publishing inbox output, and write `policy-error` to the ledger when the ledger is available. If the ledger is unavailable, the failure stub MUST say `ledger_status: unavailable` and the component MUST write a best-effort warning to `~/.agents/memory/log/policy.log`. Classification failures MUST fail open with `private` fallback and warning.
+Stage 2 SHALL treat redaction failures at `external_to_raw` and `raw_to_distilled` as fail-closed with retry. Retry exhaustion MUST write only a metadata failure stub under `runtime/queue/_failed/`, unlink the queue payload, avoid publishing inbox output, and write `policy-error` to the ledger when the ledger is available. If the ledger is unavailable, the failure stub MUST say `ledger_status: unavailable` and the component MUST write a best-effort warning to `~/.agents/memory/log/policy.log`.
+
+#### Scenario: Classification fallback
+- **WHEN** redaction succeeds but classification fails
+- **THEN** Classification failures MUST fail open with `private` fallback and warning.
 
 #### Scenario: Gitleaks missing fails closed
 
@@ -207,7 +247,11 @@ Stage 2 SHALL provide `paulshaclaw.memory.policy` as the only supported policy e
 
 ### Requirement: Canonical agent memory tree
 
-Stage 2 SHALL provision `~/.agents/memory/` as the canonical agent memory substrate, fully disjoint from any Obsidian vault (`~/notes/`). The tree MUST contain `inbox/{sessions,plans,research,reports}/<tool>/<YYYY-MM-DD>/`, `work-centric/`, `knowledge/`, `runtime/{queue,queue/_failed,locks,ledger,indexes}/`, `log/`, `hooks/`, and `archive/queue/<YYYY-MM>/`. Directory mode MUST be 0700. `work-centric/`, `knowledge/`, and `runtime/indexes/` MUST be created as empty placeholders in this MVP; only `inbox/`, `runtime/queue*`, `runtime/locks`, `runtime/ledger`, `log/`, `hooks/`, and `archive/queue/` are active write targets in the repo-local implementation.
+Stage 2 SHALL provision `~/.agents/memory/` as the canonical agent memory substrate, fully disjoint from any Obsidian vault (`~/notes/`). The tree MUST contain `inbox/{sessions,plans,research,reports}/<tool>/<YYYY-MM-DD>/`, `work-centric/`, `knowledge/`, `runtime/{queue,queue/_failed,locks,ledger,indexes}/`, `log/`, `hooks/`, and `archive/queue/<YYYY-MM>/`. Directory mode MUST be 0700.
+
+#### Scenario: Placeholder directories
+- **WHEN** the repo-local MVP initializes its write targets
+- **THEN** `work-centric/`, `knowledge/`, and `runtime/indexes/` MUST be created as empty placeholders in this MVP; only `inbox/`, `runtime/queue*`, `runtime/locks`, `runtime/ledger`, `log/`, `hooks/`, and `archive/queue/` are active write targets in the repo-local implementation.
 
 #### Scenario: Install creates the canonical tree
 
@@ -218,7 +262,11 @@ Stage 2 SHALL provision `~/.agents/memory/` as the canonical agent memory substr
 
 ### Requirement: Hook-based session ingestion for three CLIs
 
-Stage 2 SHALL provide native hook integrations for Claude Code (`SessionEnd`), Codex CLI (`Stop` and `SubagentStop`), and GitHub Copilot CLI (`sessionEnd`). Hook scripts MUST be thin: they MUST write the raw payload into `~/.agents/memory/runtime/queue/` via atomic rename and fire-and-forget invoke `paulshaclaw.memory.importer.cli ingest --queue-item <path>`. Claude Code and GitHub Copilot CLI MAY use stable `<tool>__<session-id>.json` queue paths; Codex CLI MUST use a distinct per-event queue filename under `codex__<session-id>__<event-id>.json` because `Stop` and `SubagentStop` can fire multiple times within one session. Hook scripts MUST tag every payload with a `capture_scope` of `session_end`, `turn`, or `subagent`. Hook scripts MUST NOT raise to the host CLI; any failure MUST be logged to `~/.agents/memory/log/hooks.log` and the script MUST exit zero.
+Stage 2 SHALL provide native hook integrations for Claude Code (`SessionEnd`), Codex CLI (`Stop` and `SubagentStop`), and GitHub Copilot CLI (`sessionEnd`). Hook scripts MUST be thin: they MUST write the raw payload into `~/.agents/memory/runtime/queue/` via atomic rename and fire-and-forget invoke `paulshaclaw.memory.importer.cli ingest --queue-item <path>`.
+
+#### Scenario: Queue identity and hook completion
+- **WHEN** a client invokes its capture hook
+- **THEN** Claude Code and GitHub Copilot CLI MAY use stable `<tool>__<session-id>.json` queue paths; Codex CLI MUST use a distinct per-event queue filename under `codex__<session-id>__<event-id>.json` because `Stop` and `SubagentStop` can fire multiple times within one session. Hook scripts MUST tag every payload with a `capture_scope` of `session_end`, `turn`, or `subagent`. Hook scripts MUST NOT raise to the host CLI; any failure MUST be logged to `~/.agents/memory/log/hooks.log` and the script MUST exit zero.
 
 #### Scenario: Claude SessionEnd writes a queue payload
 
@@ -241,7 +289,15 @@ Stage 2 SHALL provide native hook integrations for Claude Code (`SessionEnd`), C
 
 ### Requirement: Session-start wake-up injection
 
-Stage 2 SHALL provide a `paulshaclaw/memory/wakeup/` code module that builds a per-project wake-up brief and injects it at session start. The brief MUST consist of the project's MOC primer (the T7 `knowledge/<project>-moc.md` body) followed by the most recent K active knowledge slices rendered as compact pointers (title, a one-line summary, and an Obsidian wikilink). Recency MUST be derived from the lifecycle ledger's `last_event_ts` and filtered to active records via the retrieval set; the builder MUST be deterministic given its inputs (no wall-clock inside the builder) and MUST be read-only (no knowledge or ledger writes). The brief MUST be bounded by a character budget, reserving the recent-K block before the MOC and truncating only the MOC tail. Injection MUST use each CLI's additional-context channel: Claude `SessionStart`, Copilot `sessionStart`; Codex reuses Claude's hook. Injection MUST be fail-open: any error yields an empty brief, is logged, and exits zero without blocking session start.
+Stage 2 SHALL provide a `paulshaclaw/memory/wakeup/` code module that builds a per-project wake-up brief and injects it at session start. The brief MUST consist of the project's MOC primer (the T7 `knowledge/<project>-moc.md` body) followed by the most recent K active knowledge slices rendered as compact pointers (title, a one-line summary, and an Obsidian wikilink).
+
+#### Scenario: Bounded deterministic selection
+- **WHEN** the builder assembles the recent slice pointers
+- **THEN** Recency MUST be derived from the lifecycle ledger's `last_event_ts` and filtered to active records via the retrieval set; the builder MUST be deterministic given its inputs (no wall-clock inside the builder) and MUST be read-only (no knowledge or ledger writes). The brief MUST be bounded by a character budget, reserving the recent-K block before the MOC and truncating only the MOC tail.
+
+#### Scenario: Delivering the brief
+- **WHEN** a supported CLI starts a session
+- **THEN** Injection MUST use each CLI's additional-context channel: Claude `SessionStart`, Copilot `sessionStart`; Codex reuses Claude's hook. Injection MUST be fail-open: any error yields an empty brief, is logged, and exits zero without blocking session start.
 
 #### Scenario: Brief surfaces project map and recent activity
 
@@ -268,7 +324,11 @@ Stage 2 SHALL provide a `paulshaclaw/memory/wakeup/` code module that builds a p
 
 ### Requirement: Pre-compaction session capture
 
-Stage 2 SHALL provide PreCompact hooks (Claude `PreCompact`, Copilot `preCompact`) that snapshot the current session into the existing importer before compaction, tagging the snapshot with `capture_scope="pre_compact"`. The importer's scope ranking MUST treat `pre_compact` as a turn-level snapshot (rank 0) so that a later `session_end` or `watcher_final` capture supersedes it through the existing idempotency engine, without extending any schema. Pre-compaction capture MUST NOT perform atomization (deferred to dream) and MUST be fail-open: any error is logged and exits zero without blocking compaction.
+Stage 2 SHALL provide PreCompact hooks (Claude `PreCompact`, Copilot `preCompact`) that snapshot the current session into the existing importer before compaction, tagging the snapshot with `capture_scope="pre_compact"`. The importer's scope ranking MUST treat `pre_compact` as a turn-level snapshot (rank 0) so that a later `session_end` or `watcher_final` capture supersedes it through the existing idempotency engine, without extending any schema.
+
+#### Scenario: Compaction remains independent
+- **WHEN** the capture hook runs before compaction
+- **THEN** Pre-compaction capture MUST NOT perform atomization (deferred to dream) and MUST be fail-open: any error is logged and exits zero without blocking compaction.
 
 #### Scenario: PreCompact writes a pre_compact snapshot
 
@@ -288,7 +348,11 @@ Stage 2 SHALL provide PreCompact hooks (Claude `PreCompact`, Copilot `preCompact
 
 ### Requirement: Content-hash and completeness idempotency
 
-Stage 2 SHALL deduplicate session imports using `idempotency_key = "<source_agent>:<source_session>"`. The importer MUST compute `content_hash = sha256(canonical_json((session_id, capture_scope, turn_count, ended_at, sorted(touched_files), len(user_prompts))))` and `completeness = (scope_rank, turn_count, len(touched_files), len(user_prompts))` where `scope_rank` maps `{turn:0, subagent:0, pre_compact:0, session_end:1, watcher_final:2}`. For each incoming payload, after acquiring a `flock` on `runtime/locks/<key>.lock`, the importer MUST compare against the last ledger record for that key and resolve to exactly one of these statuses: `written`, `hash-duplicate`, `updated`, or `stale-skip`. Every decision MUST append a record to `~/.agents/memory/runtime/ledger/import.jsonl`.
+Stage 2 SHALL deduplicate session imports using `idempotency_key = "<source_agent>:<source_session>"`. The importer MUST compute `content_hash = sha256(canonical_json((session_id, capture_scope, turn_count, ended_at, sorted(touched_files), len(user_prompts))))` and `completeness = (scope_rank, turn_count, len(touched_files), len(user_prompts))` where `scope_rank` maps `{turn:0, subagent:0, pre_compact:0, session_end:1, watcher_final:2}`.
+
+#### Scenario: Serializing the import decision
+- **WHEN** the importer receives a payload for a session key
+- **THEN** For each incoming payload, after acquiring a `flock` on `runtime/locks/<key>.lock`, the importer MUST compare against the last ledger record for that key and resolve to exactly one of these statuses: `written`, `hash-duplicate`, `updated`, or `stale-skip`. Every decision MUST append a record to `~/.agents/memory/runtime/ledger/import.jsonl`.
 
 #### Scenario: Higher completeness yields updated
 
@@ -298,7 +362,11 @@ Stage 2 SHALL deduplicate session imports using `idempotency_key = "<source_agen
 
 ### Requirement: Project identity resolution with longest-prefix
 
-Stage 2 SHALL resolve each session payload to a project identity using `~/.agents/config/projects.yaml`. Resolution MUST attempt, in order: (1) longest-prefix match of payload `cwd` against any project's `roots`; (2) longest-prefix match of explicit git toplevel against `roots`; (3) normalized match of remote URLs against `remotes`. If no rule hits, the importer MUST set `project: _unknown` and continue without raising. On alias collision, the first definition in `projects.yaml` wins and a WARN entry MUST be emitted through the importer logger.
+Stage 2 SHALL resolve each session payload to a project identity using `~/.agents/config/projects.yaml`. Resolution MUST attempt, in order: (1) longest-prefix match of payload `cwd` against any project's `roots`; (2) longest-prefix match of explicit git toplevel against `roots`; (3) normalized match of remote URLs against `remotes`. If no rule hits, the importer MUST set `project: _unknown` and continue without raising.
+
+#### Scenario: Ambiguous project alias
+- **WHEN** two definitions claim the same alias
+- **THEN** On alias collision, the first definition in `projects.yaml` wins and a WARN entry MUST be emitted through the importer logger.
 
 #### Scenario: Monorepo child wins over parent
 
@@ -316,7 +384,11 @@ Stage 2 SHALL produce every inbox markdown file with a YAML frontmatter block wh
 
 ### Requirement: Atomizer post-import promotion pipeline
 
-Stage 2 SHALL provide a deterministic `atomizer` component that promotes records along `inbox → knowledge` as an independent post-import step. The atomizer MUST NOT modify the Stage 2 importer (`paulshaclaw.memory.importer`); it MUST only read importer output from the raw layer and consume it. Promotion MUST run as two independently re-entrant passes: a `split_pass` (raw session → deterministic fragments) and a `promote_pass` (fragments → knowledge slices). Each pass MUST derive its work-list from the filesystem plus the processing ledger so a crash between passes resumes safely on the next run.
+Stage 2 SHALL provide a deterministic `atomizer` component that promotes records along `inbox → knowledge` as an independent post-import step. The atomizer MUST NOT modify the Stage 2 importer (`paulshaclaw.memory.importer`); it MUST only read importer output from the raw layer and consume it.
+
+#### Scenario: Resumable passes
+- **WHEN** the atomizer processes imported records
+- **THEN** Promotion MUST run as two independently re-entrant passes: a `split_pass` (raw session → deterministic fragments) and a `promote_pass` (fragments → knowledge slices). Each pass MUST derive its work-list from the filesystem plus the processing ledger so a crash between passes resumes safely on the next run.
 
 #### Scenario: Importer is untouched
 
@@ -359,7 +431,11 @@ Stage 2 SHALL define the `Promoter` interface at session scope: `promote(fragmen
 
 ### Requirement: Configurable agent-exec backend
 
-Stage 2 SHALL drive the LLM promoter through a configurable `agent_exec` backend that invokes a one-shot subprocess command (default `scripts/claude-gemma4`, a local model). The backend MUST NOT require an API key or per-token billing; authentication, if any, is the invoked agent's responsibility. The agent command MUST be a configuration value and MUST be shareable with the paulshiabro `/agent` launcher configuration. The promoter MUST accept an injectable client so tests can substitute a fake without a real model.
+Stage 2 SHALL drive the LLM promoter through a configurable `agent_exec` backend that invokes a one-shot subprocess command (default `scripts/claude-gemma4`, a local model). The backend MUST NOT require an API key or per-token billing; authentication, if any, is the invoked agent's responsibility. The agent command MUST be a configuration value and MUST be shareable with the paulshiabro `/agent` launcher configuration.
+
+#### Scenario: Substituting the client
+- **WHEN** a test supplies an agent client
+- **THEN** The promoter MUST accept an injectable client so tests can substitute a fake without a real model.
 
 #### Scenario: Agent command is configurable
 
@@ -391,7 +467,15 @@ Stage 2 SHALL require the atomize-knowledge-slice prompt, including the final re
 
 ### Requirement: Knowledge slice frontmatter union contract
 
-Stage 2 SHALL produce knowledge slices whose frontmatter is the union of the Topic 4 janitor read contract and the Stage 3 frontmatter schema, plus a Stage-2-owned `tags` field. Each slice frontmatter MUST pass `paulshaclaw.lifecycle.schema.validate_frontmatter` and MUST also expose the Topic 4 fields (`memory_layer`, `source_agent`, `captured_at`, `provenance`, `supersedes`), where `memory_layer` MUST be `knowledge` or — for session-state content demoted by the episodic filter — `episodic`. The `provenance` block MAY carry the string sub-keys `repo / commit / path / commit_source / branch / dirty`; readers MUST accept blocks that only carry `repo / commit / path`. The optional Stage-2-owned fields `cites` (ordered list of `{path, line}`) and `episodic_reason` (string) MAY be present. The atomizer MUST assign `slice_id`, `artifact_kind`, `checksum`, and `supersedes` deterministically and MUST NOT extend or redefine the Stage 3 required frontmatter schema. `checksum` MUST equal `sha256(slice body)`.
+Stage 2 SHALL produce knowledge slices whose frontmatter is the union of the Topic 4 janitor read contract and the Stage 3 frontmatter schema, plus a Stage-2-owned `tags` field. Each slice frontmatter MUST pass `paulshaclaw.lifecycle.schema.validate_frontmatter` and MUST also expose the Topic 4 fields (`memory_layer`, `source_agent`, `captured_at`, `provenance`, `supersedes`), where `memory_layer` MUST be `knowledge` or — for session-state content demoted by the episodic filter — `episodic`.
+
+#### Scenario: Backward-compatible fields
+- **WHEN** a reader parses slice metadata
+- **THEN** The `provenance` block MAY carry the string sub-keys `repo / commit / path / commit_source / branch / dirty`; readers MUST accept blocks that only carry `repo / commit / path`. The optional Stage-2-owned fields `cites` (ordered list of `{path, line}`) and `episodic_reason` (string) MAY be present.
+
+#### Scenario: Generated identity and integrity fields
+- **WHEN** the atomizer assembles a slice
+- **THEN** The atomizer MUST assign `slice_id`, `artifact_kind`, `checksum`, and `supersedes` deterministically and MUST NOT extend or redefine the Stage 3 required frontmatter schema. `checksum` MUST equal `sha256(slice body)`.
 
 #### Scenario: Slice passes Stage 3 gate
 
@@ -411,7 +495,11 @@ Stage 2 SHALL produce knowledge slices whose frontmatter is the union of the Top
 
 ### Requirement: LLM output contract and slice assembly
 
-Stage 2 SHALL require the LLM promoter to return a JSON array of slice proposals, each with `title`, `artifact_kind` (a Stage 3 `ARTIFACT_KIND`), `project` (a known project or `_unknown`), `tags`, a non-empty `body`, `source_fragment_indices`, and `relations`. Stage 2 MUST parse and schema-validate this output and MUST fail closed on any violation. Each accepted proposal MUST become a slice whose frontmatter is the Topic 4 ∪ Stage 3 union plus `tags`, whose `checksum` equals `sha256(body)`, and whose `slice_id` is content-derived from the session identity and body.
+Stage 2 SHALL require the LLM promoter to return a JSON array of slice proposals, each with `title`, `artifact_kind` (a Stage 3 `ARTIFACT_KIND`), `project` (a known project or `_unknown`), `tags`, a non-empty `body`, `source_fragment_indices`, and `relations`. Stage 2 MUST parse and schema-validate this output and MUST fail closed on any violation.
+
+#### Scenario: Assembling validated output
+- **WHEN** a proposal passes validation
+- **THEN** Each accepted proposal MUST become a slice whose frontmatter is the Topic 4 ∪ Stage 3 union plus `tags`, whose `checksum` equals `sha256(body)`, and whose `slice_id` is content-derived from the session identity and body.
 
 #### Scenario: Invalid output fails closed for the whole session
 
@@ -465,7 +553,11 @@ Stage 2 SHALL record LLM-inferred semantic relations as new edge types in `runti
 
 ### Requirement: Processing ledger and relations
 
-Stage 2 SHALL record every processed session in an append-only processing ledger at `runtime/ledger/processing.jsonl` keyed by `<agent>:<session>`, with states `split` (deterministic analysis done, in process) and `promoted` (atomized, processed). A session with no ledger entry MUST be treated as not-yet-processed. Stage 2 SHALL also record derivation and semantic edges in an append-only `runtime/ledger/relations.jsonl` with edge types `fragment_of`, `promoted_to`, `distilled_from`, `supersedes`, `relates_to`, and `mentions`, with nodes namespaced `session:`/`fragment:`/`slice:`. Both ledgers MUST stamp each record with the injected scan `now` (not wall-clock) and the `atomizer_config_hash`, MUST be append-only, and MUST NOT store raw record body content. The `promoted` ledger record for LLM promotion MUST include `promoter`, `model`, and `skill_hash`.
+Stage 2 SHALL record every processed session in an append-only processing ledger at `runtime/ledger/processing.jsonl` keyed by `<agent>:<session>`, with states `split` (deterministic analysis done, in process) and `promoted` (atomized, processed). A session with no ledger entry MUST be treated as not-yet-processed.
+
+#### Scenario: Persisting session relations and run metadata
+- **WHEN** a processed session is recorded
+- **THEN** Stage 2 SHALL also record derivation and semantic edges in an append-only `runtime/ledger/relations.jsonl` with edge types `fragment_of`, `promoted_to`, `distilled_from`, `supersedes`, `relates_to`, and `mentions`, with nodes namespaced `session:`/`fragment:`/`slice:`. Both ledgers MUST stamp each record with the injected scan `now` (not wall-clock) and the `atomizer_config_hash`, MUST be append-only, and MUST NOT store raw record body content. The `promoted` ledger record for LLM promotion MUST include `promoter`, `model`, and `skill_hash`.
 
 #### Scenario: Processing state is queryable
 
@@ -493,7 +585,11 @@ Stage 2 SHALL freeze a session's LLM output at first promotion so the non-determ
 
 ### Requirement: Deterministic atomizer execution and fail modes
 
-Stage 2 atomizer execution MUST be deterministic given `(records, ledgers, config, now)` once any LLM output for a session has been frozen in cache: no randomness beyond the first agent invocation, injected `now`, and a deterministic `atomizer_config_hash` over the effective config. Config load failure or unsupported `schema_version` MUST fail closed (abort, no writes). A corrupt `processing.jsonl` or `relations.jsonl` line MUST fail closed for the affected pass. A single unparseable raw session MUST be skipped with a warning without aborting the run. Any promoter failure or schema violation during promotion MUST leave the session in `state=split`.
+Stage 2 atomizer execution MUST be deterministic given `(records, ledgers, config, now)` once any LLM output for a session has been frozen in cache: no randomness beyond the first agent invocation, injected `now`, and a deterministic `atomizer_config_hash` over the effective config.
+
+#### Scenario: Handling invalid inputs
+- **WHEN** the atomizer encounters invalid configuration, records or output
+- **THEN** Config load failure or unsupported `schema_version` MUST fail closed (abort, no writes). A corrupt `processing.jsonl` or `relations.jsonl` line MUST fail closed for the affected pass. A single unparseable raw session MUST be skipped with a warning without aborting the run. Any promoter failure or schema violation during promotion MUST leave the session in `state=split`.
 
 #### Scenario: Unsupported config version fails closed
 
@@ -528,7 +624,11 @@ Stage 2 SHALL preserve the raw-to-distilled trust boundary even after atomizatio
 
 ### Requirement: Dream orchestration service
 
-Stage 2 SHALL provide an independent `dream` service that orchestrates the existing per-pass components rather than reimplementing them. `psc memory dream run` MUST execute the Topic 3/3.2 atomize pass and then the Topic 4 janitor pass over the current backlog, in that order, and MAY execute additional isolated passes after janitor (`moc`, and — when `followups.enabled` — `followups`). The `followups` pass MUST be read-only against project repositories and append-only to `runtime/ledger/followups.jsonl`; its failure MUST be recorded in the run record (`summary.error`) and MUST NOT change the run `status` grade. The service MUST record one run record to `runtime/ledger/dream.jsonl`. Passes MUST be isolated: a failure in one pass MUST be recorded and MUST NOT prevent the other passes from running or crash the run. The service MUST be separate from the ingestion pipeline and MUST be triggered by a scheduler, never by the importer.
+Stage 2 SHALL provide an independent `dream` service that orchestrates the existing per-pass components rather than reimplementing them. `psc memory dream run` MUST execute the Topic 3/3.2 atomize pass and then the Topic 4 janitor pass over the current backlog, in that order, and MAY execute additional isolated passes after janitor (`moc`, and — when `followups.enabled` — `followups`).
+
+#### Scenario: Run records and pass isolation
+- **WHEN** the scheduler triggers a dream run
+- **THEN** The `followups` pass MUST be read-only against project repositories and append-only to `runtime/ledger/followups.jsonl`; its failure MUST be recorded in the run record (`summary.error`) and MUST NOT change the run `status` grade. The service MUST record one run record to `runtime/ledger/dream.jsonl`. Passes MUST be isolated: a failure in one pass MUST be recorded and MUST NOT prevent the other passes from running or crash the run. The service MUST be separate from the ingestion pipeline and MUST be triggered by a scheduler, never by the importer.
 
 #### Scenario: Passes run in order and are isolated
 
@@ -562,7 +662,11 @@ Stage 2 SHALL provide `psc memory dream status` returning the latest run summary
 
 ### Requirement: Idle-gated scheduling
 
-Stage 2 SHALL ship a systemd user unit/timer template and an idle-check wrapper so the dream service can run on a recurring schedule only when the system is idle. The timer template MUST use `OnCalendar` on a recurring schedule (the concrete cadence is governed by the `dream-resource-governance` capability) and MUST invoke `dream run --require-idle`. `--require-idle` MUST skip the run (log and exit zero) when the system is confirmed busy, and MUST proceed when idle or when idleness cannot be determined (fail-safe-to-run). The idle decision MUST be implemented in Python so it is unit-testable with an injected probe.
+Stage 2 SHALL ship a systemd user unit/timer template and an idle-check wrapper so the dream service can run on a recurring schedule only when the system is idle. The timer template MUST use `OnCalendar` on a recurring schedule (the concrete cadence is governed by the `dream-resource-governance` capability) and MUST invoke `dream run --require-idle`.
+
+#### Scenario: Idle probe result
+- **WHEN** the wrapper checks whether a run should proceed
+- **THEN** `--require-idle` MUST skip the run (log and exit zero) when the system is confirmed busy, and MUST proceed when idle or when idleness cannot be determined (fail-safe-to-run). The idle decision MUST be implemented in Python so it is unit-testable with an injected probe.
 
 #### Scenario: Busy system skips
 
@@ -586,7 +690,11 @@ Stage 2 SHALL establish a proposal-first framework at `runtime/proposals/` with 
 
 ### Requirement: Replay bundle reads only distilled artefacts and ledger
 
-Stage 2 SHALL provide `psc memory bundle` that assembles a replay bundle from selected knowledge slices and their ledger events, and MUST NOT read raw prompts or raw queue/inbox/archive payloads. Selection MUST support `--project`, `--tag`, and `--entity` facets combined with AND, default to the active (non-decayed) set via the Topic 4 retrieval-set API, and require at least one facet. The bundle MUST contain a `manifest.json` (selection, slice ids, counts, `raw_excluded: true`), a `slices/` directory of the selected distilled slices, and a `ledger.jsonl` of the touching lifecycle/relations/processing events.
+Stage 2 SHALL provide `psc memory bundle` that assembles a replay bundle from selected knowledge slices and their ledger events, and MUST NOT read raw prompts or raw queue/inbox/archive payloads. Selection MUST support `--project`, `--tag`, and `--entity` facets combined with AND, default to the active (non-decayed) set via the Topic 4 retrieval-set API, and require at least one facet.
+
+#### Scenario: Replay bundle contents
+- **WHEN** the selected records are exported
+- **THEN** The bundle MUST contain a `manifest.json` (selection, slice ids, counts, `raw_excluded: true`), a `slices/` directory of the selected distilled slices, and a `ledger.jsonl` of the touching lifecycle/relations/processing events.
 
 #### Scenario: Bundle excludes raw
 
@@ -623,7 +731,11 @@ Stage 2 LLM promotion MUST treat its input fragments as already redacted at the 
 
 ### Requirement: Obsidian-native relation links in slice frontmatter
 
-Stage 2 SHALL materialize the semantic relations recorded in `runtime/ledger/relations.jsonl` into each knowledge slice as Obsidian-native links in the slice frontmatter only. Links MUST be written to a `related:` frontmatter list (and an `aliases:` entry for the readable title), and MUST NOT be written into the slice body. `relates_to` edges MUST produce bidirectional `[[<basename>]]` links between slices; `mentions` edges MUST produce `[[<entity>]]` links. The materialization MUST NOT modify the slice body, so the Stage 3 `checksum` and the content-derived `slice_id` remain unchanged. `relations.jsonl` remains the append-only source of truth; the materializer only reads it.
+Stage 2 SHALL materialize the semantic relations recorded in `runtime/ledger/relations.jsonl` into each knowledge slice as Obsidian-native links in the slice frontmatter only. Links MUST be written to a `related:` frontmatter list (and an `aliases:` entry for the readable title), and MUST NOT be written into the slice body.
+
+#### Scenario: Rendering edges without changing identity
+- **WHEN** the materializer reads the relations ledger
+- **THEN** `relates_to` edges MUST produce bidirectional `[[<basename>]]` links between slices; `mentions` edges MUST produce `[[<entity>]]` links. The materialization MUST NOT modify the slice body, so the Stage 3 `checksum` and the content-derived `slice_id` remain unchanged. `relations.jsonl` remains the append-only source of truth; the materializer only reads it.
 
 #### Scenario: Links never touch the body
 
@@ -638,7 +750,11 @@ Stage 2 SHALL materialize the semantic relations recorded in `runtime/ledger/rel
 
 ### Requirement: Readable slice filenames keyed by slice_id
 
-Stage 2 SHALL name knowledge slice files `<readable-title>--<slice_id>.md` so the Obsidian graph shows readable nodes while `slice_id` stays the stable identity in frontmatter. The atomizer MUST locate and overwrite an existing slice by globbing `*--<slice_id>.md` (or the legacy `<slice_id>.md`) rather than assuming a fixed filename, so re-imports overwrite in place and never create a duplicate `slice_id`. The title MUST be derived deterministically (frontmatter `title`, else first heading, else `<artifact_kind>-<project>`).
+Stage 2 SHALL name knowledge slice files `<readable-title>--<slice_id>.md` so the Obsidian graph shows readable nodes while `slice_id` stays the stable identity in frontmatter. The atomizer MUST locate and overwrite an existing slice by globbing `*--<slice_id>.md` (or the legacy `<slice_id>.md`) rather than assuming a fixed filename, so re-imports overwrite in place and never create a duplicate `slice_id`.
+
+#### Scenario: Choosing a filename prefix
+- **WHEN** the atomizer derives a readable title
+- **THEN** The title MUST be derived deterministically (frontmatter `title`, else first heading, else `<artifact_kind>-<project>`).
 
 #### Scenario: Re-import overwrites, no duplicate slice_id
 
@@ -650,7 +766,9 @@ Stage 2 SHALL name knowledge slice files `<readable-title>--<slice_id>.md` so th
 
 When the MOC naming reconcile pass deletes a file to resolve a duplicate `slice_id` (or removes an older file it overwrites during rename), it SHALL append a lifecycle event to `runtime/ledger/lifecycle.jsonl` via the lifecycle ledger API, recording the deletion with `event_type` `superseded`, the `slice_id` as `record_id`, a `reason` identifying the moc dedup, and metadata identifying the deleted and kept paths. No reconcile deletion may be unrecorded.
 
-The reconcile pass's choice of **which** file survives MUST remain identical to the pre-change behavior — only the ledger trace is added. These audit-only lifecycle events MUST NOT change the slice's effective lifecycle state or lifecycle-based recency semantics. A lifecycle-ledger write failure MUST NOT abort the pass; it degrades to the existing warning and the pass continues.
+#### Scenario: Audit side effects
+- **WHEN** reconcile selects a survivor and records a deletion
+- **THEN** The reconcile pass's choice of **which** file survives MUST remain identical to the pre-change behavior — only the ledger trace is added. These audit-only lifecycle events MUST NOT change the slice's effective lifecycle state or lifecycle-based recency semantics. A lifecycle-ledger write failure MUST NOT abort the pass; it degrades to the existing warning and the pass continues.
 
 #### Scenario: Duplicate slice_id dedup emits a lifecycle event
 
@@ -693,7 +811,11 @@ Stage 2 SHALL surface decayed (faceout) knowledge in `wiki-moc.md` under a dedic
 
 ### Requirement: Lexical search index and query
 
-Stage 2 SHALL build a SQLite FTS5 lexical index of knowledge slices at `runtime/indexes/retrieval.db` and expose `psc memory search`. The index MUST cover slice title, tags, body, and project, plus per-slice metadata (`captured_at`, active flag, and a bidirectional-link `link_weight`). Queries MUST support project scoping, default to the active set (excluding decayed unless `--include-decayed`), and rank by a deterministic weighted combination of BM25, recency, and `link_weight`. A missing index MUST produce an actionable error rather than silently returning nothing.
+Stage 2 SHALL build a SQLite FTS5 lexical index of knowledge slices at `runtime/indexes/retrieval.db` and expose `psc memory search`. The index MUST cover slice title, tags, body, and project, plus per-slice metadata (`captured_at`, active flag, and a bidirectional-link `link_weight`).
+
+#### Scenario: Query scope, ranking and errors
+- **WHEN** a user requests a lexical search
+- **THEN** Queries MUST support project scoping, default to the active set (excluding decayed unless `--include-decayed`), and rank by a deterministic weighted combination of BM25, recency, and `link_weight`. A missing index MUST produce an actionable error rather than silently returning nothing.
 
 #### Scenario: Search is project-scopable and active by default
 
@@ -722,7 +844,11 @@ Stage 2 SHALL run the MOC materialization (rename, link, MOC build, faceout, ind
 
 ### Requirement: Gate-protected atomize-skill optimization
 
-Stage 2 SHALL provide a `paulshaclaw/memory/skillopt/` code module that refines the atomizer's `atomize-knowledge-slice.md` SKILL using a vendored copy of the `evolve` generic SkillOpt loop. The module MUST treat the SKILL as a trainable artifact and MUST only overwrite it when a candidate scores strictly higher than the baseline on the validation set and is a structurally valid skill; otherwise the original SKILL MUST remain unchanged. The vendored loop MUST preserve the upstream behavior (validation gate, fail-closed sanitized errors, pre-write backup to `skillopt-history/`, records limited to scores/counts/decision). The module MUST be a code module, not a skill, and MUST run as an offline CLI that is NOT wired into the dream loop in this change.
+Stage 2 SHALL provide a `paulshaclaw/memory/skillopt/` code module that refines the atomizer's `atomize-knowledge-slice.md` SKILL using a vendored copy of the `evolve` generic SkillOpt loop. The module MUST treat the SKILL as a trainable artifact and MUST only overwrite it when a candidate scores strictly higher than the baseline on the validation set and is a structurally valid skill; otherwise the original SKILL MUST remain unchanged.
+
+#### Scenario: Offline optimization safeguards
+- **WHEN** the operator runs the optimizer
+- **THEN** The vendored loop MUST preserve the upstream behavior (validation gate, fail-closed sanitized errors, pre-write backup to `skillopt-history/`, records limited to scores/counts/decision). The module MUST be a code module, not a skill, and MUST run as an offline CLI that is NOT wired into the dream loop in this change.
 
 #### Scenario: Candidate that does not improve is rejected
 
@@ -745,7 +871,11 @@ Stage 2 SHALL provide a `paulshaclaw/memory/skillopt/` code module that refines 
 
 ### Requirement: Reuse importer and atomizer without duplication
 
-The SkillOpt module SHALL NOT re-implement session scanning or project resolution; it MUST consume importer-produced inbox fragments and the `project` value already present in their frontmatter. The atomize rollout MUST reuse the existing `build_prompt` + `LLMPromoter` by injecting the candidate `skill_text`, and MUST NOT fork a separate atomization splitter. Cross-folder-same-project identity MUST be taken from the importer's `project_resolver` (driven by `projects.yaml` roots/remotes) and MUST NOT be delegated to the LLM judge.
+The SkillOpt module SHALL NOT re-implement session scanning or project resolution; it MUST consume importer-produced inbox fragments and the `project` value already present in their frontmatter. The atomize rollout MUST reuse the existing `build_prompt` + `LLMPromoter` by injecting the candidate `skill_text`, and MUST NOT fork a separate atomization splitter.
+
+#### Scenario: Cross-folder attribution
+- **WHEN** fragments come from different directories
+- **THEN** Cross-folder-same-project identity MUST be taken from the importer's `project_resolver` (driven by `projects.yaml` roots/remotes) and MUST NOT be delegated to the LLM judge.
 
 #### Scenario: Project comes from importer, not the judge
 
@@ -760,7 +890,11 @@ The SkillOpt module SHALL NOT re-implement session scanning or project resolutio
 
 ### Requirement: Project-stratified deterministic validation set with reference-only `~/notes`
 
-The val_set builder SHALL stratify items by `project` and split each project's items into train/validation deterministically, such that identical inputs always yield identical splits (e.g. via a hash of `"<session_id>#<fragment_index>"`), with no wall-clock or random source. A project with fewer than the configured minimum sample size MUST contribute all its items to train and none to validation, and the downgrade MUST be logged. The `~/notes` Obsidian vault MUST be used read-only as reference exemplars (semantic content only, frontmatter ignored) supplied to the judge as a rubric; it MUST NOT be used as a paired gold target, MUST NOT be written, and `PersonalVault` MUST be excluded.
+The val_set builder SHALL stratify items by `project` and split each project's items into train/validation deterministically, such that identical inputs always yield identical splits (e.g. via a hash of `"<session_id>#<fragment_index>"`), with no wall-clock or random source. A project with fewer than the configured minimum sample size MUST contribute all its items to train and none to validation, and the downgrade MUST be logged.
+
+#### Scenario: Reference exemplars
+- **WHEN** the judge consults the notes vault
+- **THEN** The `~/notes` Obsidian vault MUST be used read-only as reference exemplars (semantic content only, frontmatter ignored) supplied to the judge as a rubric; it MUST NOT be used as a paired gold target, MUST NOT be written, and `PersonalVault` MUST be excluded.
 
 #### Scenario: Deterministic split is reproducible
 
@@ -797,7 +931,15 @@ The validation gate SHALL score each rollout output with a hybrid of a determini
 
 ### Requirement: Promotion failure clears the poisoned LLM cache
 
-When session promotion fails with a `PromoteError` under an LLM promoter backed by a caching agent client, the atomizer pipeline SHALL clear the cached raw output for that session's fragments (cache key `<agent>:<session>__<sha256(fragments)>`) before leaving the session in `split` state **only when that failed attempt actually produced cached raw output**. Failures that occur before any cache write (for example an underlying `AgentExecError` transport failure) MUST leave the retry counter unchanged, MUST NOT claim poisoned-cache retention, and MUST keep the session eligible for a real LLM call on the next atomize run. Cache clearing MUST NOT occur for non-LLM promoters, MUST NOT occur in dry-run mode, and MUST only unlink files inside `runtime/cache/atomize/` after validating the cache key.
+When session promotion fails with a `PromoteError` under an LLM promoter backed by a caching agent client, the atomizer pipeline SHALL clear the cached raw output for that session's fragments (cache key `<agent>:<session>__<sha256(fragments)>`) before leaving the session in `split` state **only when that failed attempt actually produced cached raw output**.
+
+#### Scenario: Failure without a cached result
+- **WHEN** an attempt fails before writing the cache
+- **THEN** Failures that occur before any cache write (for example an underlying `AgentExecError` transport failure) MUST leave the retry counter unchanged, MUST NOT claim poisoned-cache retention, and MUST keep the session eligible for a real LLM call on the next atomize run.
+
+#### Scenario: Cache deletion boundaries
+- **WHEN** the pipeline evaluates whether it can clear a cache file
+- **THEN** Cache clearing MUST NOT occur for non-LLM promoters, MUST NOT occur in dry-run mode, and MUST only unlink files inside `runtime/cache/atomize/` after validating the cache key.
 
 #### Scenario: Poisoned cache is cleared on promote failure
 
@@ -857,7 +999,11 @@ The LLM output parser SHALL treat an empty JSON array (including one wrapped in 
 
 ### Requirement: Bounded LLM retry budget per stuck session
 
-The atomizer pipeline SHALL bound LLM re-invocations for a repeatedly **content-failing** session using a persistent retry counter stored as `runtime/cache/atomize/<cache_key>.retries`. On each `PromoteError` under an LLM promoter (non-dry-run), the counter MUST be incremented only when the cached raw-output file exists for that failed attempt; transport failures that leave no cached raw output MUST leave the counter unchanged. The poisoned cache MUST be cleared only while the incremented count is at or below the budget (5). Once the count exceeds the budget, the poisoned cache MUST be retained so later runs fail at parse time without invoking the LLM, while still emitting a warning that identifies the exhausted budget. Successful promotion MUST remove the retry counter together with the cache file. Retry-counter file paths MUST pass the same cache-key validation and directory-containment checks as cache files.
+The atomizer pipeline SHALL bound LLM re-invocations for a repeatedly **content-failing** session using a persistent retry counter stored as `runtime/cache/atomize/<cache_key>.retries`. On each `PromoteError` under an LLM promoter (non-dry-run), the counter MUST be incremented only when the cached raw-output file exists for that failed attempt; transport failures that leave no cached raw output MUST leave the counter unchanged.
+
+#### Scenario: Budget enforcement and cleanup
+- **WHEN** the pipeline reads or updates retry state
+- **THEN** The poisoned cache MUST be cleared only while the incremented count is at or below the budget (5). Once the count exceeds the budget, the poisoned cache MUST be retained so later runs fail at parse time without invoking the LLM, while still emitting a warning that identifies the exhausted budget. Successful promotion MUST remove the retry counter together with the cache file. Retry-counter file paths MUST pass the same cache-key validation and directory-containment checks as cache files.
 
 #### Scenario: Failure within budget increments the counter and clears the cache
 
@@ -904,7 +1050,11 @@ The dream orchestrator SHALL include warning text in the per-pass summary writte
 
 ### Requirement: Atomizer default promoter is LLM distillation
 
-Stage 2 SHALL ship the atomizer with `promoter: llm` as the packaged default (`paulshaclaw/memory/atomizer/atomizer.yaml`). Any CLI path invoked without an explicit `--promoter` flag (`memory atomize`, `memory dream run`) MUST resolve to the LLM promoter and MUST NOT construct an `IdentityPromoter`. The identity promoter MUST remain available as an explicit `--promoter identity` option for tests and offline deterministic runs. The code-level fallback for configs that omit the `promoter` key entirely MUST remain `identity` (fail-safe: a stripped-down config never silently upgrades into spawning an external LLM call).
+Stage 2 SHALL ship the atomizer with `promoter: llm` as the packaged default (`paulshaclaw/memory/atomizer/atomizer.yaml`). Any CLI path invoked without an explicit `--promoter` flag (`memory atomize`, `memory dream run`) MUST resolve to the LLM promoter and MUST NOT construct an `IdentityPromoter`. The identity promoter MUST remain available as an explicit `--promoter identity` option for tests and offline deterministic runs.
+
+#### Scenario: Omitted promoter key
+- **WHEN** a configuration omits the promoter setting
+- **THEN** The code-level fallback for configs that omit the `promoter` key entirely MUST remain `identity` (fail-safe: a stripped-down config never silently upgrades into spawning an external LLM call).
 
 #### Scenario: Packaged config default resolves to llm
 
@@ -952,7 +1102,11 @@ The repo-shipped schedule templates (`paulshaclaw/memory/dream/scripts/dream-idl
 
 ### Requirement: Project key rekey migration
 
-Stage 2 SHALL 提供一次性 rekey 遷移工具：模組 `paulshaclaw.memory.rekey` 與 CLI `memory knowledge rekey --memory-root <root> --from <old-key> --to <slug>`。工具 MUST 僅選取 frontmatter `memory_layer: knowledge` 且 `project` 與 `<old-key>` 嚴格相等的 slice（略過 `-moc.md`）。`--to` MUST 為 path-safe slug（依 `atomizer/config.py::is_safe_path_component`，不得含 `/`），違反時 CLI MUST 以 exit code 2 拒絕且不產生任何副作用。預設（未帶 `--apply`）為 dry-run：MUST 產出審計 manifest `runtime/ledger/rekey-<now>.jsonl`（原子寫入）且 MUST NOT 改動任何 knowledge 檔案。`--apply` 時每筆候選 MUST 改寫 frontmatter `project` 為新 slug、將檔案搬移至 `knowledge/<sanitized-slug>/`（`sanitize_project_component`），並保留 `slice_id` 與 body；有任何成功筆數時 MUST 觸發 `moc/runner.py::run_moc` 重建 MOC 與 retrieval index。工具 MUST NOT 直接讀寫 `runtime/indexes/retrieval.db`。
+Stage 2 SHALL 提供一次性 rekey 遷移工具：模組 `paulshaclaw.memory.rekey` 與 CLI `memory knowledge rekey --memory-root <root> --from <old-key> --to <slug>`。工具 MUST 僅選取 frontmatter `memory_layer: knowledge` 且 `project` 與 `<old-key>` 嚴格相等的 slice（略過 `-moc.md`）。`--to` MUST 為 path-safe slug（依 `atomizer/config.py::is_safe_path_component`，不得含 `/`），違反時 CLI MUST 以 exit code 2 拒絕且不產生任何副作用。
+
+#### Scenario: 試跑和套用 rekey
+- **WHEN** 工具選定待遷移的知識切片
+- **THEN** 預設（未帶 `--apply`）為 dry-run：MUST 產出審計 manifest `runtime/ledger/rekey-<now>.jsonl`（原子寫入）且 MUST NOT 改動任何 knowledge 檔案。`--apply` 時每筆候選 MUST 改寫 frontmatter `project` 為新 slug、將檔案搬移至 `knowledge/<sanitized-slug>/`（`sanitize_project_component`），並保留 `slice_id` 與 body；有任何成功筆數時 MUST 觸發 `moc/runner.py::run_moc` 重建 MOC 與 retrieval index。工具 MUST NOT 直接讀寫 `runtime/indexes/retrieval.db`。
 
 #### Scenario: dry-run 產 manifest 不動檔案
 
@@ -1017,7 +1171,11 @@ frontmatter `title` equals `untitled`, emitting rule `title-untitled`. A
 registry-valid remote-form project ID containing `/` is canonical rich metadata
 and MUST NOT emit `raw-remote-key`; filesystem safety is enforced separately by
 the collision-resistant project directory key. Lint MUST NOT modify files or
-write lifecycle events. For machine-readable compatibility, `run_scan` SHALL
+write lifecycle events.
+
+#### Scenario: Stable lint output
+- **WHEN** a caller consumes the scan result
+- **THEN** For machine-readable compatibility, `run_scan` SHALL
 continue returning `lint` fields `untitled` and `raw_remote_key`, with
 `raw_remote_key` equal to zero under this contract.
 
@@ -1033,7 +1191,15 @@ continue returning `lint` fields `untitled` and `raw_remote_key`, with
 
 ### Requirement: 既存非字串 tags 一次性 migration
 
-系統 SHALL 提供一次性 migration CLI `hippo knowledge normalize-tags --memory-root <root> [--dry-run|--apply]`，掃描 knowledge 層 slice frontmatter 的 `tags`，找出含至少一個非字串元素（如裸數字、`null`、嵌套 list）或值為非 list 的既存 slice；掃描 SHALL 無條件過濾 `memory_layer != "knowledge"` 的檔案（含 `<root>/knowledge` 不存在的 fallback 掃描情境），MUST NOT 改寫 inbox/episodic 或一般 markdown 文件。`--dry-run`（預設）SHALL 回報待修 slice 清單與各自以 `normalize_tags()` 正規化後的 tags 預覽，且 MUST NOT 修改任何檔案（bytes 逐位元不變）。`--apply` SHALL 重用 `atomizer/slice_frontmatter.py::normalize_tags()` 做正規化（非 list scalar tags 依 #101 語意整體視為空 list，不另設第二套正規化規則）、`moc/frontmatter_io.py::update()` 落地改寫，語意契約為 **parse-equivalent**：body SHALL 逐位元不變；tags 以外的 frontmatter 欄位 parsed 值 SHALL 不變（`update()` 整份重 dump，YAML 表層形如引號樣式 MAY 正規化），僅允許兩個宣告的型別正規化——原生 datetime 標量正規化為等值 ISO8601 字串（stage3 schema 對 `created_at` 的契約即為字串）、null SHALL 維持 null（不得劣化為字串 `"None"`）；對已無非字串 tags 的 slice SHALL 為 no-op。migration SHALL 為冪等：`--apply` 後重跑 `--dry-run` SHALL 回報 0 個待修 slice，再次 `--apply` SHALL 為 no-op 且 bytes 不變。migration 輸出經後續 `frontmatter_io.update()` 往返（如 retitle）後，tags SHALL 仍全為字串（繼承 #104 型別保真保護）。本 migration MUST NOT 修改 MOC index 的嚴格驗證邏輯，MUST NOT 動 dream/atomize/janitor 既有寫入熱路徑。
+系統 SHALL 提供一次性 migration CLI `hippo knowledge normalize-tags --memory-root <root> [--dry-run|--apply]`，掃描 knowledge 層 slice frontmatter 的 `tags`，找出含至少一個非字串元素（如裸數字、`null`、嵌套 list）或值為非 list 的既存 slice；掃描 SHALL 無條件過濾 `memory_layer != "knowledge"` 的檔案（含 `<root>/knowledge` 不存在的 fallback 掃描情境），MUST NOT 改寫 inbox/episodic 或一般 markdown 文件。`--dry-run`（預設）SHALL 回報待修 slice 清單與各自以 `normalize_tags()` 正規化後的 tags 預覽，且 MUST NOT 修改任何檔案（bytes 逐位元不變）。
+
+#### Scenario: 標籤正規化的寫入範圍
+- **WHEN** 使用者套用標籤修復
+- **THEN** `--apply` SHALL 重用 `atomizer/slice_frontmatter.py::normalize_tags()` 做正規化（非 list scalar tags 依 #101 語意整體視為空 list，不另設第二套正規化規則）、`moc/frontmatter_io.py::update()` 落地改寫，語意契約為 **parse-equivalent**：body SHALL 逐位元不變；tags 以外的 frontmatter 欄位 parsed 值 SHALL 不變（`update()` 整份重 dump，YAML 表層形如引號樣式 MAY 正規化），僅允許兩個宣告的型別正規化——原生 datetime 標量正規化為等值 ISO8601 字串（stage3 schema 對 `created_at` 的契約即為字串）、null SHALL 維持 null（不得劣化為字串 `"None"`）；對已無非字串 tags 的 slice SHALL 為 no-op。
+
+#### Scenario: 重跑與再次寫入
+- **WHEN** 使用者再次執行 migration 或更新前置資料
+- **THEN** migration SHALL 為冪等：`--apply` 後重跑 `--dry-run` SHALL 回報 0 個待修 slice，再次 `--apply` SHALL 為 no-op 且 bytes 不變。migration 輸出經後續 `frontmatter_io.update()` 往返（如 retitle）後，tags SHALL 仍全為字串（繼承 #104 型別保真保護）。本 migration MUST NOT 修改 MOC index 的嚴格驗證邏輯，MUST NOT 動 dream/atomize/janitor 既有寫入熱路徑。
 
 #### Scenario: dry-run 精確回報且不動檔案
 - **WHEN** memory root 內有 tags 全為字串、tags 含裸 int、tags 含 null 與嵌套 list 的三個 slice，執行 `--dry-run`
@@ -1057,7 +1223,11 @@ continue returning `lint` fields `untitled` and `raw_remote_key`, with
 
 ### Requirement: SessionEnd 擷取時填實 provenance commit 與 commit_source
 
-三支 SessionEnd 擷取 hook（claude／codex／copilot）SHALL 在寫 queue payload 前，對 `payload["cwd"]` best-effort 取得 `git rev-parse HEAD`、`git rev-parse --abbrev-ref HEAD`、`git status --porcelain` 並寫入 payload `commit`（40-hex）、`git_branch`、`git_dirty`（bool）；僅在 cwd 為 git repo 且 payload 原本沒有該鍵時寫入。探測 MUST 為 stdlib-only、inline 於各 hook（維持複製部署可獨立執行）、每個子程序 timeout ≤ 2 s；`git` 不存在、非 repo、timeout 或任何例外時 MUST NOT 寫入該鍵、MUST NOT 阻斷擷取，且 exit 0。importer SHALL 在 payload 無 `commit` 時以 `_git.git_head(discovered_toplevel)` 補值；inbox frontmatter `provenance:` 區塊在取得 commit 時 SHALL 含 `commit_source ∈ {hook, import-discovery, backfill-approx}` 標明來源；取不到 commit 時 `commit_source` SHALL 缺省省略（MUST NOT 偽造來源），`branch`／`dirty` 同樣缺省省略。provenance 子鍵一律字串（`dirty ∈ {"true","false"}`），共六鍵 `repo / commit / path / commit_source / branch / dirty`；atomizer fragment 渲染／讀回、`slice_frontmatter.render` 與 janitor `record_source` SHALL 完整傳遞六鍵，且 MUST 仍可讀取只含 `repo / commit / path` 三鍵的既存 note。
+三支 SessionEnd 擷取 hook（claude／codex／copilot）SHALL 在寫 queue payload 前，對 `payload["cwd"]` best-effort 取得 `git rev-parse HEAD`、`git rev-parse --abbrev-ref HEAD`、`git status --porcelain` 並寫入 payload `commit`（40-hex）、`git_branch`、`git_dirty`（bool）；僅在 cwd 為 git repo 且 payload 原本沒有該鍵時寫入。探測 MUST 為 stdlib-only、inline 於各 hook（維持複製部署可獨立執行）、每個子程序 timeout ≤ 2 s；`git` 不存在、非 repo、timeout 或任何例外時 MUST NOT 寫入該鍵、MUST NOT 阻斷擷取，且 exit 0。
+
+#### Scenario: 來源欄位的補值與傳遞
+- **WHEN** importer 讀取 SessionEnd payload
+- **THEN** importer SHALL 在 payload 無 `commit` 時以 `_git.git_head(discovered_toplevel)` 補值；inbox frontmatter `provenance:` 區塊在取得 commit 時 SHALL 含 `commit_source ∈ {hook, import-discovery, backfill-approx}` 標明來源；取不到 commit 時 `commit_source` SHALL 缺省省略（MUST NOT 偽造來源），`branch`／`dirty` 同樣缺省省略。provenance 子鍵一律字串（`dirty ∈ {"true","false"}`），共六鍵 `repo / commit / path / commit_source / branch / dirty`；atomizer fragment 渲染／讀回、`slice_frontmatter.render` 與 janitor `record_source` SHALL 完整傳遞六鍵，且 MUST 仍可讀取只含 `repo / commit / path` 三鍵的既存 note。
 
 #### Scenario: git repo 內的 session 帶 commit
 - **WHEN** SessionEnd hook 的 `payload["cwd"]` 是一個 git repo
@@ -1089,7 +1259,11 @@ atomizer SHALL 在發布前對 slice body 以 `atomizer/slice_frontmatter.CITE_R
 
 ### Requirement: provenance 一次性回填 migration backfill-provenance
 
-系統 SHALL 提供 `hippo knowledge backfill-provenance --memory-root <root> [--dry-run|--apply] [--project <slug>]`：對 `memory_layer == "knowledge"` 且 `provenance.commit == "_unknown"` 的 slice，讀取 `provenance.path` 指向的 archive queue JSON 取 `cwd` 與 `ended_at`，以 `git -C <cwd> rev-list -1 --before=<ended_at> HEAD` 取得近似 commit 寫入並標 `commit_source: backfill-approx`；cwd 不存在或非 repo 時 SHALL 維持 `_unknown` 並在報表列出原因；同時對 body 跑 cites 抽取回填。`--dry-run`（預設）SHALL 只輸出報表（可填數／不可填原因分佈／cites 命中數）且 MUST NOT 修改任何檔案；`--apply` SHALL 走 `frontmatter_io.update()`（parse-equivalent、body 逐位元不變）；migration SHALL 冪等：apply 後 dry-run 回報 0、再次 apply 為 no-op 且 bytes 不變。
+系統 SHALL 提供 `hippo knowledge backfill-provenance --memory-root <root> [--dry-run|--apply] [--project <slug>]`：對 `memory_layer == "knowledge"` 且 `provenance.commit == "_unknown"` 的 slice，讀取 `provenance.path` 指向的 archive queue JSON 取 `cwd` 與 `ended_at`，以 `git -C <cwd> rev-list -1 --before=<ended_at> HEAD` 取得近似 commit 寫入並標 `commit_source: backfill-approx`；cwd 不存在或非 repo 時 SHALL 維持 `_unknown` 並在報表列出原因；同時對 body 跑 cites 抽取回填。
+
+#### Scenario: 回填的試跑與重跑
+- **WHEN** 使用者執行來源資料回填
+- **THEN** `--dry-run`（預設）SHALL 只輸出報表（可填數／不可填原因分佈／cites 命中數）且 MUST NOT 修改任何檔案；`--apply` SHALL 走 `frontmatter_io.update()`（parse-equivalent、body 逐位元不變）；migration SHALL 冪等：apply 後 dry-run 回報 0、再次 apply 為 no-op 且 bytes 不變。
 
 #### Scenario: dry-run 報表不動檔案
 - **WHEN** memory root 內有 3 筆 `_unknown` slice（其一 archive JSON 的 cwd 不存在）執行 `--dry-run`
@@ -1101,7 +1275,15 @@ atomizer SHALL 在發布前對 slice body 以 `atomizer/slice_frontmatter.CITE_R
 
 ### Requirement: 跨 session supersedes 連結（即時與 link-supersedes 回填）
 
-atomizer 的 `_attach_unambiguous_supersedes` SHALL 放寬為跨 session：同 project（或同 family）、canonical title 或 aliases 完全相等、`captured_at` 不早於（`recency_key(old) <= recency_key(new)`——同 session 重蒸餾共用時間戳者亦可連結）、checksum 不同的既存 active slice SHALL 被新 slice `supersedes`；即時路徑不區分 session（等時戳的跨 session 配對若同時滿足上述條件且唯一，亦會連結）；未被即時路徑連結的跨 session 等時戳配對，由 `link-supersedes` 依 `distilled_from` 分流（同 session 跳過、不同 session 進 review tier 送人核可），並 `relations.append_edge(type="supersedes")`。系統 SHALL 提供 `hippo knowledge link-supersedes --memory-root <root> [--tier auto|review] [--dry-run|--apply] [--accept <report>]`：`auto` tier 以上述條件連結（同一時間戳或多對一 ≥ 2 舊筆 MUST 留在 review）；`review` tier 對 token Jaccard ≥ 0.6（token ≥ 4）或 tags 交集 ≥ 2 或 `related` 互指者只輸出報表 `runtime/reports/link-supersedes-<ts>.md`（新／舊 slice_id、標題、captured_at、共同 token），MUST NOT 自動寫入，使用者勾選後以 `--accept` 套用。migration SHALL 冪等：已 `supersedes` 指向同一舊筆 → no-op；舊筆已 decayed → 跳過。下游 SHALL 沿用既有 janitor `decay_superseded` → lifecycle `decayed` → `search(include_decayed=False)` 路徑，MUST NOT 新增第二套 decay。沒有 family 設定時，不同 project 的 slice MUST NOT 被連結。
+atomizer 的 `_attach_unambiguous_supersedes` SHALL 放寬為跨 session：同 project（或同 family）、canonical title 或 aliases 完全相等、`captured_at` 不早於（`recency_key(old) <= recency_key(new)`——同 session 重蒸餾共用時間戳者亦可連結）、checksum 不同的既存 active slice SHALL 被新 slice `supersedes`；即時路徑不區分 session（等時戳的跨 session 配對若同時滿足上述條件且唯一，亦會連結）；未被即時路徑連結的跨 session 等時戳配對，由 `link-supersedes` 依 `distilled_from` 分流（同 session 跳過、不同 session 進 review tier 送人核可），並 `relations.append_edge(type="supersedes")`。
+
+#### Scenario: 舊資料的自動連結與人工覆核
+- **WHEN** 使用者執行跨 session 回填
+- **THEN** 系統 SHALL 提供 `hippo knowledge link-supersedes --memory-root <root> [--tier auto|review] [--dry-run|--apply] [--accept <report>]`：`auto` tier 以上述條件連結（同一時間戳或多對一 ≥ 2 舊筆 MUST 留在 review）；`review` tier 對 token Jaccard ≥ 0.6（token ≥ 4）或 tags 交集 ≥ 2 或 `related` 互指者只輸出報表 `runtime/reports/link-supersedes-<ts>.md`（新／舊 slice_id、標題、captured_at、共同 token），MUST NOT 自動寫入，使用者勾選後以 `--accept` 套用。
+
+#### Scenario: 重跑與後續生命週期
+- **WHEN** 系統檢查新舊切片的取代關係
+- **THEN** migration SHALL 冪等：已 `supersedes` 指向同一舊筆 → no-op；舊筆已 decayed → 跳過。下游 SHALL 沿用既有 janitor `decay_superseded` → lifecycle `decayed` → `search(include_decayed=False)` 路徑，MUST NOT 新增第二套 decay。沒有 family 設定時，不同 project 的 slice MUST NOT 被連結。
 
 #### Scenario: 跨 session 同標題即時 supersedes
 - **WHEN** 新 session 蒸餾出與既存 active slice 同 project、canonical title 相同、checksum 不同且較新的 slice
@@ -1117,7 +1299,15 @@ atomizer 的 `_attach_unambiguous_supersedes` SHALL 放寬為跨 session：同 p
 
 ### Requirement: session 狀態內容降為 episodic 層
 
-系統 SHALL 提供 `noise.episodic_reason(title, body) -> str | None`（非 deletion-grade）：標題命中 strong 措辭（`session-handoff…`｜`session 交接`｜`交接狀態`｜`handoff (status|state|note)` ＋分隔符或行尾…）時單獨即回傳原因；標題只命中 weak 形狀（裸 `handoff`｜以「狀態」結尾）時 SHALL 另需 body 至少一行 strong 命中才回傳；否則以散文行中 ≥ 50% 命中 session 狀態 pattern（尚未 commit｜尚未 push｜session 結束｜本次修改僅限｜目前狀態｜handoff｜待 push｜下一步）時回傳原因；`classify_noise` 與 `knowledge prune-noise` 的判定 MUST NOT 因此改變。atomizer 在 `episodic_filter`（預設 true）開啟時 SHALL 於 supersedes 之後、validate 之前把命中的 slice `memory_layer` 改為 `episodic` 並寫 `episodic_reason`，照常發布到 `knowledge/<project>/`（檔案保留、可稽核）；`slice_frontmatter.validate` SHALL 接受 `memory_layer ∈ {knowledge, episodic}`；`build_index` 與 MOC builder SHALL 以既有 non-knowledge-layer 分支排除 episodic。atomize skill 的 CONCEPT_ANALYSIS SHALL 明文排除 session 進度／狀態陳述，整個候選只剩狀態陳述時不產生 slice。系統 SHALL 提供 `hippo knowledge mark-episodic --memory-root <root> [--dry-run|--apply|--revert <slice_id>]`：dry-run 列候選（title／命中行／比例）不動檔案；apply 以 `frontmatter_io.update()` 降層並 `lifecycle.append_event(event_type="archived", reason="episodic")`；已 episodic → no-op；`--revert` SHALL 還原 `memory_layer: knowledge` 並移除 `episodic_reason`。
+系統 SHALL 提供 `noise.episodic_reason(title, body) -> str | None`（非 deletion-grade）：標題命中 strong 措辭（`session-handoff…`｜`session 交接`｜`交接狀態`｜`handoff (status|state|note)` ＋分隔符或行尾…）時單獨即回傳原因；標題只命中 weak 形狀（裸 `handoff`｜以「狀態」結尾）時 SHALL 另需 body 至少一行 strong 命中才回傳；否則以散文行中 ≥ 50% 命中 session 狀態 pattern（尚未 commit｜尚未 push｜session 結束｜本次修改僅限｜目前狀態｜handoff｜待 push｜下一步）時回傳原因；`classify_noise` 與 `knowledge prune-noise` 的判定 MUST NOT 因此改變。
+
+#### Scenario: 產生端與索引排除
+- **WHEN** 蒸餾流程處理 session 狀態內容
+- **THEN** atomizer 在 `episodic_filter`（預設 true）開啟時 SHALL 於 supersedes 之後、validate 之前把命中的 slice `memory_layer` 改為 `episodic` 並寫 `episodic_reason`，照常發布到 `knowledge/<project>/`（檔案保留、可稽核）；`slice_frontmatter.validate` SHALL 接受 `memory_layer ∈ {knowledge, episodic}`；`build_index` 與 MOC builder SHALL 以既有 non-knowledge-layer 分支排除 episodic。atomize skill 的 CONCEPT_ANALYSIS SHALL 明文排除 session 進度／狀態陳述，整個候選只剩狀態陳述時不產生 slice。
+
+#### Scenario: 既存切片的降層與還原
+- **WHEN** 使用者管理已發布的切片
+- **THEN** 系統 SHALL 提供 `hippo knowledge mark-episodic --memory-root <root> [--dry-run|--apply|--revert <slice_id>]`：dry-run 列候選（title／命中行／比例）不動檔案；apply 以 `frontmatter_io.update()` 降層並 `lifecycle.append_event(event_type="archived", reason="episodic")`；已 episodic → no-op；`--revert` SHALL 還原 `memory_layer: knowledge` 並移除 `episodic_reason`。
 
 #### Scenario: 狀態句過半的 proposal 發布為 episodic
 - **WHEN** 蒸餾 proposal 的散文行 60% 為「尚未 commit／session 結束時」類句子
@@ -1133,7 +1323,15 @@ atomizer 的 `_attach_unambiguous_supersedes` SHALL 放寬為跨 session：同 p
 
 ### Requirement: follow-up ledger 與唯讀驗證
 
-系統 SHALL 從 knowledge slice body 以純 regex 抽取 follow-up：某行含可行動 pattern（需要更新｜需加｜缺口｜TODO｜should be updated｜尚未修｜需修正｜待補）且同行或前後一行含 `path:line` 時，產生 `{id: "fu-<sha16>", slice_id, project, target: {path, line}, expected_stale, claim, status, created_at, source: "regex"}`，`expected_stale` 取同行第一個數字或反引號字串（無則 null）；無 `path:line` 者亦記但 `target: null`。`id` SHALL 由（slice_id, target, claim）hash 派生，重跑 MUST NOT 重複 `opened`。儲存為 append-only `runtime/ledger/followups.jsonl`，狀態以事件 fold：`opened / verified-open / resolved-in-source / closed-manual / unverifiable`，其中僅 `resolved-in-source` 與 `closed-manual` 為終局。系統 SHALL 提供 `hippo followups list [--project] [--status]`、`verify [--project]`、`close <id> --reason`、`extract [--dry-run|--apply]`；`verify` SHALL 以手寫 `projects.yaml` ∪ generated project registry（`project-hippo.yaml`）的 roots 為 base（或絕對路徑）唯讀讀取 `target` 行 ±2 行：`expected_stale` 仍在 ⇒ `verified-open`，不在 ⇒ `resolved-in-source`，檔案或行不存在 ⇒ `unverifiable`；`verify` MUST NOT 修改任何 repo 檔案。`target: null` 者沒有可讀取的 `file:line`，`verify` SHALL 跳過該筆（維持既有狀態、不計入 `checked`、MUST NOT 產生事件）——它仍以 `opened` 計入未解決項目，只能人手 `close`。`unverifiable` SHALL 為可重查狀態（原因消失即可回到 `verified-open`／`resolved-in-source`），並計入未解決項目；同一筆重查得到相同 `unverifiable` 原因時 MUST NOT 追加事件。`followups.enabled`（預設 true）關閉時 extract／verify／dream 階段 SHALL 為 no-op。
+系統 SHALL 從 knowledge slice body 以純 regex 抽取 follow-up：某行含可行動 pattern（需要更新｜需加｜缺口｜TODO｜should be updated｜尚未修｜需修正｜待補）且同行或前後一行含 `path:line` 時，產生 `{id: "fu-<sha16>", slice_id, project, target: {path, line}, expected_stale, claim, status, created_at, source: "regex"}`，`expected_stale` 取同行第一個數字或反引號字串（無則 null）；無 `path:line` 者亦記但 `target: null`。`id` SHALL 由（slice_id, target, claim）hash 派生，重跑 MUST NOT 重複 `opened`。
+
+#### Scenario: 事件狀態與唯讀查驗
+- **WHEN** 系統記錄或查驗待辦事項
+- **THEN** 儲存為 append-only `runtime/ledger/followups.jsonl`，狀態以事件 fold：`opened / verified-open / resolved-in-source / closed-manual / unverifiable`，其中僅 `resolved-in-source` 與 `closed-manual` 為終局。系統 SHALL 提供 `hippo followups list [--project] [--status]`、`verify [--project]`、`close <id> --reason`、`extract [--dry-run|--apply]`；`verify` SHALL 以手寫 `projects.yaml` ∪ generated project registry（`project-hippo.yaml`）的 roots 為 base（或絕對路徑）唯讀讀取 `target` 行 ±2 行：`expected_stale` 仍在 ⇒ `verified-open`，不在 ⇒ `resolved-in-source`，檔案或行不存在 ⇒ `unverifiable`；`verify` MUST NOT 修改任何 repo 檔案。
+
+#### Scenario: 缺少目標與重查
+- **WHEN** 系統判斷待辦事項能否查驗
+- **THEN** `target: null` 者沒有可讀取的 `file:line`，`verify` SHALL 跳過該筆（維持既有狀態、不計入 `checked`、MUST NOT 產生事件）——它仍以 `opened` 計入未解決項目，只能人手 `close`。`unverifiable` SHALL 為可重查狀態（原因消失即可回到 `verified-open`／`resolved-in-source`），並計入未解決項目；同一筆重查得到相同 `unverifiable` 原因時 MUST NOT 追加事件。`followups.enabled`（預設 true）關閉時 extract／verify／dream 階段 SHALL 為 no-op。
 
 #### Scenario: README-ARC.md:108 端到端
 - **WHEN** 某 slice body 有「README-ARC.md 記載的舊 FLASH 數字 `133,604 B` 已與 fresh build 不符，需要更新（`README-ARC.md:108`）」，執行 `extract --apply`，其後 roots 下該檔第 109 行仍含 `133,604`，再執行 `verify`
@@ -1161,7 +1359,11 @@ janitor `source_checks.check_provenance_commit`（既有 flag，預設 false）�
 
 ### Requirement: hygiene runtime flags 單一讀取點
 
-系統 SHALL 提供 `paulsha_hippo/runtime_flags.py`，從 canonical `config.yaml`（`paths.atomizer_config_path()`）best-effort 讀取 `shortlist.collapse_same_topic`（預設 true）、`shortlist.read_hint`（預設 `show`，值域 `show|read`）、`followups.enabled`（預設 true）；`episodic_filter`（預設 true）由 `atomizer/config.py::load_config` 自行讀取（`AtomizerConfig.episodic_filter`），MUST NOT 在 `runtime_flags` 再存一份無讀取端的副本；檔案不存在、鍵缺失、型別錯誤或任何例外時 SHALL 回傳預設值，MUST NOT 拋出例外。`atomizer/atomizer.yaml` 模板 SHALL 同步含這些鍵；`atomizer/config.py::load_config` 對未知頂層鍵 MUST NOT 失敗，因此不需 config migration。
+系統 SHALL 提供 `paulsha_hippo/runtime_flags.py`，從 canonical `config.yaml`（`paths.atomizer_config_path()`）best-effort 讀取 `shortlist.collapse_same_topic`（預設 true）、`shortlist.read_hint`（預設 `show`，值域 `show|read`）、`followups.enabled`（預設 true）；`episodic_filter`（預設 true）由 `atomizer/config.py::load_config` 自行讀取（`AtomizerConfig.episodic_filter`），MUST NOT 在 `runtime_flags` 再存一份無讀取端的副本；檔案不存在、鍵缺失、型別錯誤或任何例外時 SHALL 回傳預設值，MUST NOT 拋出例外。
+
+#### Scenario: 設定檔相容性
+- **WHEN** 部署或載入設定檔
+- **THEN** `atomizer/atomizer.yaml` 模板 SHALL 同步含這些鍵；`atomizer/config.py::load_config` 對未知頂層鍵 MUST NOT 失敗，因此不需 config migration。
 
 #### Scenario: 缺鍵與壞值回預設
 - **WHEN** `config.yaml` 不存在，或 `shortlist.read_hint: 42`

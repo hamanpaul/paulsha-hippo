@@ -1,7 +1,8 @@
 # stage2-memory-task-payload Specification
 
 ## Purpose
-TBD - created by archiving change issue-146-task-memory-payload. Update Purpose after archive.
+定義任務記憶候選項的授權範圍、版本化資料格式與交付結果，讓各傳遞方式沿用一致的閱讀及採用判準。區分直接附上的內容與代理主動取回的筆記。
+
 ## Requirements
 ### Requirement: Versioned task memory payload envelope
 
