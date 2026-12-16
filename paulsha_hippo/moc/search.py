@@ -92,14 +92,25 @@ def build_cjk_snapshot(memory_root: Path) -> dict[str, object]:
     return {"path": str(target), "revision": CJK_REVISION, "coverage": len(rows)}
 
 
-def search_experiment(memory_root: Path, raw: str, *, project: str | None,
+def search_experiment(memory_root: Path | sqlite3.Connection, raw: str, *, project: str | None,
                       revision: str = CJK_REVISION,
-                      boosts: dict[str, float] | None = None) -> dict[str, object]:
+                      boosts: dict[str, float] | None = None,
+                      boost_mode: str = "boosted") -> dict[str, object]:
     """Offline-only dual-route ranking. Fused scores are never exposed as BM25."""
-    path = cjk_snapshot_path(memory_root)
+    if boost_mode not in {"boosted", "unboosted"}:
+        raise ValueError("boost_mode must be 'boosted' or 'unboosted'")
+    owns_conn = not isinstance(memory_root, sqlite3.Connection)
+    path = cjk_snapshot_path(memory_root) if owns_conn else None
     def fallback(reason: str) -> dict[str, object]:
         try:
-            rows = search(memory_root, raw, project=project, limit=12, include_decayed=False)
+            if owns_conn:
+                rows = search(memory_root, raw, project=project, limit=12, include_decayed=False)
+            else:
+                match = to_fts_query(raw)
+                rows = [] if not match else [{"slice_id": row[0], "score": row[1]} for row in memory_root.execute(
+                    "SELECT f.slice_id,bm25(slices_fts) FROM slices_fts f JOIN slice_meta m ON m.slice_id=f.slice_id "
+                    "WHERE slices_fts MATCH ? AND m.active=1 AND m.project=? ORDER BY bm25(slices_fts) LIMIT 12",
+                    (match, project)).fetchall()]
         except SearchIndexError:
             rows = []
         original = [{"slice_id": row["slice_id"], "bm25": row["score"]} for row in rows]
@@ -107,7 +118,7 @@ def search_experiment(memory_root: Path, raw: str, *, project: str | None,
                 "original": original, "derived": [], "candidates": original}
     if revision != CJK_REVISION:
         return fallback("revision_mismatch")
-    if not path.exists():
+    if owns_conn and not path.exists():
         return fallback("snapshot_missing")
     compiled = cjk_terms.compile_query(cjk_terms.raw_query(raw))
     legacy_q = compiled.original_match
@@ -115,31 +126,43 @@ def search_experiment(memory_root: Path, raw: str, *, project: str | None,
     degradation = {"char_limit": "query_character_limit", "phrase_limit": "query_phrase_limit"}.get(compiled.fallback_reason)
     if degradation:
         return fallback(degradation)
-    conn = sqlite3.connect(path)
+    conn = sqlite3.connect(path) if owns_conn else memory_root
     try:
-        meta = conn.execute("SELECT revision,coverage FROM cjk_meta").fetchone()
+        meta = conn.execute("SELECT revision,coverage,compiler_sha256 FROM cjk_meta").fetchone()
         total = conn.execute("SELECT COUNT(*) FROM cjk_fts").fetchone()[0]
-        if meta[0] != revision:
+        compiler_hash = hashlib.sha256(cjk_terms.document_terms.__code__.co_code + cjk_terms.compile_query.__code__.co_code).hexdigest()
+        if meta is None:
+            degradation = "metadata_missing"
+        elif meta[0] != revision:
             degradation = "revision_mismatch"
         elif meta[1] != total:
             degradation = "coverage_mismatch"
+        elif meta[2] != compiler_hash:
+            degradation = "compiler_mismatch"
         if degradation:
-            conn.close()
+            if owns_conn:
+                conn.close()
             return fallback(degradation)
         def route(table: str, query: str) -> list[dict[str, object]]:
             if not query:
                 return []
-            sql = (f"SELECT f.slice_id,bm25({table}),m.link_weight,m.read_count FROM {table} f "
+            columns = {r[1] for r in conn.execute("PRAGMA table_info(slice_meta)")}
+            usage_select = ",m.read_count" if "read_count" in columns else ",0"
+            sql = (f"SELECT f.slice_id,bm25({table}),m.link_weight{usage_select} FROM {table} f "
                    "JOIN slice_meta m ON m.slice_id=f.slice_id WHERE " + table + " MATCH ?")
             params: list[object] = [query]
             if project:
                 sql += " AND m.project=?"; params.append(project)
             sql += " AND m.active=1"
             rows = conn.execute(sql, params).fetchall()
-            rows.sort(key=lambda row: (row[1] - (float((boosts or {}).get(row[0], 0.0))), row[0]))
-            return [{"slice_id": row[0], "bm25": row[1],
-                     "adjusted_score": row[1] - float((boosts or {}).get(row[0], 0.0))}
-                    for row in rows[:12]]
+            def adjusted(row: tuple) -> float:
+                if boost_mode == "unboosted":
+                    return row[1]
+                usage = usage_ledger.usage_boost(row[3] or 0)
+                return row[1] - 0.1 * (row[2] or 0) - usage - float((boosts or {}).get(row[0], 0.0))
+            rows.sort(key=lambda row: (adjusted(row), row[1], row[0]))
+            return [{"slice_id": row[0], "rank": rank, "bm25": row[1], "adjusted_score": adjusted(row)}
+                    for rank, row in enumerate(rows[:12], 1)]
         original = route("slices_fts", legacy_q)
         derived = route("cjk_fts", cjk_q)
         if not derived:
@@ -164,7 +187,8 @@ def search_experiment(memory_root: Path, raw: str, *, project: str | None,
     except sqlite3.DatabaseError as exc:
         return fallback(f"derived_index_invalid:{type(exc).__name__}")
     finally:
-        conn.close()
+        if owns_conn:
+            conn.close()
 
 
 @dataclass

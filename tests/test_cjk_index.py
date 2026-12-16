@@ -82,3 +82,19 @@ def test_corrupt_index_degrades_and_active_filter_is_applied(tmp_path):
     degraded = search.search_experiment(tmp_path, "序列埠", project="p")
     assert degraded["degradation_reason"].startswith("derived_index_invalid:")
     assert degraded["fallback"] == "A-prime"
+
+
+def test_connection_api_has_ranked_routes_and_boost_modes(tmp_path):
+    _note(tmp_path, "one", "p", "序列埠 UART")
+    _note(tmp_path, "two", "p", "序列埠 UART")
+    search.build_index(tmp_path, {"two": 5})
+    search.build_cjk_snapshot(tmp_path)
+    conn = sqlite3.connect(search.cjk_snapshot_path(tmp_path))
+    try:
+        plain = search.search_experiment(conn, "序列埠", project="p", boost_mode="unboosted")
+        boosted = search.search_experiment(conn, "序列埠", project="p", boost_mode="boosted")
+        assert all("rank" in item for item in plain["original"] + plain["derived"])
+        assert boosted["original"][0]["slice_id"] == "two"
+        assert plain["original"][0]["slice_id"] == "one"
+    finally:
+        conn.close()
