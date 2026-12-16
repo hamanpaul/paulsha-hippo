@@ -354,6 +354,9 @@ def test_no_ack_stays_unknown(seeded, case):
         "flag_off": {"attempt_id": "synthetic-attempt", "authorized": True},
     }
     assert case in fake_receipts
+    receipt_path = seeded / "runtime/experiments/synthetic-host-receipt.json"
+    receipt_path.parent.mkdir(parents=True, exist_ok=True)
+    receipt_path.write_text(json.dumps(fake_receipts[case]), encoding="utf-8")
     assert SC.delivery_suppressed(seeded, "claude-code", session_id) is True
     assert not (seeded / "runtime/ledger/memory_usage.jsonl").exists()
 
