@@ -749,6 +749,7 @@ def emit_shortlist(root: Path, tool: str, session_id: str, cwd: str | None,
         return DeliveryResult("empty", reason="host capability declaration missing")
     if not session_id or session_id == "unknown":
         return DeliveryResult("empty", reason="valid session id required")
+    data: dict[str, Any] = {}
     try:
         flags = load_flags()
         if not flags.bounded_delivery:
@@ -768,7 +769,7 @@ def emit_shortlist(root: Path, tool: str, session_id: str, cwd: str | None,
             if (buffer is None or getattr(buffer, "closed", True)
                     or raw is None or raw.fileno() != fd):
                 return DeliveryResult("empty", reason="stdout buffer ownership is not verifiable")
-        data: dict[str, Any] = {"encode": encode, "wire_limit": wire_limit}
+        data.update(encode=encode, wire_limit=wire_limit)
         build_shortlist_and_record(root, tool, session_id, cwd, prompt, _delivery=data)
         wire = data.get("wire")
         if not wire:

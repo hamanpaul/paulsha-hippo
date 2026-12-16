@@ -7,3 +7,4 @@ type: feat
 - 修正同 session reservation 的鎖內重檢、過期提交與狀態競爭；補上 EPIPE/partial 更新、read-before-offer 註記、折疊代表過濾及並發 writer/期限反例。
 - 修正 read-before-offer 核對：只比較本 attempt 的 slice ID／locator，於 session lock 內以實際 offer ledger ts 判斷，保留 read 原始 ts。
 - 預約前驗證 fd ownership；reservation 後任何異常都保留 unknown，且提交 deadline 到期會持久化 unknown。
+- 無效 fd 能力探測例外也在預約前 fail closed，並加入零 reservation 反例。
