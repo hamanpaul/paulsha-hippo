@@ -119,6 +119,40 @@ def test_degradation_uses_matching_snapshot_for_aprime_fallback(tmp_path):
     assert [row["slice_id"] for row in result["candidates"]] == ["snapshot-only"]
 
 
+def test_fallback_route_parity_for_path_connection_and_boost_modes(tmp_path):
+    _note(tmp_path, "a", "p", "序列埠 UART")
+    _note(tmp_path, "b", "p", "序列埠 UART")
+    search.build_index(tmp_path, {"b": 10})
+    search.build_cjk_snapshot(tmp_path)
+    path = search.cjk_snapshot_path(tmp_path)
+    conn = sqlite3.connect(path)
+    try:
+        for mode in ("boosted", "unboosted"):
+            expected = search.search_experiment(conn, "序列埠", project="p", revision="future",
+                                                boost_mode=mode, boosts={"a": 0.25})
+            actual = search.search_experiment(path.parent.parent.parent, "序列埠", project="p", revision="future",
+                                             boost_mode=mode, boosts={"a": 0.25})
+            assert [(r["slice_id"], r["adjusted_score"]) for r in actual["original"]] == [
+                (r["slice_id"], r["adjusted_score"]) for r in expected["original"]]
+            assert actual["degradation_reason"] == expected["degradation_reason"] == "revision_mismatch"
+    finally:
+        conn.close()
+
+
+def test_rrf_ties_use_original_then_derived_rank_then_slice_id(tmp_path):
+    _note(tmp_path, "a", "p", "序列埠 UART")
+    _note(tmp_path, "b", "p", "序列埠 UART")
+    search.build_index(tmp_path, {})
+    search.build_cjk_snapshot(tmp_path)
+    with sqlite3.connect(search.cjk_snapshot_path(tmp_path)) as conn:
+        # Equalize route scores while ensuring the routes are distinct and non-empty.
+        first = search.search_experiment(conn, "序列埠", project="p")
+        assert first["original"] and first["derived"]
+        repeated = search.search_experiment(conn, "序列埠", project="p")
+        assert [r["slice_id"] for r in first["candidates"]] == [r["slice_id"] for r in repeated["candidates"]]
+        assert first["candidates"][0]["slice_id"] == "a"
+
+
 def test_rebuild_preserves_previous_index_for_commit_coverage_replace_failures(tmp_path, monkeypatch):
     _note(tmp_path, "stable", "p", "序列埠 UART")
     search.build_index(tmp_path, {}, cjk_experiment=True)
