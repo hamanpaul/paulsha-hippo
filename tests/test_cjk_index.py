@@ -148,9 +148,26 @@ def test_rrf_ties_use_original_then_derived_rank_then_slice_id(tmp_path):
         # Equalize route scores while ensuring the routes are distinct and non-empty.
         first = search.search_experiment(conn, "序列埠", project="p")
         assert first["original"] and first["derived"]
+        assert [r["slice_id"] for r in first["candidates"]] == ["a", "b"]
         repeated = search.search_experiment(conn, "序列埠", project="p")
         assert [r["slice_id"] for r in first["candidates"]] == [r["slice_id"] for r in repeated["candidates"]]
         assert first["candidates"][0]["slice_id"] == "a"
+    search.build_cjk_snapshot(tmp_path)
+    rebuilt = search.search_experiment(tmp_path, "序列埠", project="p")
+    assert [r["slice_id"] for r in rebuilt["candidates"]] == ["a", "b"]
+
+
+def test_rrf_tie_breaks_original_then_derived_then_id():
+    rows = lambda ids: [{"slice_id": sid, "rank": rank, "bm25": -0.01 * rank}
+                        for sid, rank in ids]
+    original = rows([("z", 1), ("y", 2), ("x", 3)])
+    derived = rows([("y", 1), ("z", 2), ("x", 3)])
+    fused = search._fuse_experiment_routes(original, derived)
+    # (1, 2) and (2, 1) have equal RRF; original rank decides before derived rank.
+    assert [row["slice_id"] for row in fused] == ["z", "y", "x"]
+    tied = search._fuse_experiment_routes(rows([("z", 1), ("a", 1)]),
+                                         rows([("z", 1), ("a", 1)]))
+    assert [row["slice_id"] for row in tied] == ["a", "z"]
 
 
 def test_rebuild_preserves_previous_index_for_commit_coverage_replace_failures(tmp_path, monkeypatch):

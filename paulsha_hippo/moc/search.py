@@ -75,6 +75,26 @@ def _original_experiment_route(conn: sqlite3.Connection, raw: str, project: str 
             for rank, row in enumerate(rows[:12], 1)]
 
 
+def _fuse_experiment_routes(original: list[dict[str, object]],
+                            derived: list[dict[str, object]]) -> list[dict[str, object]]:
+    """Fuse two independently ranked routes with deterministic RRF tie breaks."""
+    positions: dict[str, dict[str, tuple[int, float]]] = {}
+    for name, items in (("original", original), ("derived", derived)):
+        for item in items:
+            positions.setdefault(str(item["slice_id"]), {})[name] = (int(item["rank"]), float(item["bm25"]))
+    ranked = sorted(positions, key=lambda sid: (
+        -sum(1 / (60 + value[0]) for value in positions[sid].values()),
+        positions[sid].get("original", (float("inf"), 0))[0],
+        positions[sid].get("derived", (float("inf"), 0))[0], sid))
+    return [{"slice_id": sid,
+             "fusion_score": sum(1 / (60 + value[0]) for value in positions[sid].values()),
+             "original_rank": positions[sid].get("original", (None, None))[0],
+             "original_bm25": positions[sid].get("original", (None, None))[1],
+             "derived_rank": positions[sid].get("derived", (None, None))[0],
+             "derived_bm25": positions[sid].get("derived", (None, None))[1]}
+            for sid in ranked[:12]]
+
+
 def build_cjk_snapshot(memory_root: Path) -> dict[str, object]:
     """Create an opt-in derived snapshot under the shared index writer lock."""
     source = index_path(memory_root)
@@ -200,20 +220,7 @@ def search_experiment(memory_root: Path | sqlite3.Connection, raw: str, *, proje
         if not derived:
             return {"revision": revision, "degradation_reason": None, "original": original,
                     "derived": [], "candidates": original}
-        positions = {}
-        for name, items in (("original", original), ("derived", derived)):
-            for rank, item in enumerate(items, 1):
-                positions.setdefault(item["slice_id"], {})[name] = (rank, item["bm25"])
-        ranked = sorted(positions, key=lambda sid: (
-            -sum(1 / (60 + v[0]) for v in positions[sid].values()),
-            positions[sid].get("original", (float("inf"),))[0],
-            positions[sid].get("derived", (float("inf"),))[0], sid))
-        candidates = [{"slice_id": sid, "fusion_score": sum(1 / (60 + v[0]) for v in positions[sid].values()),
-                      "original_rank": positions[sid].get("original", (None, None))[0],
-                      "original_bm25": positions[sid].get("original", (None, None))[1],
-                      "derived_rank": positions[sid].get("derived", (None, None))[0],
-                      "derived_bm25": positions[sid].get("derived", (None, None))[1]}
-                     for sid in ranked[:12]]
+        candidates = _fuse_experiment_routes(original, derived)
         return {"revision": revision, "degradation_reason": None, "original": original,
                 "derived": derived, "candidates": candidates}
     except sqlite3.DatabaseError as exc:

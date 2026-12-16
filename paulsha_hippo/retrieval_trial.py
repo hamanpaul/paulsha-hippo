@@ -20,7 +20,7 @@ def pack_deliveries(rows: list[dict[str, Any]], *, allowed_root: str,
     from .retrieval import pack_shortlist_detailed
 
     report = pack_shortlist_detailed(
-        rows, header=header, hint=hint, redact=lambda text: text,
+        rows[:3], header=header, hint=hint, redact=lambda text: text,
         encode=lambda text: text.encode("utf-8"), wire_limit=wire_limit,
         allowed_root=allowed_root,
     )
@@ -33,13 +33,14 @@ def replay_task(memory_root: Any, task: dict[str, Any], documents: dict[str, dic
                 boost_mode: str = "boosted", allowed_root: str,
                 header: str = "", hint: str = "") -> dict[str, Any]:
     """Replay frozen A plus real A-prime/B retrieval and #182 packing on one index snapshot."""
-    from .moc.search import CJK_REVISION, search, search_experiment
+    from .moc.search import CJK_REVISION, search_experiment
 
     query = str(task["query"])
     project = task.get("project")
-    aprime_rows = search(memory_root, query, project=project, limit=12, include_decayed=False)
     b_result = search_experiment(memory_root, query, project=project, revision=CJK_REVISION,
                                  boosts=boosts, boost_mode=boost_mode)
+    # A-prime and B must see the same isolated snapshot and score controls.
+    aprime_rows = b_result["original"]
     arms = {"A": list(a_candidates)[:12],
             "A-prime": [str(row["slice_id"]) for row in aprime_rows[:12]],
             "B": [str(row["slice_id"]) for row in b_result["candidates"][:12]]}
@@ -113,8 +114,7 @@ def freeze_trial(snapshot: list[dict[str, Any]], tasks: list[dict[str, Any]],
             payload = arms[arm].get(tid, {})
             attempted_delivery = [str(sid) for sid in payload.get("delivered", [])]
             cross_project = sum(1 for sid in attempted_delivery
-                               if sid in records and records[sid].get("project") is not None
-                               and records[sid].get("project") != task.get("project"))
+                               if sid in records and records[sid].get("project") != task.get("project"))
             candidates = list(dict.fromkeys(str(sid) for sid in payload.get("candidates", []) if str(sid) in eligible))[:12]
             delivered = list(dict.fromkeys(sid for sid in attempted_delivery if sid in candidates))[:3]
             raw_arm[arm] = {"candidates": candidates[:12], "delivered": delivered[:3],
@@ -126,7 +126,8 @@ def freeze_trial(snapshot: list[dict[str, Any]], tasks: list[dict[str, Any]],
                 union.add(sid)
         blind_ids = {}
         for sid in sorted(union):
-            blind = "n-" + hashlib.sha256(f"{tid}\0{sid}".encode()).hexdigest()[:16]
+            version = (note_versions or {}).get(sid, "")
+            blind = "n-" + hashlib.sha256(f"{tid}\0{sid}\0{version}".encode()).hexdigest()[:16]
             blind_ids[sid] = blind
             blind_rows.append({"task_id": tid, "blind_id": blind})
         task_blinds[tid] = blind_ids
@@ -137,7 +138,6 @@ def freeze_trial(snapshot: list[dict[str, Any]], tasks: list[dict[str, Any]],
         frozen_tasks.append({"task_id": tid, "solvable": bool(task.get("solvable")),
                              "language": task.get("language", "unknown"),
                              "generic_overlap": bool(task.get("generic_overlap", False)),
-                             "note_versions": note_versions or {},
                              "arms": per_arm,
                              "blind_candidates": [blind_ids[sid] for sid in sorted(union)]})
     core = {"format": "hippo-retrieval-trial-v1", "tasks": frozen_tasks,
@@ -177,6 +177,7 @@ def score_trial(frozen: dict[str, Any], labels: dict[str, str], policy: dict[str
             totals[arm]["applicable_pool"] += sum(labels.get(b) == "applicable" for b in all_blinds)
             per[arm] = {"hit3": hit if task["solvable"] else None,
                         "delivered_labels": verdicts,
+                        "cross_project_deliveries": task["arms"][arm].get("cross_project_deliveries", 0),
                         "pool_recall": (sum(labels.get(b) == "applicable" for b in task["arms"][arm]["candidates"]) /
                                         max(1, sum(labels.get(b) == "applicable" for b in all_blinds)))
                         if complete and task["solvable"] and sum(labels.get(b) == "applicable" for b in all_blinds) else None}
@@ -210,8 +211,11 @@ def score_trial(frozen: dict[str, Any], labels: dict[str, str], policy: dict[str
         original_top = set(original["arms"]["A-prime"]["candidates"])
         outside_top12 += sum(labels.get(blind) == "applicable" and blind not in original_top
                              for blind in original["arms"]["B"]["delivered"])
-    correct_abstain = {arm: sum(not t["solvable"] and not t["arms"][arm]["delivered_labels"] for t in tasks_out) for arm in ARMS}
-    false_sends = {arm: sum(not t["solvable"] and bool(t["arms"][arm]["delivered_labels"]) for t in tasks_out) for arm in ARMS}
+    def attempted(task: dict[str, Any], arm: str) -> bool:
+        row = task["arms"][arm]
+        return bool(row["delivered_labels"] or row["cross_project_deliveries"])
+    correct_abstain = {arm: sum(not t["solvable"] and not attempted(t, arm) for t in tasks_out) for arm in ARMS}
+    false_sends = {arm: sum(not t["solvable"] and attempted(t, arm) for t in tasks_out) for arm in ARMS}
     harmful = {arm: sum(v == "harmful" for t in tasks_out for v in t["arms"][arm]["delivered_labels"]) for arm in ARMS}
     cross_project = {arm: row["cross_project"] for arm, row in totals.items()}
     all_empty = any(row["sent"] == 0 for row in totals.values())
@@ -234,8 +238,13 @@ def score_trial(frozen: dict[str, Any], labels: dict[str, str], policy: dict[str
         "pass" if thresholds["hit3_net_gain"] >= int(policy.get("minimum_hit_gain", 5)) and all(
             thresholds[k] for k in ("outside_original_top12_positive_in_b_top3", "latin_non_regression", "noise_non_increase", "correct_abstention_non_decrease", "zero_harmful_delivery", "zero_cross_project_delivery")) else "fail")
     for row in tasks_out:
-        row["outcome"] = ("tie" if row["arms"]["B"]["hit3"] == row["arms"]["A-prime"]["hit3"]
-                          else "win" if row["arms"]["B"]["hit3"] else "loss")
+        if row["solvable"]:
+            b_value, a_value = row["arms"]["B"]["hit3"], row["arms"]["A-prime"]["hit3"]
+            row["outcome"] = "tie" if b_value == a_value else "win" if b_value else "loss"
+        else:
+            b_send = attempted(row, "B")
+            a_send = attempted(row, "A-prime")
+            row["outcome"] = "tie" if b_send == a_send else "win" if not b_send else "loss"
     return {"format": frozen["format"], "frozen_sha256": frozen["frozen_sha256"],
             "tasks": tasks_out, "aggregate": aggregate,
             "pool_recall_at_12": pooled_recall, "thresholds": thresholds,
