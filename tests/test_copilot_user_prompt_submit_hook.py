@@ -17,10 +17,11 @@ def _seed(mr: Path):
     S.build_index(mr, link_weights={})
 
 
-def _run(mr: Path, payload: dict) -> dict:
+def _run(mr: Path, payload: dict, extra_env: dict | None = None) -> dict:
     # pytest tmp_path 位於系統暫存目錄：本測試驗注入鏈，不驗 #117 暫存 checkout 判定，故停用暫存根。
     env = {"PSC_MEMORY_ROOT": str(mr), "PATH": "/usr/bin:/bin", "PYTHONPATH": str(Path.cwd()),
            "HIPPO_EPHEMERAL_ROOTS": ""}
+    env.update(extra_env or {})
     p = subprocess.run([sys.executable, str(HOOK)], input=json.dumps(payload),
                        capture_output=True, text=True, env=env)
     assert p.returncode == 0, p.stderr
@@ -86,3 +87,24 @@ def test_unknown_suppresses_flag_off(tmp_path):
     out = _run(tmp_path, {"sessionId": "blocked-session", "cwd": str(proj), "prompt": "SerialWrap"})
     assert out["additionalContext"] == ""
     assert not (tmp_path / "runtime/ledger/offered.jsonl").exists()
+
+
+def test_copilot_bounded_missing_capability_or_session_fails_closed(tmp_path):
+    _seed(tmp_path)
+    config = tmp_path / "hippo-config"; config.mkdir(exist_ok=True)
+    (config / "config.yaml").write_text("shortlist:\n  bounded_delivery: true\n", encoding="utf-8")
+    base = {"HIPPO_CONFIG_ROOT": str(config)}
+    proj = tmp_path / "proj"; proj.mkdir()
+    for payload, env in [
+        ({"sessionId": "copilot-no-cap", "cwd": str(proj), "prompt": "SerialWrap"}, base),
+        ({"cwd": str(proj), "prompt": "SerialWrap"}, {
+            **base, "HIPPO_BOUNDED_DELIVERY_VERSION": "1",
+            "HIPPO_BOUNDED_DELIVERY_HARD_TIMEOUT": "1",
+            "HIPPO_BOUNDED_DELIVERY_NO_MIXED_WRITERS": "1",
+            "HIPPO_BOUNDED_DELIVERY_FIFO": "1",
+            "HIPPO_BOUNDED_DELIVERY_TIMEOUT_SECONDS": "5"}),
+    ]:
+        out = _run(tmp_path, payload, env)
+        assert out["additionalContext"] == ""
+    assert not (tmp_path / "runtime/ledger/offered.jsonl").exists()
+    assert not list((tmp_path / "runtime/wakeup/delivery").glob("*.json"))

@@ -191,6 +191,7 @@ hippo shortlist freeze --memory-root <memory_root> --project <slug> \
 - 輸出可逐位元重建 hook 的注入字串：`paulsha_hippo.shortlist_eval.render_injection(骨架, query 序號[, note_ids])` 以 `block_header`＋各則 `row`＋`applied_hint` 組回注入內容；測試以它與 hook 實際注入逐位元比對。
 - `--annotator`／`--method` 不可空白（exit 2，不產檔），寫入前會去除前後空白。
 - `--out` 的父目錄不存在時自動建立（比照 `hippo replay`／`hippo upgrade plan`），既有檔案會被覆寫——已標註的凍結集請另存，不要拿來當 `--out`；寫入失敗時 stderr 回報、exit 1。
+- 骨架含真實 query 與 note 標題／路徑：請輸出到私有位置，不要放進任何 repo。
 
 ### 5.1 第一版真實樣本的建議做法
 
@@ -199,6 +200,7 @@ hippo shortlist freeze --memory-root <memory_root> --project <slug> \
 - **凍結索引**：抽完 query 後立刻跑一次 `freeze`（或先複製一份 `runtime/indexes/retrieval.db` 到私有位置再以複本作為 memory root 執行），讓候選與分數固定在同一個索引版本。
 - **標註方式**：二元標註，標準是「讀了這則 note，是否會實質幫助回應這個 prompt」。標註時隱藏 `bm25` 與排序（例如另存一份只含 `query`／`title`／`path` 的檢視），避免被分數影響；抽 20% 由第二位標註者或隔日第二輪重標，記下一致率，分歧處討論後定案。標註者、標準、盲標與重標方式全部寫進 `annotator`／`method`。
 - **保存**：定案的凍結集與 sha256 一起保存在私有位置；之後的評估一律引用同一份檔案，換樣本就換 `name` 與版本。
+
 ## 6. #182 bounded delivery：離線核對與 host canary
 
 本節把三種狀態分開：`emitted` 是 wrapper 對 fd 的單次完整寫入；`delivered` 必須有同一 host、attempt 與 wire SHA-256 的獨立接收回執；`read` 仍只由既有 post-tool Read hook 寫入 `memory_usage.jsonl`。本 repo 沒有 host receipt adapter，也沒有任何已驗證的 host 路徑或版本；本機測試與合成回執不會被記成 delivered 或 read。取得核准的隔離 host 與回執後，才可做下方 host canary；缺一項就保持 config flag 關閉。
@@ -230,4 +232,3 @@ python3 -m pytest tests/test_user_prompt_submit_hook.py tests/test_copilot_user_
 人工停用時先停止該 CLI 的新 hook 呼叫並等待在途程序結束，再將 `shortlist.bounded_delivery` 設為 `false` 並移除上述 `HIPPO_BOUNDED_DELIVERY_*` 啟動宣告。保留 unknown reservation 和相關 ledger 作稽核；不得刪除未決狀態後讓舊 wrapper 自動重送。若執行中發生 unknown、讀取競爭或任一相容性失敗，立即中止該路徑的 canary。
 
 host receipt 與 #148 私有稽核檔仍須由現場授權人員隔離核對；本 repo 不讀取這些檔案。離線報告只列候選、預算剔除、降級、發出、unknown、host delivered（無回執為 unavailable）、失敗類別、bytes、可取得 token 數及延遲；盲評採用／錯用與成本結果依 #148 指派任務從私有資料另行計算。`push_shadow` 數據不能替代 host receipt 或盲評。
-- 骨架含真實 query 與 note 標題／路徑：請輸出到私有位置，不要放進任何 repo。
