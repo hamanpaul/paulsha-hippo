@@ -3,6 +3,7 @@ import json
 import os
 import multiprocessing
 import time
+import threading
 from pathlib import Path
 
 import pytest
@@ -101,15 +102,63 @@ def test_unknown_suppresses_across_flag_off(tmp_path, monkeypatch):
 def test_two_writers_same_session_only_one_reserves(tmp_path, monkeypatch):
     _enable(monkeypatch)
     _seed(tmp_path)
-    # First call writes into an unread pipe and commits; the next call is deduped.
+    entered, release = threading.Event(), threading.Event()
+    rfd1, wfd1 = os.pipe()
+    rfd2, wfd2 = os.pipe()
     outcomes = []
-    for _ in range(2):
-        rfd, wfd = os.pipe()
-        outcomes.append(SC.emit_shortlist(tmp_path, "claude-code", "sid-race", "/x",
-                         "SerialWrap UART", encode=lambda _: b"x\n", fd=wfd))
-        os.close(wfd)
-        os.close(rfd)
-    assert [o.status for o in outcomes] == ["emitted", "empty"]
+    def slow_write(data):
+        entered.set()
+        assert release.wait(5)
+        return os.write(wfd1, data)
+    first = threading.Thread(target=lambda: outcomes.append(SC.emit_shortlist(
+        tmp_path, "claude-code", "sid-race", "/x", "SerialWrap UART",
+        encode=lambda _: b"x\n", fd=wfd1, writer=slow_write)))
+    first.start()
+    assert entered.wait(5)
+    outcomes.append(SC.emit_shortlist(tmp_path, "claude-code", "sid-race", "/x",
+                     "SerialWrap UART", encode=lambda _: b"y\n", fd=wfd2))
+    release.set()
+    first.join(timeout=5)
+    os.close(wfd1); os.close(wfd2)
+    os.close(rfd1); os.close(rfd2)
+    assert sorted(o.status for o in outcomes) == ["emitted", "empty"]
+
+
+def test_reservation_permissions_and_expiry_becomes_unknown(tmp_path, monkeypatch):
+    _enable(monkeypatch); _seed(tmp_path)
+    rfd, wfd = os.pipe()
+    def blocked(_):
+        state = SC._delivery_state_path(tmp_path, "claude-code", "sid-expire")
+        assert state.exists() and state.stat().st_mode & 0o777 == 0o600
+        value = json.loads(state.read_text()); value["deadline"] = time.time() - 1
+        SC._write_delivery_state(state, value)
+        return len(_)
+    try:
+        result = SC.emit_shortlist(tmp_path, "claude-code", "sid-expire", "/x",
+                                   "SerialWrap UART", encode=lambda _: b"x\n", fd=wfd,
+                                   writer=blocked)
+    finally:
+        os.close(rfd); os.close(wfd)
+    assert result.status == "unknown"
+    assert SC.delivery_suppressed(tmp_path, "claude-code", "sid-expire")
+
+
+def test_read_before_offer_is_recorded_without_backdating(tmp_path, monkeypatch):
+    _enable(monkeypatch); _seed(tmp_path)
+    usage = tmp_path / "runtime/ledger/memory_usage.jsonl"
+    usage.parent.mkdir(parents=True)
+    usage.write_text(json.dumps({"tool": "claude-code", "session_id": "sid-timing",
+                                 "source": "read", "ts": "2020-01-01T00:00:00+00:00"}) + "\n")
+    rfd, wfd = os.pipe()
+    try:
+        result = SC.emit_shortlist(tmp_path, "claude-code", "sid-timing", "/x",
+                                   "SerialWrap UART", encode=lambda _: b"x\n", fd=wfd)
+    finally:
+        os.close(rfd); os.close(wfd)
+    assert result.status == "emitted"
+    event = json.loads((tmp_path / "runtime/ledger/offered.jsonl").read_text().splitlines()[0])
+    assert event["timing_race"] == "read_before_offer"
+    assert event["ts"] > "2020-01-01T00:00:00+00:00"
 
 
 def _crash_worker(root, phase, marker_fd, write_fd):

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import fcntl
 import json
 import os
@@ -82,7 +83,18 @@ def delivery_suppressed(root: Path, tool: str, session_id: str) -> bool:
     if not session_id or session_id == "unknown":
         return True
     path = _delivery_state_path(root, tool, session_id)
-    with _session_lock(_offered_map_path(root, tool, session_id)):
+    try:
+        with _session_lock(_offered_map_path(root, tool, session_id)):
+            return _delivery_suppressed_locked(root, tool, session_id, path)
+    except Exception:
+        return True
+
+
+def _delivery_suppressed_locked(root: Path, tool: str, session_id: str,
+                                path: Path | None = None) -> bool:
+    """Reconcile pending delivery while caller owns this session's lock."""
+    path = path or _delivery_state_path(root, tool, session_id)
+    try:
         state = _read_delivery_state(path)
         if state is None:
             return path.exists()
@@ -112,7 +124,9 @@ def delivery_suppressed(root: Path, tool: str, session_id: str) -> bool:
             state["reason"] = "reservation expired without a committed ledger event"
             _write_delivery_state(path, state)
             return True
-        return state.get("status") == "pending"
+        return state.get("status") != "released"
+    except Exception:
+        return True
 
 
 def _write_delivery_state(path: Path, payload: Mapping[str, Any]) -> None:
@@ -310,6 +324,8 @@ def _append_offered_ledger(root: Path, tool: str, session_id: str, project: str,
     if delivery:
         ev.update({k: delivery[k] for k in ("attempt_id", "version", "decision_time", "emitted_time")
                    if k in delivery})
+        if delivery.get("read_before_offer"):
+            ev["timing_race"] = "read_before_offer"
     with (led_dir / "offered.jsonl").open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(ev, ensure_ascii=False) + "\n")
         fh.flush()
@@ -595,6 +611,9 @@ def build_shortlist_and_record(root: Path, tool: str, session_id: str,
         # search 屬只讀且不需序列化，留在鎖外。
         mpath = _offered_map_path(root, tool, session_id)
         with _session_lock(mpath):
+            if (not bypass_early_stop and session_id and session_id != "unknown"
+                    and _delivery_suppressed_locked(root, tool, session_id)):
+                return ""
             # map 為 offered ledger 的衍生 cache：claim 去重前先以 ledger（單一真值）reconcile，
             # 補齊硬中止／前次 cache 寫入失敗殘留的「ledger 有、map 無」，使去重判定與 post-tool
             # 讀取端皆回到 ledger 可重建的真值（seen 亦已聯集 ledger，reconcile 另把真值落回 map）。
@@ -633,6 +652,7 @@ def build_shortlist_and_record(root: Path, tool: str, session_id: str,
                 if not report.wire_bytes or not report.accepted_ids:
                     return ""
                 accepted = set(report.accepted_ids)
+                collapsed = {k: v for k, v in collapsed.items() if k in accepted}
                 offered = [(str(h["slice_id"]), str(h["path"])) for h in claim
                            if h.get("slice_id") in accepted and h.get("path")]
                 attempt_id = secrets.token_hex(16)
@@ -657,7 +677,6 @@ def build_shortlist_and_record(root: Path, tool: str, session_id: str,
                     return ""
                 _delivery.update(wire=report.wire_bytes, attempt_id=attempt_id,
                                  state_path=state_path, state=state)
-                _delivery_phase_hook("before_output")
                 return ""
             for h in claim:
                 h["summary"] = _summary(h.get("path", ""), str(h.get("title") or ""))
@@ -748,70 +767,112 @@ def emit_shortlist(root: Path, tool: str, session_id: str, cwd: str | None,
         if not wire:
             return DeliveryResult("empty")
         if len(wire) > wire_limit:
-            _mark_delivery_unknown(data, "wire exceeded validated atomic limit")
+            _set_delivery_unknown(root, tool, session_id, data, "wire exceeded validated atomic limit")
             return DeliveryResult("unknown", data.get("attempt_id", ""), "wire too large")
+        if fd == 1:
+            import sys
+            buffer = getattr(sys.stdout, "buffer", None)
+            raw = getattr(buffer, "raw", None)
+            if (buffer is None or getattr(buffer, "closed", True)
+                    or raw is None or raw.fileno() != fd):
+                _set_delivery_unknown(root, tool, session_id, data, "stdout buffer ownership is not verifiable")
+                return DeliveryResult("unknown", data["attempt_id"], "stdout buffer ownership is not verifiable")
+        _delivery_phase_hook("before_output")
         write = writer or (lambda chunk: os.write(fd, chunk))
         try:
             count = write(wire)
         except OSError as exc:
-            if exc.errno in (getattr(os, "EPIPE", 32), 32, 9, 22):
-                _release_delivery_reservation(data)
+            if exc.errno in (errno.EPIPE, errno.EBADF, errno.EINVAL):
+                _release_delivery_reservation(root, tool, session_id, data)
                 return DeliveryResult("not_emitted", data["attempt_id"], str(exc))
-            _mark_delivery_unknown(data, f"write outcome unknown: {exc}")
+            _set_delivery_unknown(root, tool, session_id, data, f"write outcome unknown: {exc}")
             return DeliveryResult("unknown", data["attempt_id"], str(exc))
         if count == 0:
-            _release_delivery_reservation(data)
+            _release_delivery_reservation(root, tool, session_id, data)
             return DeliveryResult("not_emitted", data["attempt_id"], "zero-byte write")
         if count != len(wire):
-            _mark_delivery_unknown(data, f"partial write: {count}/{len(wire)} bytes")
+            _set_delivery_unknown(root, tool, session_id, data, f"partial write: {count}/{len(wire)} bytes")
             return DeliveryResult("unknown", data["attempt_id"], "partial write")
         state = dict(data["state"])
         emitted_time = datetime.now(timezone.utc).isoformat()
+        timing_race = _read_precedes_offer(root, tool, session_id, emitted_time)
         delivery = {"attempt_id": data["attempt_id"], "version": DELIVERY_VERSION,
-                    "decision_time": state["decision_time"], "emitted_time": emitted_time}
+                    "decision_time": state["decision_time"], "emitted_time": emitted_time,
+                    "read_before_offer": timing_race}
         try:
             mpath = _offered_map_path(root, tool, session_id)
             with _session_lock(mpath):
                 current = _read_delivery_state(data["state_path"])
-                if not current or current.get("attempt_id") != data["attempt_id"]:
-                    _mark_delivery_unknown(data, "reservation changed before ledger commit")
+                if (not current or current.get("attempt_id") != data["attempt_id"]
+                        or current.get("status") != "pending"
+                        or float(current.get("deadline", 0)) <= time.time()):
                     return DeliveryResult("unknown", data["attempt_id"], "reservation mismatch")
                 _publish_offered(root, tool, session_id, state["project"], mpath,
                                  [tuple(item) for item in state["offered"]],
                                  collapsed=state.get("collapsed"), delivery=delivery)
                 data["state_path"].unlink(missing_ok=True)
         except Exception as exc:
-            _mark_delivery_unknown(data, f"write completed but local commit failed: {exc}")
+            _set_delivery_unknown(root, tool, session_id, data, f"write completed but local commit failed: {exc}")
             return DeliveryResult("unknown", data["attempt_id"], str(exc))
         return DeliveryResult("emitted", data["attempt_id"])
     except Exception as exc:
         return DeliveryResult("empty", reason=str(exc))
 
 
-def _mark_delivery_unknown(data: Mapping[str, Any], reason: str) -> None:
+def _read_precedes_offer(root: Path, tool: str, session_id: str, emitted_time: str) -> bool:
+    """Detect an existing read timestamp earlier than emission; never rewrite event time."""
+    path = Path(root) / "runtime" / "ledger" / "memory_usage.jsonl"
+    try:
+        cutoff = datetime.fromisoformat(emitted_time)
+        with path.open(encoding="utf-8") as stream:
+            for line in stream:
+                try:
+                    event = json.loads(line)
+                    if (event.get("tool") == tool and event.get("session_id") == session_id
+                            and event.get("source") == "read"):
+                        read_ts = event.get("ts")
+                        if read_ts and datetime.fromisoformat(str(read_ts)) < cutoff:
+                            return True
+                except (ValueError, TypeError):
+                    continue
+    except OSError:
+        pass
+    return False
+
+
+def _set_delivery_unknown(root: Path, tool: str, session_id: str,
+                          data: Mapping[str, Any], reason: str) -> None:
     path = data.get("state_path")
     state = data.get("state")
     if path and state:
-        updated = dict(state)
-        updated.update(status="unknown", reason=reason, unknown_time=time.time())
         try:
-            _write_delivery_state(path, updated)
-        except OSError:
+            with _session_lock(_offered_map_path(root, tool, session_id)):
+                current = _read_delivery_state(path)
+                if (current and current.get("attempt_id") == data.get("attempt_id")
+                        and current.get("status") == "pending"):
+                    updated = dict(current)
+                    updated.update(status="unknown", reason=reason, unknown_time=time.time())
+                    _write_delivery_state(path, updated)
+        except Exception:
             # Leave the durable pending reservation to become unknown at its deadline.
             pass
 
 
-def _release_delivery_reservation(data: Mapping[str, Any]) -> None:
+def _release_delivery_reservation(root: Path, tool: str, session_id: str,
+                                  data: Mapping[str, Any]) -> None:
     path = data.get("state_path")
     if path:
         try:
-            path.unlink()
-            dirfd = os.open(path.parent, os.O_RDONLY)
-            try:
-                os.fsync(dirfd)
-            finally:
-                os.close(dirfd)
-        except FileNotFoundError:
+            with _session_lock(_offered_map_path(root, tool, session_id)):
+                current = _read_delivery_state(path)
+                if current and current.get("attempt_id") == data.get("attempt_id") and current.get("status") == "pending":
+                    path.unlink(missing_ok=True)
+                    dirfd = os.open(path.parent, os.O_RDONLY)
+                    try:
+                        os.fsync(dirfd)
+                    finally:
+                        os.close(dirfd)
+        except OSError:
             pass
 
 
