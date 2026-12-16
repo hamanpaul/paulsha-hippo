@@ -67,6 +67,17 @@ def test_epipe_releases_reservation_without_ghost_offer(tmp_path, monkeypatch):
     assert not (tmp_path / "runtime/ledger/offered.jsonl").exists()
 
 
+def test_regular_fd_fails_closed_before_reservation(tmp_path, monkeypatch):
+    _enable(monkeypatch)
+    _seed(tmp_path)
+    with (tmp_path / "stdout.txt").open("wb") as output:
+        result = SC.emit_shortlist(tmp_path, "claude-code", "sid-file", "/x",
+                                   "SerialWrap UART", encode=lambda _: b"wire\n", fd=output.fileno())
+    assert result.status == "empty"
+    assert not (tmp_path / "runtime/ledger/offered.jsonl").exists()
+    assert not list((tmp_path / "runtime/wakeup/delivery").glob("*.json"))
+
+
 def test_unknown_suppresses_across_flag_off(tmp_path, monkeypatch):
     _enable(monkeypatch)
     _seed(tmp_path)

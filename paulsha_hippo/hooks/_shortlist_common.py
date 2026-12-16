@@ -10,6 +10,7 @@ import secrets
 import shlex
 import hashlib
 import time
+import stat
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
@@ -736,6 +737,8 @@ def emit_shortlist(root: Path, tool: str, session_id: str, cwd: str | None,
         if delivery_suppressed(root, tool, session_id):
             return DeliveryResult("empty", reason="session has pending or unknown attempt")
         from paulsha_hippo.retrieval import WIRE_MAX_BYTES, effective_wire_limit, fd_pipe_buf
+        if not stat.S_ISFIFO(os.fstat(fd).st_mode):
+            return DeliveryResult("empty", reason="host fd is not a dedicated FIFO/pipe")
         wire_limit = effective_wire_limit(fd_pipe_buf(fd), hard_cap=WIRE_MAX_BYTES)
         if wire_limit <= 0:
             return DeliveryResult("empty", reason="invalid pipe atomic write limit")
