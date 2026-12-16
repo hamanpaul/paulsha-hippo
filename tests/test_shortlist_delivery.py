@@ -148,7 +148,9 @@ def test_read_before_offer_is_recorded_without_backdating(tmp_path, monkeypatch)
     usage = tmp_path / "runtime/ledger/memory_usage.jsonl"
     usage.parent.mkdir(parents=True)
     usage.write_text(json.dumps({"tool": "claude-code", "session_id": "sid-timing",
-                                 "source": "read", "ts": "2020-01-01T00:00:00+00:00"}) + "\n")
+                                 "source": "read", "sl_id": "sl-aaaaaaaaaaaaaaaa",
+                                 "path": str(tmp_path / "knowledge/proj/a.md"),
+                                 "ts": "2020-01-01T00:00:00+00:00"}) + "\n")
     rfd, wfd = os.pipe()
     try:
         result = SC.emit_shortlist(tmp_path, "claude-code", "sid-timing", "/x",
@@ -159,6 +161,47 @@ def test_read_before_offer_is_recorded_without_backdating(tmp_path, monkeypatch)
     event = json.loads((tmp_path / "runtime/ledger/offered.jsonl").read_text().splitlines()[0])
     assert event["timing_race"] == "read_before_offer"
     assert event["ts"] > "2020-01-01T00:00:00+00:00"
+
+
+def test_unrelated_prior_read_does_not_mark_offer_race(tmp_path, monkeypatch):
+    _enable(monkeypatch); _seed(tmp_path)
+    usage = tmp_path / "runtime/ledger/memory_usage.jsonl"
+    usage.parent.mkdir(parents=True)
+    usage.write_text(json.dumps({"tool": "claude-code", "session_id": "sid-prior",
+        "source": "read", "sl_id": "sl-unrelated", "path": "/unrelated",
+        "ts": "2020-01-01T00:00:00+00:00"}) + "\n")
+    rfd, wfd = os.pipe()
+    try:
+        result = SC.emit_shortlist(tmp_path, "claude-code", "sid-prior", "/x",
+            "SerialWrap UART", encode=lambda _: b"x\n", fd=wfd)
+    finally:
+        os.close(rfd); os.close(wfd)
+    assert result.status == "emitted"
+    event = json.loads((tmp_path / "runtime/ledger/offered.jsonl").read_text().splitlines()[0])
+    assert "timing_race" not in event
+
+
+def test_offered_slice_read_before_ledger_commit_marks_race_without_backdating(tmp_path, monkeypatch):
+    _enable(monkeypatch); _seed(tmp_path)
+    rfd, wfd = os.pipe()
+    def interleaved_write(data):
+        os.write(wfd, data)
+        usage = tmp_path / "runtime/ledger/memory_usage.jsonl"
+        usage.parent.mkdir(parents=True)
+        usage.write_text(json.dumps({"tool": "claude-code", "session_id": "sid-interleaved",
+            "source": "read", "sl_id": "sl-aaaaaaaaaaaaaaaa",
+            "path": str(tmp_path / "knowledge/proj/a.md"),
+            "ts": "2020-01-01T00:00:00+00:00"}) + "\n")
+        return len(data)
+    try:
+        result = SC.emit_shortlist(tmp_path, "claude-code", "sid-interleaved", "/x",
+            "SerialWrap UART", encode=lambda _: b"x\n", fd=wfd, writer=interleaved_write)
+    finally:
+        os.close(rfd); os.close(wfd)
+    assert result.status == "emitted"
+    event = json.loads((tmp_path / "runtime/ledger/offered.jsonl").read_text().splitlines()[0])
+    assert event["timing_race"] == "read_before_offer"
+    assert event["ts"] != "2020-01-01T00:00:00+00:00"
 
 
 def _crash_worker(root, phase, marker_fd, write_fd):

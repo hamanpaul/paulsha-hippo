@@ -324,7 +324,7 @@ def _append_offered_ledger(root: Path, tool: str, session_id: str, project: str,
     if delivery:
         ev.update({k: delivery[k] for k in ("attempt_id", "version", "decision_time", "emitted_time")
                    if k in delivery})
-        if delivery.get("read_before_offer"):
+        if _read_precedes_offer(root, tool, session_id, offered, ev["ts"]):
             ev["timing_race"] = "read_before_offer"
     with (led_dir / "offered.jsonl").open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(ev, ensure_ascii=False) + "\n")
@@ -761,22 +761,21 @@ def emit_shortlist(root: Path, tool: str, session_id: str, cwd: str | None,
         wire_limit = effective_wire_limit(fd_pipe_buf(fd), hard_cap=WIRE_MAX_BYTES)
         if wire_limit <= 0:
             return DeliveryResult("empty", reason="invalid pipe atomic write limit")
-        data: dict[str, Any] = {"encode": encode, "wire_limit": wire_limit}
-        build_shortlist_and_record(root, tool, session_id, cwd, prompt, _delivery=data)
-        wire = data.get("wire")
-        if not wire:
-            return DeliveryResult("empty")
-        if len(wire) > wire_limit:
-            _set_delivery_unknown(root, tool, session_id, data, "wire exceeded validated atomic limit")
-            return DeliveryResult("unknown", data.get("attempt_id", ""), "wire too large")
         if fd == 1:
             import sys
             buffer = getattr(sys.stdout, "buffer", None)
             raw = getattr(buffer, "raw", None)
             if (buffer is None or getattr(buffer, "closed", True)
                     or raw is None or raw.fileno() != fd):
-                _set_delivery_unknown(root, tool, session_id, data, "stdout buffer ownership is not verifiable")
-                return DeliveryResult("unknown", data["attempt_id"], "stdout buffer ownership is not verifiable")
+                return DeliveryResult("empty", reason="stdout buffer ownership is not verifiable")
+        data: dict[str, Any] = {"encode": encode, "wire_limit": wire_limit}
+        build_shortlist_and_record(root, tool, session_id, cwd, prompt, _delivery=data)
+        wire = data.get("wire")
+        if not wire:
+            return DeliveryResult("empty")
+        if len(wire) > wire_limit:
+            _release_delivery_reservation(root, tool, session_id, data)
+            return DeliveryResult("empty", reason="wire exceeded validated atomic limit")
         _delivery_phase_hook("before_output")
         write = writer or (lambda chunk: os.write(fd, chunk))
         try:
@@ -795,10 +794,9 @@ def emit_shortlist(root: Path, tool: str, session_id: str, cwd: str | None,
             return DeliveryResult("unknown", data["attempt_id"], "partial write")
         state = dict(data["state"])
         emitted_time = datetime.now(timezone.utc).isoformat()
-        timing_race = _read_precedes_offer(root, tool, session_id, emitted_time)
         delivery = {"attempt_id": data["attempt_id"], "version": DELIVERY_VERSION,
                     "decision_time": state["decision_time"], "emitted_time": emitted_time,
-                    "read_before_offer": timing_race}
+                    }
         try:
             mpath = _offered_map_path(root, tool, session_id)
             with _session_lock(mpath):
@@ -806,7 +804,7 @@ def emit_shortlist(root: Path, tool: str, session_id: str, cwd: str | None,
                 if (not current or current.get("attempt_id") != data["attempt_id"]
                         or current.get("status") != "pending"
                         or float(current.get("deadline", 0)) <= time.time()):
-                    return DeliveryResult("unknown", data["attempt_id"], "reservation mismatch")
+                    raise RuntimeError("reservation mismatch or hard deadline expired")
                 _publish_offered(root, tool, session_id, state["project"], mpath,
                                  [tuple(item) for item in state["offered"]],
                                  collapsed=state.get("collapsed"), delivery=delivery)
@@ -816,20 +814,33 @@ def emit_shortlist(root: Path, tool: str, session_id: str, cwd: str | None,
             return DeliveryResult("unknown", data["attempt_id"], str(exc))
         return DeliveryResult("emitted", data["attempt_id"])
     except Exception as exc:
+        if data.get("attempt_id"):
+            _set_delivery_unknown(root, tool, session_id, data, f"post-reservation failure: {exc}")
+            return DeliveryResult("unknown", data["attempt_id"], str(exc))
         return DeliveryResult("empty", reason=str(exc))
 
 
-def _read_precedes_offer(root: Path, tool: str, session_id: str, emitted_time: str) -> bool:
-    """Detect an existing read timestamp earlier than emission; never rewrite event time."""
+def _read_precedes_offer(root: Path, tool: str, session_id: str,
+                         offered: list[tuple[str, str]], offer_time: str) -> bool:
+    """Detect a read of one of this attempt's offered slices before ledger commit.
+
+    Called from _append_offered_ledger while the per-session lock is held. `offer_time`
+    is the timestamp that will be written to the offer event, and read events retain
+    their original timestamps.
+    """
     path = Path(root) / "runtime" / "ledger" / "memory_usage.jsonl"
+    offered_ids = {sid for sid, _ in offered}
+    offered_paths = {str(Path(locator)) for _, locator in offered}
     try:
-        cutoff = datetime.fromisoformat(emitted_time)
+        cutoff = datetime.fromisoformat(offer_time)
         with path.open(encoding="utf-8") as stream:
             for line in stream:
                 try:
                     event = json.loads(line)
                     if (event.get("tool") == tool and event.get("session_id") == session_id
-                            and event.get("source") == "read"):
+                            and event.get("source") == "read"
+                            and (event.get("sl_id") in offered_ids
+                                 or str(Path(event.get("path", ""))) in offered_paths)):
                         read_ts = event.get("ts")
                         if read_ts and datetime.fromisoformat(str(read_ts)) < cutoff:
                             return True
