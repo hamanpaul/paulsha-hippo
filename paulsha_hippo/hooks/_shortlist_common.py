@@ -21,7 +21,9 @@ from paulsha_hippo.retrieval import (
     WIRE_MAX_BYTES,
     encode_claude_envelope,
     encode_copilot_envelope,
+    first_informative_line as _first_informative_line,
     format_shortlist,
+    is_policy_rejected_meta,
     is_safe_locator,
     is_valid_slice_id,
     pack_shortlist_detailed,
@@ -565,21 +567,6 @@ def envelope_encoder_for_tool(tool: str) -> Callable[[str], bytes]:
     raise ValueError(f"unsupported bounded-delivery tool: {tool!r}")
 
 
-def _first_informative_line(body: str, title: str = "") -> str:
-    tkey = _norm_title_key(title)
-    for ln in body.splitlines():
-        s = ln.strip()
-        if not s:
-            continue
-        s = s.lstrip("# ").strip()
-        if not s:
-            continue
-        if tkey and _norm_title_key(s) == tkey:
-            continue
-        return s
-    return ""
-
-
 def read_safe_source(root: Path, hit: Mapping[str, Any]) -> dict[str, Any]:
     """安全讀取單筆候選全文與 frontmatter：檢查識別、路徑不越界、政策狀態與完整性。"""
     sid = hit.get("slice_id")
@@ -608,20 +595,17 @@ def read_safe_source(root: Path, hit: Mapping[str, Any]) -> dict[str, Any]:
         return {"slice_id": slice_id, "path": raw_path, "pre_drop_reason": "source_unreadable"}
 
     fm, body = fio.read(raw_text)
-    if fm:
-        fm_sid = fm.get("slice_id")
-        if not is_valid_slice_id(fm_sid):
-            return {"slice_id": slice_id, "path": raw_path, "pre_drop_reason": "missing_slice_id"}
-        if str(fm_sid) != slice_id:
-            return {"slice_id": slice_id, "path": raw_path, "pre_drop_reason": "slice_id_mismatch"}
-        if (
-            fm.get("policy_rejected") is True
-            or str(fm.get("classification", "")).lower() == "secret"
-            or str(fm.get("policy_status", "")).lower() in ("denied", "rejected")
-        ):
-            return {"slice_id": slice_id, "path": raw_path, "pre_drop_reason": "policy_rejected"}
-        if fm.get("active") is False:
-            return {"slice_id": slice_id, "path": raw_path, "pre_drop_reason": "inactive_slice"}
+    if not isinstance(fm, Mapping) or not fm:
+        return {"slice_id": slice_id, "path": raw_path, "pre_drop_reason": "invalid_frontmatter"}
+    fm_sid = fm.get("slice_id")
+    if not is_valid_slice_id(fm_sid):
+        return {"slice_id": slice_id, "path": raw_path, "pre_drop_reason": "missing_slice_id"}
+    if str(fm_sid) != slice_id:
+        return {"slice_id": slice_id, "path": raw_path, "pre_drop_reason": "slice_id_mismatch"}
+    if is_policy_rejected_meta(fm) or is_policy_rejected_meta(hit):
+        return {"slice_id": slice_id, "path": raw_path, "pre_drop_reason": "policy_rejected"}
+    if fm.get("active") is False:
+        return {"slice_id": slice_id, "path": raw_path, "pre_drop_reason": "inactive_slice"}
 
     title = str(fm.get("title") or fm.get("atom_title") or hit.get("title") or "").strip()
     return {
@@ -634,6 +618,8 @@ def read_safe_source(root: Path, hit: Mapping[str, Any]) -> dict[str, Any]:
         "conflict": bool(fm.get("conflict") is True or hit.get("conflict") is True),
         "policy_rejected": bool(hit.get("policy_rejected") is True),
         "classification": hit.get("classification") or fm.get("classification", ""),
+        "classification_level": hit.get("classification_level") or fm.get("classification_level", ""),
+        "policy_status": hit.get("policy_status") or fm.get("policy_status", ""),
     }
 
 

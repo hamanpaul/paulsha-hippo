@@ -560,3 +560,257 @@ def test_offline_control_group_fixture_and_hashes():
     )
     assert len(tight_1024.wire_bytes) <= 1024
     assert 0 < len(tight_1024.accepted_ids) <= 3
+
+
+def test_structured_section_labels_fullwidth_english_synonyms_and_headings():
+    from paulsha_hippo.retrieval import assess_candidate_content
+
+    cases = [
+        {
+            "title": "FullwidthColon",
+            "body": "適用條件：僅限本機\n行動：執行檢查\n反例：不可用於量產",
+        },
+        {
+            "title": "EnglishLabels",
+            "body": "Applies when: only when local\nActions: run check\nAvoid: do not run in prod",
+        },
+        {
+            "title": "SynonymLabels",
+            "body": "限制：不可超過 896 bytes\n步驟：檢查額度\n禁忌：禁止硬截斷",
+        },
+        {
+            "title": "HeadingSections",
+            "body": "## 適用條件\n僅限本機\n## 不適用\n不可用於量產",
+        },
+        {
+            "title": "HeadingEnglishNegation",
+            "body": "## Do not\n- Never run on prod\n## Applies  when\nonly if isolated",
+        },
+    ]
+    for row in cases:
+        _, summary, downgrade = assess_candidate_content(row, presentation="structured")
+        assert downgrade is None, f"{row['title']} unexpectedly downgraded: {downgrade}"
+        assert "需詳細讀取" not in summary
+
+
+def test_baseline_incomplete_restrictions_and_fenced_code_blocks(tmp_path):
+    from paulsha_hippo.hooks._shortlist_common import read_safe_source
+    from paulsha_hippo.retrieval import GUIDANCE_FALLBACK_TEXT, assess_candidate_content
+
+    # 1. 非首行含不含 _NEGATION_RE 關鍵字的適用條件/反例：baseline 必須降級，structured 完整保留
+    no_neg_kw_row = {
+        "title": "DaemonRestart",
+        "body": "行動: 重啟 daemon\n適用條件: revC 硬體且已關閉 watchdog\n反例: revB 硬體",
+    }
+    _, base_summary, base_reason = assess_candidate_content(no_neg_kw_row, presentation="baseline")
+    assert base_summary == GUIDANCE_FALLBACK_TEXT
+    assert base_reason is not None and base_reason.startswith("downgraded:")
+
+    _, struct_summary, struct_reason = assess_candidate_content(no_neg_kw_row, presentation="structured")
+    assert struct_reason is None
+    assert "revC 硬體且已關閉 watchdog" in struct_summary
+    assert "revB 硬體" in struct_summary
+
+    # 標題式反例若只有無否定詞的項目，baseline 不可把反例內容當正面摘要輸出
+    heading_anti_row = {
+        "title": "AntiHeading",
+        "body": "## 反例\nrevB 硬體",
+    }
+    _, anti_base_summary, anti_base_reason = assess_candidate_content(heading_anti_row, presentation="baseline")
+    assert anti_base_summary == GUIDANCE_FALLBACK_TEXT
+    assert anti_base_reason is not None and anti_base_reason.startswith("downgraded:")
+
+    heading_anti_with_summary = {
+        "title": "AntiHeadingSummary",
+        "summary": "revB 硬體",
+        "body": "## 反例\nrevB 硬體",
+    }
+    _, anti_sum2, anti_reason2 = assess_candidate_content(heading_anti_with_summary, presentation="baseline")
+    assert anti_sum2 == GUIDANCE_FALLBACK_TEXT
+    assert anti_reason2 is not None and anti_reason2.startswith("downgraded:")
+
+    # 2. fenced code block 不得進入 informative_lines 並洩漏到 baseline 或 structured 輸出
+    fence_only = {
+        "title": "FenceOnly",
+        "body": "```bash\necho 'SECRET_CMD'\n```",
+    }
+    fence_with_lead = {
+        "title": "FenceWithLead",
+        "summary": "先執行檢查",
+        "body": "先執行檢查\n```python\nif not ok:\n    leak_internal()\n```",
+    }
+    tilde_fence = {
+        "title": "TildeFence",
+        "body": "~~~sh\nrm -rf /tmp/x\n~~~",
+    }
+    for row in (fence_only, fence_with_lead, tilde_fence):
+        for mode in ("baseline", "structured"):
+            _, summary, reason = assess_candidate_content(row, presentation=mode)
+            assert summary == GUIDANCE_FALLBACK_TEXT
+            assert reason == "downgraded:unclear_structure"
+            assert "SECRET_CMD" not in summary and "leak_internal" not in summary
+
+    # read_safe_source 遇到純 code fence 亦不得將 ```bash 抽為 summary
+    mr = tmp_path / "mr"
+    k = mr / "knowledge" / "proj"
+    k.mkdir(parents=True)
+    fenced_md = k / "fenced.md"
+    fenced_md.write_text(
+        "---\nslice_id: sl-fence01\ntitle: FenceNote\n---\n```bash\necho hi\n```\n",
+        encoding="utf-8",
+    )
+    safe_row = read_safe_source(mr, {"slice_id": "sl-fence01", "path": str(fenced_md), "title": "FenceNote"})
+    assert "```" not in safe_row["summary"]
+
+
+def test_read_safe_source_and_pack_fail_closed_and_classification_level(tmp_path):
+    from paulsha_hippo import runtime_flags as rf
+    from paulsha_hippo.hooks import _shortlist_common as SC
+    from paulsha_hippo.retrieval import encode_claude_envelope, pack_shortlist
+
+    mr = tmp_path / "mr"
+    k = mr / "knowledge" / "proj"
+    k.mkdir(parents=True)
+
+    no_fm = k / "no-fm.md"
+    no_fm.write_text("沒有 frontmatter 的檔案\n", encoding="utf-8")
+
+    bad_yaml = k / "bad-yaml.md"
+    bad_yaml.write_text(
+        "---\nslice_id: sl-badyaml01\npolicy_rejected: true\nactive: false\nbad: [unclosed\n---\n內容\n",
+        encoding="utf-8",
+    )
+
+    secret_level = k / "secret-level.md"
+    secret_level.write_text(
+        "---\nslice_id: sl-secretlvl01\ntitle: SecretLvl\nclassification_level: secret\n---\n機密內容\n",
+        encoding="utf-8",
+    )
+
+    ok_file = k / "ok.md"
+    ok_file.write_text(
+        "---\nslice_id: sl-okhit01\ntitle: OkFile\n---\n安全單行內容\n",
+        encoding="utf-8",
+    )
+
+    res_no_fm = SC.read_safe_source(mr, {"slice_id": "sl-nofm01", "path": str(no_fm), "title": "NoFM"})
+    assert res_no_fm["pre_drop_reason"] == "invalid_frontmatter"
+
+    res_bad_yaml = SC.read_safe_source(mr, {"slice_id": "sl-badyaml01", "path": str(bad_yaml), "title": "BadYAML"})
+    assert res_bad_yaml["pre_drop_reason"] == "invalid_frontmatter"
+
+    res_secret_lvl = SC.read_safe_source(
+        mr, {"slice_id": "sl-secretlvl01", "path": str(secret_level), "title": "SecretLvl"}
+    )
+    assert res_secret_lvl["pre_drop_reason"] == "policy_rejected"
+
+    res_hit_denied = SC.read_safe_source(
+        mr,
+        {"slice_id": "sl-okhit01", "path": str(ok_file), "title": "OkFile", "policy_status": "denied"},
+    )
+    assert res_hit_denied["pre_drop_reason"] == "policy_rejected"
+
+    # pack_bounded_shortlist 僅取前 3 筆，驗證 fail-closed 整批排除
+    packed = SC.pack_bounded_shortlist(
+        mr,
+        "claude-code",
+        "sid-failclosed",
+        "proj",
+        [
+            {"slice_id": "sl-nofm01", "path": str(no_fm), "title": "NoFM"},
+            {"slice_id": "sl-badyaml01", "path": str(bad_yaml), "title": "BadYAML"},
+            {"slice_id": "sl-secretlvl01", "path": str(secret_level), "title": "SecretLvl"},
+        ],
+        flags=rf.HygieneFlags(bounded_delivery=True),
+    )
+    assert packed.wire_bytes == b""
+    assert packed.accepted_ids == ()
+    assert packed.drop_reasons == {
+        "sl-nofm01": "invalid_frontmatter",
+        "sl-badyaml01": "invalid_frontmatter",
+        "sl-secretlvl01": "policy_rejected",
+    }
+
+    # pack_shortlist 直接檢查 classification_level 與 policy_status
+    direct = pack_shortlist(
+        [
+            {
+                "slice_id": "sl-clslvl01",
+                "title": "ClsLvl",
+                "path": str(ok_file),
+                "body": "ok",
+                "classification_level": "secret",
+            },
+            {
+                "slice_id": "sl-pstat01",
+                "title": "PStat",
+                "path": str(ok_file),
+                "body": "ok",
+                "policy_status": "rejected",
+            },
+        ],
+        header="> H",
+        hint="> A",
+        redact=lambda s: s,
+        encode=encode_claude_envelope,
+        wire_limit=4096,
+        allowed_root=k.parent,
+    )
+    assert direct.accepted_ids == ()
+    assert direct.drop_reasons == {
+        "sl-clslvl01": "policy_rejected",
+        "sl-pstat01": "policy_rejected",
+    }
+
+
+def test_required_fields_intact_checks_structural_positions(tmp_path):
+    from paulsha_hippo.retrieval import encode_claude_envelope, pack_shortlist
+
+    allowed = tmp_path / "knowledge" / "proj"
+    allowed.mkdir(parents=True)
+    # 實際 Hippo 檔名為 <title>--<slice_id>.md，locator 本身即包含 title 與 slice_id 子字串
+    row = {
+        "slice_id": "sl-struct01",
+        "title": "MyNoteTitle",
+        "path": str(allowed / "MyNoteTitle--sl-struct01.md"),
+        "body": "正常單行內容",
+    }
+
+    # 1. 破壞開頭 - [<title>]，但 locator 仍含 MyNoteTitle
+    res_bad_title = pack_shortlist(
+        [row],
+        header="> H",
+        hint="> A",
+        redact=lambda s: s.replace("[MyNoteTitle]", "[CORRUPTED]"),
+        encode=encode_claude_envelope,
+        wire_limit=4096,
+        allowed_root=allowed.parent,
+    )
+    assert res_bad_title.accepted_ids == ()
+    assert res_bad_title.drop_reasons == {"sl-struct01": "redaction_corrupted_required_fields"}
+
+    # 2. 破壞尾端 — <slice_id>，但 locator 仍含 sl-struct01
+    res_bad_sid = pack_shortlist(
+        [row],
+        header="> H",
+        hint="> A",
+        redact=lambda s: s.replace(" — sl-struct01", " — [MASKED]"),
+        encode=encode_claude_envelope,
+        wire_limit=4096,
+        allowed_root=allowed.parent,
+    )
+    assert res_bad_sid.accepted_ids == ()
+    assert res_bad_sid.drop_reasons == {"sl-struct01": "redaction_corrupted_required_fields"}
+
+    # 3. 破壞 locator
+    res_bad_loc = pack_shortlist(
+        [row],
+        header="> H",
+        hint="> A",
+        redact=lambda s: s.replace("MyNoteTitle--sl-struct01.md", "[REDACTED].md"),
+        encode=encode_claude_envelope,
+        wire_limit=4096,
+        allowed_root=allowed.parent,
+    )
+    assert res_bad_loc.accepted_ids == ()
+    assert res_bad_loc.drop_reasons == {"sl-struct01": "redaction_corrupted_required_fields"}

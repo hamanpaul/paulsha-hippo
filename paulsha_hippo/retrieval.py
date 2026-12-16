@@ -95,6 +95,12 @@ _CONFLICT_MARKER_RE = re.compile(
     re.IGNORECASE | re.MULTILINE,
 )
 
+_COUNTEREXAMPLE_FRAMING_RE = re.compile(
+    r"(?:反例|禁忌|不適用|避免|例外|"
+    r"\b(?:counterexamples?|anti-patterns?|avoid|do\s+not|exceptions?)\b)",
+    re.IGNORECASE,
+)
+
 # High-frequency words that would OR-match almost any slice (a bare hit-presence
 # gate + OR matching is otherwise low-precision). Dropping them keeps the shortlist
 # anchored on content tokens. (An absolute bm25 score threshold is deferred — it is
@@ -253,6 +259,16 @@ def is_safe_locator(locator: object, *, allowed_root: str | Path | None = None) 
     return True
 
 
+def is_policy_rejected_meta(meta: Mapping[str, Any]) -> bool:
+    """判斷列或 frontmatter 是否因政策、機密分級或審查狀態遭拒。"""
+    return (
+        meta.get("policy_rejected") is True
+        or str(meta.get("classification", "")).strip().lower() == "secret"
+        or str(meta.get("classification_level", "")).strip().lower() == "secret"
+        or str(meta.get("policy_status", "")).strip().lower() in ("denied", "rejected")
+    )
+
+
 def _norm_title_key(s: str) -> str:
     return re.sub(r"[\W_]+", "", s).lower()
 
@@ -279,6 +295,12 @@ def _negation_clauses(text: str) -> list[str]:
         line = raw_line.strip()
         if not line:
             continue
+        match = _SECTION_LABEL_RE.match(line)
+        if match:
+            # 剝除已識別段落標籤與標點，純標籤標題（無行內值）不當作獨立否定子句
+            line = (match.group(2) or "").strip()
+            if not line:
+                continue
         # 以句號／分號切分保留各完整限制子句
         parts = re.split(r"(?<=[。；;])\s*|(?<=\.)\s+(?=[A-Za-z0-9\u4e00-\u9fff])", line)
         for part in parts:
@@ -315,6 +337,33 @@ def _has_conflict(
     return False
 
 
+def first_informative_line(cleaned_body: str, title: str = "") -> str:
+    """取得去除 frontmatter 與標題後的第一個非空、非 code-fence 原文行（供 baseline 與來源摘要共用）。"""
+    tkey = _norm_title_key(title)
+    in_fence = False
+    fence_marker = ""
+    for raw_line in cleaned_body.splitlines():
+        stripped = raw_line.strip()
+        if in_fence:
+            if fence_marker and stripped.startswith(fence_marker):
+                in_fence = False
+                fence_marker = ""
+            continue
+        if stripped.startswith("```") or stripped.startswith("~~~"):
+            in_fence = True
+            fence_marker = stripped[:3]
+            continue
+        if not stripped:
+            continue
+        no_heading = stripped.lstrip("# ").strip()
+        if not no_heading:
+            continue
+        if tkey and _norm_title_key(no_heading) == tkey:
+            continue
+        return no_heading
+    return ""
+
+
 def _parse_body_for_assessment(
     title: str,
     body: str,
@@ -327,12 +376,24 @@ def _parse_body_for_assessment(
     unlabelled_lines: list[str] = []
     current_kind: str | None = None
     has_opaque_block = False
+    in_fence = False
+    fence_marker = ""
 
     for raw_line in cleaned_body.splitlines():
         stripped = raw_line.strip()
+        if in_fence:
+            if fence_marker and stripped.startswith(fence_marker):
+                in_fence = False
+                fence_marker = ""
+            continue
+        if stripped.startswith("```") or stripped.startswith("~~~"):
+            has_opaque_block = True
+            in_fence = True
+            fence_marker = stripped[:3]
+            continue
         if not stripped:
             continue
-        if stripped.startswith("```") or (stripped.startswith("|") and stripped.endswith("|")):
+        if stripped.startswith("|") and stripped.endswith("|"):
             has_opaque_block = True
             continue
         # 略過與標題重複的首行／標題行
@@ -344,7 +405,7 @@ def _parse_body_for_assessment(
 
         match = _SECTION_LABEL_RE.match(stripped)
         if match:
-            kind = _SECTION_KIND[match.group(1).lower()]
+            kind = _SECTION_KIND[_normalize_ws(match.group(1)).lower()]
             current_kind = kind
             inline_val = (match.group(2) or "").strip()
             if inline_val:
@@ -419,16 +480,25 @@ def assess_candidate_content(
         return title, GUIDANCE_FALLBACK_TEXT, "downgraded:conflict"
 
     if presentation == "baseline":
+        if has_opaque:
+            return title, GUIDANCE_FALLBACK_TEXT, "downgraded:unclear_structure"
         first_line = str(row.get("summary") or "").strip()
         if not first_line:
-            if not informative_lines:
-                return title, GUIDANCE_FALLBACK_TEXT, "downgraded:unclear_structure"
-            first_line = informative_lines[0]
-        if has_opaque and not informative_lines:
+            first_line = first_informative_line(_strip_frontmatter(raw_body), title)
+        if not first_line or not informative_lines:
             return title, GUIDANCE_FALLBACK_TEXT, "downgraded:unclear_structure"
         if not _negations_preserved(full_source, first_line):
             return title, GUIDANCE_FALLBACK_TEXT, "downgraded:negation_unpreserved"
-        return title, _normalize_ws(first_line), None
+        norm_first = _normalize_ws(first_line)
+        for restriction in (*sections.get("conditions", ()), *sections.get("counterexample", ())):
+            norm_restriction = _normalize_ws(restriction)
+            if norm_restriction and norm_restriction not in norm_first:
+                return title, GUIDANCE_FALLBACK_TEXT, "downgraded:incomplete_restrictions"
+        if sections.get("counterexample") and not (
+            _NEGATION_RE.search(norm_first) or _COUNTEREXAMPLE_FRAMING_RE.search(norm_first)
+        ):
+            return title, GUIDANCE_FALLBACK_TEXT, "downgraded:incomplete_restrictions"
+        return title, norm_first, None
 
     # structured presentation
     has_structured_parts = any(sections.values())
@@ -487,12 +557,15 @@ def _encode_bytes(encode: Callable[[str], bytes | str], text: str) -> bytes:
 
 
 def _required_fields_intact(redacted_row: str, title: str, locator: str, slice_id: str) -> bool:
-    """確認遮蔽後必備欄位（title、locator、slice_id）未遭抹除或破壞。"""
-    if slice_id not in redacted_row or locator not in redacted_row:
-        return False
-    if title not in redacted_row:
-        return False
-    return True
+    """確認遮蔽後必備欄位（title、locator、slice_id）於結構位置未遭抹除或破壞。"""
+    clean_title = (title or "").strip() or "(untitled)"
+    prefix = f"- [{clean_title}] — "
+    suffix = f" — {locator} — {slice_id}"
+    return (
+        len(redacted_row) > len(prefix) + len(suffix)
+        and redacted_row.startswith(prefix)
+        and redacted_row.endswith(suffix)
+    )
 
 
 def _packet_preserves_rows(
@@ -594,11 +667,7 @@ def pack_shortlist_detailed(
             row_statuses[uk] = "dropped:path_out_of_bounds"
             continue
 
-        if (
-            row.get("policy_rejected") is True
-            or str(row.get("classification", "")).lower() == "secret"
-            or str(row.get("policy_status", "")).lower() in ("denied", "rejected")
-        ):
+        if is_policy_rejected_meta(row):
             drop_reasons[uk] = "policy_rejected"
             row_statuses[uk] = "dropped:policy_rejected"
             continue
