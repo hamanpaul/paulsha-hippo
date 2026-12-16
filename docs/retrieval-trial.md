@@ -1,10 +1,10 @@
 # 離線檢索試驗工具
 
-此工具只處理呼叫端明確傳入的快照、題目及 A/A-prime/B 候選；不讀取 ledger、私人記憶、網路或系統時鐘。所有輸入應為已授權的合成資料或另經核准的離線資料。
+模組只處理明確傳入的合成快照、題目、候選及標籤；不讀取 ledger、私人記憶、網路或系統時鐘。禁止將未授權資料放入 fixture。現行 `h2_offline` 凍結格式與 task memory provider 不由本工具讀寫。
 
-## API
+## 建立隔離 CJK 索引
 
-`build_cjk_snapshot(memory_root)` 將既有 `retrieval.db` 複製到隔離的 `retrieval.cjk-experiment.db`，附加 `cjk-bigram-v1` 文件欄與版本/coverage/compiler digest，再以同目錄原子替換發布。重建不寫回來源 DB。呼叫 `search_experiment(memory_root, raw, project=..., revision="cjk-bigram-v1")` 會回傳原詞路、衍生路與融合候選。缺索引會明確要求 A-prime fallback；版本、coverage 或索引錯誤會回傳 degradation reason。舊 `search()` 不讀取實驗索引。
+先用合成 Markdown 呼叫既有 `build_index(root, {})`，再執行 `build_cjk_snapshot(root)`。它將來源索引複製到 `runtime/indexes/retrieval.cjk-experiment.db`，附加版本化 CJK 表並以同目錄原子替換發布；失敗不替換既有實驗快照。`search_experiment(root, raw, project=..., revision="cjk-bigram-v1")` 回傳 original、derived、candidates 和 degradation reason；需明確記錄 A-prime fallback。舊 `search()` 不讀此衍生表。
 
 ```python
 from pathlib import Path
@@ -12,21 +12,49 @@ from paulsha_hippo.moc.search import build_cjk_snapshot, search_experiment
 
 root = Path("/tmp/synthetic-memory")
 build_cjk_snapshot(root)
-result = search_experiment(root, "序列埠 更新失敗", project="demo",
-                           revision="cjk-bigram-v1")
-print(result["degradation_reason"], result["candidates"])
+run = search_experiment(root, "序列埠 更新失敗", project="demo")
+assert run["degradation_reason"] is None
+print(run["original"], run["derived"], run["candidates"])
 ```
 
-`freeze_trial(snapshot, tasks, arms)` 輸入 JSON 相容物件。snapshot 每列必須有 `slice_id`, `project`, `source_id`, `captured_at`, `active`, `authorized`。task 必須有 `task_id`, `project`, `source_id`, `as_of`, `solvable`；arms 為 A、A-prime、B，每題提供候選 ID 與最終交付 ID。未授權、非 active、缺時間/來源、截止點後、跨 project、自題及同來源項目會被排除。候選及交付分別固定為 12/3，排序依輸入順序。
+## 對 #182 組包
 
-標註表 `blind_table` 只有 task ID 與隨機外觀但可重播的 blind ID；不包含分組、分數、排名或筆記內容。外部標註者以 blind ID 對應 `applicable`、`irrelevant`、`harmful`、`insufficient`；將 labels 字典交給 `score_trial(frozen, labels, policy)`。缺標、insufficient、空標註池或保留集未達 policy 的有解/無解題數時，判定為 `undetermined`。Precision@3 與 Noise@3 以交付總數合併計算，整組無交付時為 null。
+`pack_deliveries(rows, allowed_root=...)` 將候選資料交給 `retrieval.pack_shortlist_detailed`，使用實際 path 安全檢查、預算、呈現及採用/裁列結果。每列需提供 `slice_id`, `path` (位於 allowed root), `title` 與 packer 所需摘要欄位。回傳 `delivered`、`drop_reasons`、wire 大小及 rendered context；freeze 時應將 delivered ID 傳給對應 arm。
+
+```python
+from paulsha_hippo.retrieval_trial import pack_deliveries, replay_task, cost_table
+
+packed = pack_deliveries(candidate_rows, allowed_root="/tmp/synthetic-memory",
+                         header="合成任務", hint="依證據作答")
+arm = {"candidates": [r["slice_id"] for r in candidate_rows],
+       "delivered": packed["delivered"]}
+
+replayed = replay_task(root, task, documents, frozen_a_ids,
+                       allowed_root=str(root), boost_mode="unboosted")
+costs = cost_table(index_bytes=experiment_db.stat().st_size,
+                   build_seconds=build_elapsed, query_seconds=measured_queries)
+```
+
+## 凍結與盲標
+
+snapshot 每列需有 `slice_id`, `project`, `source_id`, timezone-aware `captured_at`, `active`, `authorized`。task 欄位為 `task_id`, `project`, `source_id`, timezone-aware `as_of`, `solvable`, `language`；可選 `generic_overlap`。arms 必須恰含 `A`, `A-prime`, `B`，每題各有有序 `candidates` 和 `delivered`。候選先依時間、授權、active、project、自題、來源和 derived_from 過濾，穩定去重後截為 12，交付由此候選截為 3。`independent_positives={task_id: [slice_id, ...]}` 可將獨立核對正例納入盲池但不會加入 arm 排名。
 
 ```python
 from paulsha_hippo.retrieval_trial import freeze_trial, score_trial
 
-frozen = freeze_trial(snapshot, tasks, {"A": a, "A-prime": aprime, "B": b})
-report = score_trial(frozen, labels,
-                     {"required_solvable": 100, "required_unsolvable": 40})
+frozen = freeze_trial(snapshot, tasks, {"A": a, "A-prime": aprime, "B": b},
+                      independent_positives={"synthetic-1": ["known-positive"]})
+blind_table = frozen["blind_table"]      # 標註者只拿這份及盲 ID
+private_key = frozen["unblinded_key"]    # 保管於評分端，不提供標註者
+report = score_trial(frozen, labels, {
+    "required_solvable": 100, "required_unsolvable": 40,
+    "required_zh": 40, "required_mixed": 40, "required_latin": 20,
+    "required_generic_unsolvable": 20, "minimum_hit_gain": 5,
+})
 ```
 
-此版本提供可重播的凍結和基本聚合指標；它不替標註者裁決證據、不推導歷史 boost、不宣稱外部組包或盲標完成。生產 #182 組包差異須由呼叫端把實際 packer 的 `accepted_ids` 作為 `delivered` 傳入。所有未提供的證據維持未定。
+標註值限 `applicable`, `irrelevant`, `harmful`, `insufficient`。缺標、證據不足、保留集分層不足或任一 arm 全組零送出時 decision 為 `undetermined`。輸出含每題結果、 pooled Precision@3/Noise@3、每題平均 Pool Recall@12、分層數、正確空回、危害數、逐題勝負、門檻和凍結雜湊。只有完整保留集且全部門檻通過才回 `pass`；有完整證據但門檻未通過回 `fail`。標註與計時資料分開保存，絕不把本輪排名用來改標籤或調參。
+
+`replay_task` 以同一索引重播凍結 A、現行 A-prime 與 B，再對三路實際執行 #182 組包；以 `boost_mode="unboosted"` 和 `"boosted"` 各跑一次。計時用 `cost_table` 獨立輸出，不納入候選雜湊。逐題縮池敏感度需由呼叫端提供各自獨立建好的合成索引根目錄再重播，不可把其 IDF 與 global 結果合併。
+
+本介面不推導不可還原的歷史 active/boost，也不宣稱已完成 100/40 題人工雙標、裁決或真實場域比較。任何缺證均維持未定；實際留存集須先按題族、來源、近重複與工作切分，再由獨立人員標註。

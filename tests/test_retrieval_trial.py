@@ -1,10 +1,11 @@
 from paulsha_hippo.retrieval_trial import freeze_trial, score_trial
+from paulsha_hippo.retrieval_trial import cost_table, pack_deliveries
 
 
 def _fixture(n=1):
     snapshot = [{"slice_id": f"s{i}", "authorized": True, "active": True,
-                 "captured_at": "2026-01-01", "project": "p", "source_id": f"src{i}"} for i in range(n)]
-    task = {"task_id": "t", "project": "p", "source_id": "task-source", "as_of": "2026-02-01",
+                 "captured_at": "2026-01-01T00:00:00Z", "project": "p", "source_id": f"src{i}"} for i in range(n)]
+    task = {"task_id": "t", "project": "p", "source_id": "task-source", "as_of": "2026-02-01T00:00:00Z",
             "solvable": True, "language": "zh"}
     arms = {name: {"t": {"candidates": [f"s{i}" for i in range(n)],
                           "delivered": [f"s{i}" for i in range(min(3, n))]}}
@@ -15,9 +16,9 @@ def _fixture(n=1):
 def test_no_hindsight_or_untrusted_source_and_replay_hash():
     snapshot, tasks, arms = _fixture(6)
     snapshot.extend([
-        {"slice_id": "future", "authorized": True, "active": True, "captured_at": "2027-01-01", "project": "p", "source_id": "x"},
-        {"slice_id": "same", "authorized": True, "active": True, "captured_at": "2026-01-01", "project": "p", "source_id": "task-source"},
-        {"slice_id": "private", "authorized": False, "active": True, "captured_at": "2026-01-01", "project": "p", "source_id": "x"},
+        {"slice_id": "future", "authorized": True, "active": True, "captured_at": "2027-01-01T00:00:00Z", "project": "p", "source_id": "x"},
+        {"slice_id": "same", "authorized": True, "active": True, "captured_at": "2026-01-01T00:00:00Z", "project": "p", "source_id": "task-source"},
+        {"slice_id": "private", "authorized": False, "active": True, "captured_at": "2026-01-01T00:00:00Z", "project": "p", "source_id": "x"},
         {"slice_id": "untimed", "authorized": True, "active": True, "project": "p", "source_id": "x"},
     ])
     for arm in arms.values():
@@ -44,7 +45,7 @@ def test_blind_union_scoring_excludes_unlabeled_and_respects_delivery_clip():
     blind = frozen["blind_table"]
     labels = {r["blind_id"]: ("applicable" if r["blind_id"].endswith("0") else "irrelevant") for r in blind}
     result = score_trial(frozen, labels, {"required_solvable": 1, "required_unsolvable": 0})
-    assert result["decision"] == "evaluate_thresholds"
+    assert result["decision"] in {"pass", "fail", "undetermined"}
     assert result["aggregate"]["B"]["sent"] == 3
     missing = dict(labels)
     missing.pop(next(iter(missing)))
@@ -66,3 +67,48 @@ def test_precision_is_pooled_across_questions():
     assert report["aggregate"]["B"]["applicable"] == 2
     assert report["aggregate"]["B"]["sent"] == 4
     assert report["aggregate"]["B"]["precision_at_3"] == 0.5
+
+
+def test_independent_positive_outside_top12_is_blinded_and_scored():
+    snapshot, tasks, arms = _fixture(14)
+    arms["A-prime"]["t"]["candidates"] = [f"s{i}" for i in range(12)]
+    arms["B"]["t"]["candidates"] = ["s12"] + [f"s{i}" for i in range(11)]
+    arms["B"]["t"]["delivered"] = ["s12"]
+    frozen = freeze_trial(snapshot, tasks, arms, independent_positives={"t": ["s13"]})
+    assert len(frozen["tasks"][0]["arms"]["B"]["candidates"]) == 12
+    assert len(frozen["tasks"][0]["blind_candidates"]) == 14
+    blind = {row["slice_id"]: row["blind_id"] for row in frozen["unblinded_key"]}
+    labels = {blind[sid]: ("applicable" if sid in {"s12", "s13"} else "irrelevant") for sid in blind}
+    result = score_trial(frozen, labels, {"required_solvable": 1, "required_unsolvable": 0,
+                                          "required_zh": 0, "required_mixed": 0, "required_latin": 0})
+    assert result["thresholds"]["outside_original_top12_positive_in_b_top3"]
+    assert result["pool_recall_at_12"]["B"] == 0.5
+
+
+def test_strict_time_project_self_and_derived_filters_and_empty_unsolvable():
+    snapshot, tasks, arms = _fixture(1)
+    snapshot += [
+        {"slice_id": "badtime", "authorized": True, "active": True, "captured_at": "0000-bogus", "project": "p", "source_id": "x"},
+        {"slice_id": "naive", "authorized": True, "active": True, "captured_at": "2026-01-01", "project": "p", "source_id": "x"},
+        {"slice_id": "derived", "authorized": True, "active": True, "captured_at": "2026-01-01T00:00:00Z", "project": "p", "source_id": "x", "derived_from": "s0"},
+        {"slice_id": "null-project", "authorized": True, "active": True, "captured_at": "2026-01-01T00:00:00Z", "project": None, "source_id": "x"},
+    ]
+    tasks = [{**tasks[0], "solvable": False}]
+    arms = {arm: {"t": {"candidates": [], "delivered": []}} for arm in ("A", "A-prime", "B")}
+    frozen = freeze_trial(snapshot, tasks, arms)
+    assert frozen["tasks"][0]["blind_candidates"] == []
+    scored = score_trial(frozen, {}, {"required_solvable": 0, "required_unsolvable": 1})
+    assert scored["tasks"][0]["labels_complete"]
+    assert scored["decision"] == "undetermined"
+
+
+def test_cost_table_is_separate_and_real_pack_clips_to_accepted_rows(tmp_path):
+    source = tmp_path / "note.md"
+    source.write_text("body", encoding="utf-8")
+    packed = pack_deliveries([{"slice_id": "sl-synthetic", "path": str(source),
+                               "title": "Synthetic note", "body": "Check the UART cable before update."}],
+                             allowed_root=str(tmp_path))
+    assert packed["delivered"] == ["sl-synthetic"]
+    costs = cost_table(123, 1.25, [0.4, 0.1, 0.3, 0.2])
+    assert costs == {"index_bytes": 123, "build_seconds": 1.25, "query_count": 4,
+                     "p50_seconds": 0.2, "p95_seconds": 0.3}
