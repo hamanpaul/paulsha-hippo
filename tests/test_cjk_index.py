@@ -117,3 +117,53 @@ def test_degradation_uses_matching_snapshot_for_aprime_fallback(tmp_path):
     result = search.search_experiment(tmp_path, "序列埠", project="p", revision="future")
     assert result["degradation_reason"] == "revision_mismatch"
     assert [row["slice_id"] for row in result["candidates"]] == ["snapshot-only"]
+
+
+def test_rebuild_preserves_previous_index_for_commit_coverage_replace_failures(tmp_path, monkeypatch):
+    _note(tmp_path, "stable", "p", "序列埠 UART")
+    search.build_index(tmp_path, {}, cjk_experiment=True)
+    target = search.cjk_snapshot_path(tmp_path)
+    stable = target.read_bytes()
+    original_connect = sqlite3.connect
+
+    class CommitFail:
+        def __init__(self, conn): self._conn = conn
+        def execute(self, *args, **kwargs): return self._conn.execute(*args, **kwargs)
+        def executemany(self, *args, **kwargs): return self._conn.executemany(*args, **kwargs)
+        def commit(self): raise OSError("injected commit failure")
+        def close(self): return self._conn.close()
+
+    def fail_commit(db, *args, **kwargs):
+        conn = original_connect(db, *args, **kwargs)
+        return CommitFail(conn) if "retrieval.cjk-experiment.db." in str(db) else conn
+
+    monkeypatch.setattr(search.sqlite3, "connect", fail_commit)
+    try:
+        search.build_index(tmp_path, {}, cjk_experiment=True)
+    except OSError:
+        pass
+    else:
+        raise AssertionError("commit failure should abort publication")
+    assert target.read_bytes() == stable
+    monkeypatch.setattr(search.sqlite3, "connect", original_connect)
+
+    def fail_coverage(*_args): raise OSError("injected coverage failure")
+    monkeypatch.setattr(search, "_persist_coverage_table", fail_coverage)
+    try:
+        search.build_index(tmp_path, {}, cjk_experiment=True)
+    except OSError:
+        pass
+    else:
+        raise AssertionError("coverage failure should abort publication")
+    assert target.read_bytes() == stable
+    monkeypatch.undo()
+
+    def fail_replace(*_args): raise OSError("injected replace failure")
+    monkeypatch.setattr(search.os, "replace", fail_replace)
+    try:
+        search.build_index(tmp_path, {}, cjk_experiment=True)
+    except OSError:
+        pass
+    else:
+        raise AssertionError("replace failure should abort publication")
+    assert target.read_bytes() == stable
