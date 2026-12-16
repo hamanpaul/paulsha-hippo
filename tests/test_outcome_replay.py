@@ -423,3 +423,19 @@ def test_rolled_back_requires_predecessor(tmp_path):
     file=tmp_path/"bad-rollback.jsonl"; digest=_write(file,[bad]); store=OutcomeStore(tmp_path/"memory")
     result=store.import_file(file,expected_sha256=digest,repo="hamanpaul/demo")
     assert result["valid"]==0 and store.show()["effective"]==[]
+
+def test_locked_producer_fixture_cli_import_and_exact_resend(tmp_path):
+    import subprocess,sys
+    fixture=Path(__file__).parent/"fixtures"/"outcomes"/"locked-producer.jsonl"
+    raw=fixture.read_bytes(); digest=hashlib.sha256(raw).hexdigest()
+    assert digest == "1c76599dfd3e005980d3d5ccac9b5e40b36e1c0566dc81831a22628e31e4a45b"
+    memory=tmp_path/"locked-memory"
+    command=[sys.executable,"-m","paulsha_hippo.cli","outcome","import","--file",str(fixture),"--sha256",digest,"--repo","sandbox/hippo","--memory-root",str(memory)]
+    first=subprocess.run(command,capture_output=True,text=True)
+    second=subprocess.run(command,capture_output=True,text=True)
+    assert first.returncode == 0 and second.returncode == 0
+    first_report=json.loads(first.stdout); second_report=json.loads(second.stdout)
+    assert first_report["total_input"] == 3 and first_report["valid"] == 2 and first_report["duplicates"] == 1
+    assert second_report["duplicates"] == 3
+    shown=OutcomeStore(memory).show(repo="sandbox/hippo")
+    assert len(shown["sources"]) == 2
