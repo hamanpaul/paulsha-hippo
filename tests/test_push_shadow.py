@@ -371,6 +371,10 @@ def test_no_ack_stays_unknown(seeded, case):
     # The audit result is deliberately observational. No synthetic receipt is
     # written into a host path or promoted to the local delivery/usage ledgers.
     assert SC.delivery_suppressed(seeded, "claude-code", session_id) is True
+    assert json.loads(state_path.read_text()) == {
+        "status": "unknown", "attempt_id": "synthetic-attempt",
+        "tool": "claude-code", "reason": case,
+    }
     assert not (seeded / "runtime/ledger/offered.jsonl").exists()
     assert not (seeded / "runtime/ledger/memory_usage.jsonl").exists()
 

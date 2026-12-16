@@ -229,6 +229,8 @@ python3 -m pytest tests/test_user_prompt_submit_hook.py tests/test_copilot_user_
 
 在隔離主機上先保存設定備份與當前 `git rev-parse HEAD` / 安裝 build receipt。只有 `shortlist.bounded_delivery: true` 且啟動環境同時宣告 `HIPPO_BOUNDED_DELIVERY_VERSION=1`、`HIPPO_BOUNDED_DELIVERY_HARD_TIMEOUT=1`、`HIPPO_BOUNDED_DELIVERY_NO_MIXED_WRITERS=1`、`HIPPO_BOUNDED_DELIVERY_FIFO=1`、`HIPPO_BOUNDED_DELIVERY_TIMEOUT_SECONDS=<硬截止秒數>` 才走新路徑。每一個 CLI 必須由其真實 host hook runner 執行 5 次隔離授權 canary，5/5 對上 stdout bytes、attempt ledger 與 host receipt；另做拒絕、阻塞、輸出前中止、輸出後中止及無回執。操作人員須在開始前記錄可驗證的 host/CLI 版本、實際 hook 執行路徑及硬 timeout 證據。沒有這些證據就停止在預設關閉；不以直接呼叫 Python hook 代替 host 驗收。
 
+執行記錄至少保存 `git rev-parse HEAD`、`python3 --version`、CLI 自己回報的版本、安裝套件/build receipt、兩個 hook 的實際絕對路徑及 SHA-256、config 檔路徑、host receipt 識別碼與每次 attempt/wire SHA-256。環境宣告必須由真實 hook runner 的啟動環境繼承，不能只在互動 shell 臨時 `export` 後直接執行腳本來替代 runner 測試。若 host 不提供 FIFO、硬逾時或對應 attempt 的內容摘要回執，將該 wrapper 記為 `unavailable`，維持預設關閉，不填入推測版本或合成收據。
+
 人工停用時先停止該 CLI 的新 hook 呼叫並等待在途程序結束，再將 `shortlist.bounded_delivery` 設為 `false` 並移除上述 `HIPPO_BOUNDED_DELIVERY_*` 啟動宣告。保留 unknown reservation 和相關 ledger 作稽核；不得刪除未決狀態後讓舊 wrapper 自動重送。若執行中發生 unknown、讀取競爭或任一相容性失敗，立即中止該路徑的 canary。
 
 host receipt 與 #148 私有稽核檔仍須由現場授權人員隔離核對；本 repo 不讀取這些檔案。離線報告只列候選、預算剔除、降級、發出、unknown、host delivered（無回執為 unavailable）、失敗類別、bytes、可取得 token 數及延遲；盲評採用／錯用與成本結果依 #148 指派任務從私有資料另行計算。`push_shadow` 數據不能替代 host receipt 或盲評。

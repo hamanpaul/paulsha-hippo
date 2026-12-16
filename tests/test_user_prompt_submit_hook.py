@@ -56,7 +56,7 @@ def test_bounded_wire_is_not_a_host_ack(tmp_path):
            "HIPPO_BOUNDED_DELIVERY_TIMEOUT_SECONDS": "5"}
     proj_cwd = tmp_path / "proj"
     proj_cwd.mkdir()
-    proc = subprocess.run([sys.executable, str(HOOK)], input=json.dumps({
+    proc = subprocess.run([sys.executable, "-u", str(HOOK)], input=json.dumps({
         "session_id": "bounded-claude", "cwd": str(proj_cwd), "prompt": "SerialWrap UART"}),
         capture_output=True, text=True, env=env)
     assert proc.returncode == 0, proc.stderr
@@ -105,3 +105,5 @@ def test_bounded_missing_capability_or_session_fails_closed(tmp_path):
         assert out["hookSpecificOutput"]["additionalContext"] == ""
     assert not (tmp_path / "runtime/ledger/offered.jsonl").exists()
     assert not list((tmp_path / "runtime/wakeup/delivery").glob("*.json"))
+    hook_log = tmp_path / "log/hooks.log"
+    assert hook_log.exists() and "host capability declaration missing" in hook_log.read_text()
