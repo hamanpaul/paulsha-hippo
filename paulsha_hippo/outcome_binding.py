@@ -102,18 +102,29 @@ def bind_outcome(record, evidence, *, fixture_verifier=None):
         if evidence.get("content_hash") is not None and manifest.get("content_hash") not in (None, evidence.get("content_hash")): explicit_conflicts.append("manifest_invalid")
     if evidence.get("delivery_mode") == "inline" or evidence.get("read_only") is True:
         explicit_conflicts.append("delivery_not_actionable")
+    adoption = evidence.get("adoption")
+    if isinstance(adoption, dict) and adoption.get("verification") in ("failed", "fail", "rejected"):
+        explicit_conflicts.append("adoption_verification_failed")
     try:
-        adoption = evidence.get("adoption")
-        if isinstance(adoption, dict) and all(k in adoption for k in ("returned_at", "applied_at", "verified_at")):
-            emitted = _time(source.get("emitted_at"))
-            returned, applied, verified = (_time(adoption[k]) for k in ("returned_at", "applied_at", "verified_at"))
-            observed = _time(evidence["observed_at"]) if "observed_at" in evidence else None
-            window = source.get("execution_provenance", {}).get("time_window", {})
+        emitted = _time(source.get("emitted_at"))
+        window = source.get("execution_provenance", {}).get("time_window", {})
+        observed = _time(evidence["observed_at"]) if "observed_at" in evidence else None
+        if observed is not None:
             started = _time(window["started_at"])
-            if (returned >= applied or applied > verified or verified > emitted
-                    or returned > emitted or (observed is not None and (observed < started or observed > emitted))):
+            if observed < started or observed > emitted:
                 explicit_conflicts.append("invalid_evidence_order")
-    except (ValueError, TypeError):
+        supplied = []
+        for key in ("returned_at", "applied_at", "verified_at"):
+            if isinstance(adoption, dict) and key in adoption:
+                supplied.append((key, _time(adoption[key])))
+        if supplied and any(value > emitted for _, value in supplied):
+            explicit_conflicts.append("invalid_evidence_order")
+        if observed is not None and supplied and observed > supplied[0][1]:
+            explicit_conflicts.append("invalid_evidence_order")
+        for (left_key, left), (right_key, right) in zip(supplied, supplied[1:]):
+            if (left >= right if (left_key, right_key) == ("returned_at", "applied_at") else left > right):
+                explicit_conflicts.append("invalid_evidence_order")
+    except (ValueError, TypeError, KeyError):
         explicit_conflicts.append("invalid_evidence_time")
     if explicit_conflicts:
         return _proposal(record, evidence, status="unbound", reasons=explicit_conflicts, evidence_sha256=evidence_sha, trust_source=trust_source, fingerprint=fingerprint)

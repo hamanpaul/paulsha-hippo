@@ -208,3 +208,19 @@ def test_candidate_ambiguity_and_timestamp_boundaries():
     ):
         assert bind_outcome(source(),{**valid,"adoption":adoption,"attempt":None},fixture_verifier=lambda *_: True)["status"]=="unbound"
     assert bind_outcome(source(),{**valid,"observed_at":"2026-12-15T10:59:00Z"},fixture_verifier=lambda *_: True)["status"]=="unbound"
+    assert bind_outcome(source(),{**valid,"adoption":{**valid["adoption"],"applied_at":"2026-12-15T12:00:00Z"}},fixture_verifier=None)["status"]=="unbound"
+    assert bind_outcome(source(),{**valid,"observed_at":"2026-12-15T12:01:00Z","adoption":{"returned_at":"2026-12-15T12:00:00Z"}},fixture_verifier=None)["status"]=="unbound"
+    assert bind_outcome(source(),{**valid,"adoption":{**valid["adoption"],"verification":"failed"}},fixture_verifier=lambda *_: True)["status"]=="unbound"
+
+def test_accepting_verifier_required_field_mutations_cannot_bind():
+    valid=strong_evidence()
+    mutations=(
+        {"repo":"other/repo"},{"work_id":"other-work"},{"run_id":"workflow-"+"0"*20},
+        {"outcome_id":"outcome-"+"0"*20},{"canonical_sha256":"0"*64},{"job_id":"missing-job"},
+        {"session_id":"missing-session"},{"content_hash":"0"*64},
+        {"manifest":{"authorized":False,"repo":"hamanpaul/demo","note_id":"note-locked","content_hash":"c"*64}},
+        {"adoption":{**valid["adoption"],"verification":"failed"}},
+    )
+    for mutation in mutations:
+        changed={**valid,**mutation}
+        assert bind_outcome(source(),changed,fixture_verifier=lambda *_: True)["status"]!="bound", mutation
