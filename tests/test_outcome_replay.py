@@ -293,11 +293,18 @@ def test_three_file_lineage_waits_for_each_unresolved_ancestor_and_replay(tmp_pa
     digests={name:hashlib.sha256(path.read_bytes()).hexdigest() for name,path in paths.items()}
     a,b,c=(json.loads(paths[name].read_text()) for name in "abc")
     store=OutcomeStore(tmp_path/"memory")
-    imported=[]
     for name in order:
         store.import_file(paths[name],expected_sha256=digests[name],repo="sandbox/hippo")
-        imported.append(name)
-        shown=store.show(); effective={x["outcome_id"] for x in shown["effective"]}
+        shown=store.show()
+        effective={x["outcome_id"] for x in shown["effective"]}
+        if name == "b":
+            if "a" in order[:order.index("b")]:
+                assert effective == {b["outcome_id"]}
+            else:
+                assert effective == set()
+                assert b["outcome_id"] in {p["outcome_id"] for p in shown["pending"]}
+        if name == "c" and "b" not in order[:order.index("c")]:
+            assert c["outcome_id"] in {p["outcome_id"] for p in shown["pending"]}
     if order != ("a","b","c"):
         # Arrival of the missing root does not silently resolve B or C.
         assert {x["outcome_id"] for x in store.show()["effective"]}=={a["outcome_id"]}
@@ -366,7 +373,7 @@ def test_conflicting_supplements_fail_closed_and_keep_all_digests(tmp_path):
     assert "do-not-store" not in json.dumps(shown)
 
 def test_cross_repo_projection_and_usage_ledgers_are_untouched(tmp_path):
-    root=tmp_path/"memory"; usage=root/"usage.json"; lifecycle=root/"lifecycle.json"
+    root=tmp_path/"memory"; usage=root/"runtime"/"ledger"/"usage.jsonl"; lifecycle=root/"runtime"/"ledger"/"lifecycle.jsonl"
     usage.parent.mkdir(parents=True); usage.write_text('{"unchanged":1}')
     lifecycle.write_text('{"unchanged":2}')
     before=(hashlib.sha256(usage.read_bytes()).hexdigest(),hashlib.sha256(lifecycle.read_bytes()).hexdigest())
@@ -376,8 +383,10 @@ def test_cross_repo_projection_and_usage_ledgers_are_untouched(tmp_path):
     b=_row("outcome-22222222222222222222","shipped"); b["repo"]="other/demo"
     da=_write(a_file,[a]); dp=_write(tmp_path/"pending.jsonl",[pending]); db=_write(b_file,[b])
     store=OutcomeStore(root)
-    store.import_file(a_file,expected_sha256=da,repo="hamanpaul/demo")
     store.import_file(tmp_path/"pending.jsonl",expected_sha256=dp,repo="hamanpaul/demo")
+    assert {x["outcome_id"] for x in store.show(repo="hamanpaul/demo")["effective"]} == set()
+    store.import_file(a_file,expected_sha256=da,repo="hamanpaul/demo")
+    assert {x["outcome_id"] for x in store.show(repo="hamanpaul/demo")["effective"]} == {a["outcome_id"]}
     store.import_file(b_file,expected_sha256=db,repo="other/demo")
     all_effective=store.show()["effective"]
     repo_a_effective=store.show(repo="hamanpaul/demo")["effective"]
@@ -385,6 +394,29 @@ def test_cross_repo_projection_and_usage_ledgers_are_untouched(tmp_path):
     assert {(x["repo"],x["outcome_id"]) for x in all_effective}=={(x["repo"],x["outcome_id"]) for x in repo_a_effective+repo_b_effective}
     assert {x["repo"] for x in all_effective}=={"hamanpaul/demo","other/demo"}
     assert before==(hashlib.sha256(usage.read_bytes()).hexdigest(),hashlib.sha256(lifecycle.read_bytes()).hexdigest())
+
+def test_fork_conflict_is_order_independent_and_batch_counters_are_local(tmp_path):
+    fixtures=Path(__file__).parent/"fixtures"/"outcomes"
+    rows=[json.loads(line) for line in (fixtures/"fork.jsonl").read_text().splitlines()]
+    projections=[]
+    for index, ordered in enumerate((rows, list(reversed(rows)))):
+        store=OutcomeStore(tmp_path/f"fork-{index}")
+        for row in ordered:
+            path=tmp_path/f"fork-{index}-{row['outcome_id']}.jsonl"; digest=_write(path,[row])
+            store.import_file(path,expected_sha256=digest,repo="sandbox/hippo")
+        shown=store.show()
+        assert shown["effective"] == []
+        projections.append(sorted((c["type"],c.get("predecessor_key")) for c in shown["conflict_details"]))
+    assert projections[0] == projections[1]
+    conflict_rows=[json.loads(line) for line in (fixtures/"conflict.jsonl").read_text().splitlines()]
+    store=OutcomeStore(tmp_path/"counter")
+    conflict_file=tmp_path/"conflict.jsonl"; conflict_digest=_write(conflict_file, conflict_rows)
+    assert store.import_file(conflict_file,expected_sha256=conflict_digest,repo="sandbox/hippo")["conflicts"] >= 1
+    unrelated=_row("outcome-66666666666666666666","shipped")
+    unrelated["repo"]="sandbox/hippo"
+    unrelated_file=tmp_path/"unrelated.jsonl"; unrelated_digest=_write(unrelated_file,[unrelated])
+    report=store.import_file(unrelated_file,expected_sha256=unrelated_digest,repo="sandbox/hippo")
+    assert report["valid"] == 1 and report["conflicts"] == 0
 
 def test_rolled_back_requires_predecessor(tmp_path):
     bad=_row("outcome-44444444444444444444","rolled_back")

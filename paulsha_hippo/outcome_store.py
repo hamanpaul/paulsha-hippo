@@ -127,15 +127,17 @@ class OutcomeStore:
                 conflicted_fields = set()
                 for item in evidence_items:
                     for key, value in item.items():
-                        if key in evidence and evidence[key] != value:
+                        if key in evidence and _json(evidence[key]) != _json(value):
                             conflicted_fields.add(key)
                         elif key not in conflicted_fields:
                             evidence[key] = value
                 for key in conflicted_fields:
                     evidence.pop(key, None)
                 if conflicted_fields:
-                    proposal = bind_outcome(row, {"work_id": "conflicting_supplements"})
-                    proposal["reason_codes"] = sorted(set(proposal["reason_codes"] + ["conflicting_evidence_supplements"]))
+                    proposal = bind_outcome(row, {})
+                    proposal["status"] = "unbound"
+                    proposal["reason_codes"] = ["conflicting_evidence_supplements"]
+                    proposal["decision"] = "no_op"
                     proposal["evidence_sha256"] = evidence_digests
                     proposal["binding_id"] = _hash({"source": proposal["source"], "evidence": evidence_digests,
                                                      "status": proposal["status"], "trust_source": proposal["trust_source"],
@@ -170,6 +172,22 @@ class OutcomeStore:
                     predecessor_ready = len(predecessor) == 1 and (
                         (predecessor[0][1] is None and predecessor[0][2] != "rolled_back") or
                         db.execute("SELECT 1 FROM events WHERE source_id=? AND event_type='predecessor_resolved'", (predecessor[0][0],)).fetchone() is not None)
+                    # A locally resolved parent is not usable while any ancestor is pending or conflicted.
+                    ancestor_id = pred
+                    seen_ancestors = set()
+                    while predecessor_ready and ancestor_id and ancestor_id not in seen_ancestors:
+                        seen_ancestors.add(ancestor_id)
+                        ancestors = db.execute("SELECT source_id,supersedes_outcome_id FROM sources WHERE schema_name=? AND repo=? AND outcome_id=?", (row.schema,row.repo,ancestor_id)).fetchall()
+                        if len(ancestors) != 1:
+                            predecessor_ready = False
+                            break
+                        ancestor_source, next_ancestor = ancestors[0]
+                        bad_event = db.execute("SELECT 1 FROM events WHERE source_id=? AND event_type IN ('invalid_relation','conflict_content','conflict_fork') LIMIT 1", (ancestor_source,)).fetchone()
+                        unresolved = db.execute("SELECT 1 FROM events WHERE source_id=? AND event_type='pending_predecessor'", (ancestor_source,)).fetchone() and not db.execute("SELECT 1 FROM events WHERE source_id=? AND event_type='predecessor_resolved'", (ancestor_source,)).fetchone()
+                        if bad_event or unresolved:
+                            predecessor_ready = False
+                            break
+                        ancestor_id = next_ancestor
                     if pred != row.outcome_id and found == 1 and predecessor_ready:
                         # A previously pending successor is unlocked only by explicitly selecting it again.
                         db.execute("INSERT OR IGNORE INTO events(source_id,event_type,payload_json) VALUES(?,?,?)",
@@ -290,6 +308,16 @@ class OutcomeStore:
                         blocked.add(key); chain_faults.add(key); pending.append({"repo":s["repo"],"outcome_id":s["outcome_id"],"reason":"self_reference"})
                     elif pkey not in variants or "predecessor_resolved" not in events_by_source.get(s["source_id"],set()):
                         blocked.add(key); pending.append({"repo":s["repo"],"outcome_id":s["outcome_id"],"reason":"predecessor_waiting_for_replay"})
+
+            # Pending ancestors block descendants forward, while leaving valid ancestors intact.
+            changed=True
+            while changed:
+                changed=False
+                for parent, childkeys in children.items():
+                    for child in childkeys:
+                        if parent in blocked and child not in blocked:
+                            blocked.add(child); changed=True
+                            pending.append({"repo":child[1],"outcome_id":child[2],"reason":"predecessor_waiting_for_replay"})
 
             # Detect cycles in the single-predecessor graph.
             for start in variants:
