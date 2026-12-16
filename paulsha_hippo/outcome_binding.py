@@ -122,7 +122,7 @@ def bind_outcome(record, evidence, *, fixture_verifier=None):
         if observed is not None and supplied and observed > supplied[0][1]:
             explicit_conflicts.append("invalid_evidence_order")
         for (left_key, left), (right_key, right) in zip(supplied, supplied[1:]):
-            if (left >= right if (left_key, right_key) == ("returned_at", "applied_at") else left > right):
+            if (left >= right if left_key == "returned_at" else left > right):
                 explicit_conflicts.append("invalid_evidence_order")
     except (ValueError, TypeError, KeyError):
         explicit_conflicts.append("invalid_evidence_time")

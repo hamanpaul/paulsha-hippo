@@ -369,6 +369,7 @@ def test_conflicting_supplements_fail_closed_and_keep_all_digests(tmp_path):
     shown=store.show(); proposal=shown["bindings"][-1]
     assert proposal["status"]=="unbound"
     assert "conflicting_evidence_supplements" in proposal["reason_codes"]
+    assert proposal["candidate_count"]==0 and proposal["missing_fields"]==[]
     assert len(proposal["evidence_sha256"])==2
     assert "do-not-store" not in json.dumps(shown)
 
@@ -417,6 +418,35 @@ def test_fork_conflict_is_order_independent_and_batch_counters_are_local(tmp_pat
     unrelated_file=tmp_path/"unrelated.jsonl"; unrelated_digest=_write(unrelated_file,[unrelated])
     report=store.import_file(unrelated_file,expected_sha256=unrelated_digest,repo="sandbox/hippo")
     assert report["valid"] == 1 and report["conflicts"] == 0
+
+@pytest.mark.parametrize("fault", ["fork", "content"])
+def test_lineage_fault_propagates_through_pending_intermediate_in_any_order(tmp_path, fault):
+    a=_row("outcome-11111111111111111111","shipped")
+    b=_row("outcome-22222222222222222222","rolled_back",supersedes_outcome_id=a["outcome_id"])
+    c=_row("outcome-33333333333333333333","rolled_back",supersedes_outcome_id=b["outcome_id"])
+    if fault=="fork":
+        tails=[_row("outcome-44444444444444444444","rolled_back",supersedes_outcome_id=c["outcome_id"]),
+               _row("outcome-55555555555555555555","rolled_back",supersedes_outcome_id=c["outcome_id"])]
+    else:
+        altered=dict(c); altered["work_id"]="conflicting-work"; tails=[altered]
+    projections=[]
+    for index, ordered in enumerate(([b,c,a,*tails],[a,b,c,*tails])):
+        store=OutcomeStore(tmp_path/f"{fault}-{index}")
+        for pos,row in enumerate(ordered):
+            path=tmp_path/f"{fault}-{index}-{pos}.jsonl"; digest=_write(path,[row])
+            store.import_file(path,expected_sha256=digest,repo="hamanpaul/demo")
+        shown=store.show()
+        projections.append(({x["outcome_id"] for x in shown["effective"]},{x["outcome_id"] for x in shown["valid"]}))
+    assert projections[0]==projections[1]==(set(),set())
+
+def test_cli_cycle_fixture_import_has_no_effective_outcomes(tmp_path):
+    import subprocess,sys
+    fixture=FIXTURE.parent/"cycle.jsonl"; digest=hashlib.sha256(fixture.read_bytes()).hexdigest()
+    proc=subprocess.run([sys.executable,"-m","paulsha_hippo.cli","outcome","import","--file",str(fixture),"--sha256",digest,"--repo","sandbox/hippo","--memory-root",str(tmp_path)],capture_output=True,text=True)
+    assert proc.returncode==0,proc.stderr
+    shown=subprocess.run([sys.executable,"-m","paulsha_hippo.cli","outcome","show","--memory-root",str(tmp_path)],capture_output=True,text=True)
+    assert shown.returncode==0,shown.stderr
+    assert json.loads(shown.stdout)["effective"]==[]
 
 def test_rolled_back_requires_predecessor(tmp_path):
     bad=_row("outcome-44444444444444444444","rolled_back")

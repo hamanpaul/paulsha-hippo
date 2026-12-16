@@ -211,6 +211,8 @@ def test_candidate_ambiguity_and_timestamp_boundaries():
     assert bind_outcome(source(),{**valid,"adoption":{**valid["adoption"],"applied_at":"2026-12-15T12:00:00Z"}},fixture_verifier=None)["status"]=="unbound"
     assert bind_outcome(source(),{**valid,"observed_at":"2026-12-15T12:01:00Z","adoption":{"returned_at":"2026-12-15T12:00:00Z"}},fixture_verifier=None)["status"]=="unbound"
     assert bind_outcome(source(),{**valid,"adoption":{**valid["adoption"],"verification":"failed"}},fixture_verifier=lambda *_: True)["status"]=="unbound"
+    omitted_applied={"returned_at":"2026-12-15T12:03:00Z","verified_at":"2026-12-15T12:03:00Z","action_id":"act-1","verification":"passed"}
+    assert bind_outcome(source(),{**valid,"adoption":omitted_applied},fixture_verifier=lambda *_: True)["reason_codes"] == ["invalid_evidence_order"]
 
 def test_accepting_verifier_required_field_mutations_cannot_bind():
     valid=strong_evidence()

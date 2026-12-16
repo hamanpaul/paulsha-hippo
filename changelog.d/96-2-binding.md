@@ -5,3 +5,4 @@
 - 修正合成證據的時間衝突優先序、嚴格整數版本及空白識別值檢查，並限制候選數輸出；補齊缺件與歧義反例。
 
 修正採用證據的時序檢查：有提供的時間即獨立檢查，矛盾與明確驗證失敗一律 unbound。
+Fail closed when a returned and verified timestamp are equal even if the applied timestamp is omitted.

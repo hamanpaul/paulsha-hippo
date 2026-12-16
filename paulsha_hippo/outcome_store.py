@@ -137,6 +137,8 @@ class OutcomeStore:
                     proposal = bind_outcome(row, {})
                     proposal["status"] = "unbound"
                     proposal["reason_codes"] = ["conflicting_evidence_supplements"]
+                    proposal["candidate_count"] = 0
+                    proposal["missing_fields"] = []
                     proposal["decision"] = "no_op"
                     proposal["evidence_sha256"] = evidence_digests
                     proposal["binding_id"] = _hash({"source": proposal["source"], "evidence": evidence_digests,
@@ -335,7 +337,7 @@ class OutcomeStore:
                 changed=False
                 for parent, childkeys in children.items():
                     connected={parent,*childkeys}
-                    if chain_faults.intersection(connected) and not connected.issubset(blocked):
+                    if chain_faults.intersection(connected) and not (connected.issubset(blocked) and connected.issubset(chain_faults)):
                         blocked.update(connected); chain_faults.update(connected); changed=True
             valid=[]
             for key, group in variants.items():
