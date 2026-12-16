@@ -191,6 +191,38 @@ hippo shortlist freeze --memory-root <memory_root> --project <slug> \
 - 輸出可逐位元重建 hook 的注入字串：`paulsha_hippo.shortlist_eval.render_injection(骨架, query 序號[, note_ids])` 以 `block_header`＋各則 `row`＋`applied_hint` 組回注入內容；測試以它與 hook 實際注入逐位元比對。
 - `--annotator`／`--method` 不可空白（exit 2，不產檔），寫入前會去除前後空白。
 - `--out` 的父目錄不存在時自動建立（比照 `hippo replay`／`hippo upgrade plan`），既有檔案會被覆寫——已標註的凍結集請另存，不要拿來當 `--out`；寫入失敗時 stderr 回報、exit 1。
+
+## 6. #182 bounded delivery：離線核對與 host canary
+
+本節把三種狀態分開：`emitted` 是 wrapper 對 fd 的單次完整寫入；`delivered` 必須有同一 host、attempt 與 wire SHA-256 的獨立接收回執；`read` 仍只由既有 post-tool Read hook 寫入 `memory_usage.jsonl`。本 repo 沒有 host receipt adapter，也沒有任何已驗證的 host 路徑或版本；本機測試與合成回執不會被記成 delivered 或 read。取得核准的隔離 host 與回執後，才可做下方 host canary；缺一項就保持 config flag 關閉。
+
+### 6.1 可重現的合成核對
+
+由 repo 根目錄執行：
+
+```sh
+python3 -m pytest tests/test_shortlist_delivery.py tests/test_shortlist_common.py tests/test_recall_cli.py -q
+python3 -m pytest tests/test_user_prompt_submit_hook.py tests/test_copilot_user_prompt_submit_hook.py tests/test_push_shadow.py tests/test_shortlist_eval.py -q
+```
+
+`test_shortlist_delivery.py` 以暫存 memory root、真 pipe 和 fork 子程序，在 reservation 前、reservation 後輸出前、ledger 前、ledger fsync 後 map 前終止；另覆蓋 EPIPE、partial write、同 session 去重、unknown 跨 flag-off 抑制及 ledger/map reconcile。兩個 wrapper 的 `test_bounded_wire_is_not_a_host_ack` 由 JSON stdin 呼叫實際 hook 程式，核對兩種 wire 與 attempt-bearing offered event；並確認沒有 `memory_usage` read。`test_no_ack_stays_unknown` 的 receipts 全是刻意無效的合成反例，包含無回執、摘要不符、read 早於登記、未授權、拒絕及 flag-off。這些測試不模擬或宣稱 host 收件。
+
+以每個 wrapper 的 stdout/wire 為輸出真值，逐項比對 `runtime/ledger/offered.jsonl` 的 `attempt_id`、tool、session、版本、候選 ID 順序及 locator；再比對 `runtime/wakeup/<encoded-tool>__<encoded-session>.offered.json` 的 `by_id` / `by_path`。`runtime/ledger/push_shadow.jsonl` 只核對 shadow 計量，不能改變 wire 或充當 ACK。若 crash 落在 ledger 後 map 前，下次同版 hook 依 attempt 修復 map；若落在完整輸出前或輸出狀態不明，session 保持 pending/unknown 並抑制自動注入。
+
+### 6.2 Host canary 記錄表
+
+每種 CLI 分開填一列，記錄實際執行檔路徑、CLI 版本、hook 路徑及其 build/revision receipt、config 路徑、隔離 memory root、host session ID、硬 timeout、FIFO 能力證據、無混版 writer 證據、5 個授權 canary 的 wire SHA-256 和 host receipt 識別欄。以上目前皆為 **unverified**，不得填入推測值或本機測試值。核對 host receipt 至少要求 host identity、相同 attempt ID、精確 wire SHA-256、授權狀態與 receipt time；先讀後登記、digest 不符、拒絕、未授權或缺 receipt 均是 unknown/failure，不能回填 read。
+
+| wrapper | event / wire | execution path | version / build receipt | hard timeout + FIFO | host receipt / read |
+|---|---|---|---|---|---|
+| Claude | `UserPromptSubmit`, nested `hookSpecificOutput` | unverified | unverified | unverified | unavailable |
+| Copilot | `userPromptSubmitted`, `additionalContext` | unverified | unverified | unverified | unavailable |
+
+在隔離主機上先保存設定備份與當前 `git rev-parse HEAD` / 安裝 build receipt。只有 `shortlist.bounded_delivery: true` 且啟動環境同時宣告 `HIPPO_BOUNDED_DELIVERY_VERSION=1`、`HIPPO_BOUNDED_DELIVERY_HARD_TIMEOUT=1`、`HIPPO_BOUNDED_DELIVERY_NO_MIXED_WRITERS=1`、`HIPPO_BOUNDED_DELIVERY_FIFO=1`、`HIPPO_BOUNDED_DELIVERY_TIMEOUT_SECONDS=<硬截止秒數>` 才走新路徑。每一個 CLI 必須由其真實 host hook runner 執行 5 次隔離授權 canary，5/5 對上 stdout bytes、attempt ledger 與 host receipt；另做拒絕、阻塞、輸出前中止、輸出後中止及無回執。操作人員須在開始前記錄可驗證的 host/CLI 版本、實際 hook 執行路徑及硬 timeout 證據。沒有這些證據就停止在預設關閉；不以直接呼叫 Python hook 代替 host 驗收。
+
+人工停用時先停止該 CLI 的新 hook 呼叫並等待在途程序結束，再將 `shortlist.bounded_delivery` 設為 `false` 並移除上述 `HIPPO_BOUNDED_DELIVERY_*` 啟動宣告。保留 unknown reservation 和相關 ledger 作稽核；不得刪除未決狀態後讓舊 wrapper 自動重送。若執行中發生 unknown、讀取競爭或任一相容性失敗，立即中止該路徑的 canary。
+
+host receipt 與 #148 私有稽核檔仍須由現場授權人員隔離核對；本 repo 不讀取這些檔案。離線報告只列候選、預算剔除、降級、發出、unknown、host delivered（無回執為 unavailable）、失敗類別、bytes、可取得 token 數及延遲；盲評採用／錯用與成本結果依 #148 指派任務從私有資料另行計算。`push_shadow` 數據不能替代 host receipt 或盲評。
 - 骨架含真實 query 與 note 標題／路徑：請輸出到私有位置，不要放進任何 repo。
 
 ### 5.1 第一版真實樣本的建議做法

@@ -39,3 +39,36 @@ def test_error_or_unknown_emits_empty_and_exit0(tmp_path):
     out = _run(tmp_path, {"hook_event_name": "UserPromptSubmit", "session_id": "s2",
                           "cwd": "/nonexistent", "prompt": "anything"})
     assert out.get("hookSpecificOutput", {}).get("additionalContext", "") == ""
+
+
+def test_bounded_wire_is_not_a_host_ack(tmp_path):
+    _seed(tmp_path)
+    config = tmp_path / "hippo-config"
+    config.mkdir(exist_ok=True)
+    (config / "config.yaml").write_text("shortlist:\n  bounded_delivery: true\n", encoding="utf-8")
+    env = {"PSC_MEMORY_ROOT": str(tmp_path), "HIPPO_CONFIG_ROOT": str(config),
+           "PATH": "/usr/bin:/bin", "PYTHONPATH": str(Path.cwd(),),
+           "HIPPO_EPHEMERAL_ROOTS": "", "HIPPO_BOUNDED_DELIVERY_VERSION": "1",
+           "HIPPO_BOUNDED_DELIVERY_HARD_TIMEOUT": "1",
+           "HIPPO_BOUNDED_DELIVERY_NO_MIXED_WRITERS": "1",
+           "HIPPO_BOUNDED_DELIVERY_FIFO": "1",
+           "HIPPO_BOUNDED_DELIVERY_TIMEOUT_SECONDS": "5"}
+    proj_cwd = tmp_path / "proj"
+    proj_cwd.mkdir()
+    proc = subprocess.run([sys.executable, str(HOOK)], input=json.dumps({
+        "session_id": "bounded-claude", "cwd": str(proj_cwd), "prompt": "SerialWrap UART"}),
+        capture_output=True, text=True, env=env)
+    assert proc.returncode == 0, proc.stderr
+    wire = json.loads(proc.stdout)
+    assert wire["hookSpecificOutput"]["hookEventName"] == "UserPromptSubmit"
+    assert "a.md" in wire["hookSpecificOutput"]["additionalContext"]
+    event = json.loads((tmp_path / "runtime/ledger/offered.jsonl").read_text().splitlines()[0])
+    assert event["attempt_id"] and event["version"] == "1"
+    from paulsha_hippo.hooks import _shortlist_common as SC
+    offer = event["offered"][0]
+    mapping = json.loads(SC._offered_map_path(tmp_path, "claude-code", "bounded-claude").read_text())
+    assert mapping["by_id"][offer["sl_id"]] == offer["path"]
+    assert offer["sl_id"] in wire["hookSpecificOutput"]["additionalContext"]
+    assert offer["path"] in wire["hookSpecificOutput"]["additionalContext"]
+    usage = tmp_path / "runtime/ledger/memory_usage.jsonl"
+    assert not usage.exists()  # a local pipe write is not a host read receipt.

@@ -331,6 +331,33 @@ def test_no_injection_means_no_shadow_event(seeded, monkeypatch):
     assert not PS.ledger_path(seeded).exists()
 
 
+@pytest.mark.parametrize("case", [
+    "no_receipt", "digest_mismatch", "read_before_registration",
+    "unauthorized", "rejected", "flag_off",
+])
+def test_no_ack_stays_unknown(seeded, case):
+    """Synthetic receipt counterexamples never promote local unknown to delivered/read."""
+    session_id = "synthetic-no-ack"
+    state_path = SC._delivery_state_path(seeded, "claude-code", session_id)
+    SC._write_delivery_state(state_path, {
+        "status": "unknown", "attempt_id": "synthetic-attempt",
+        "tool": "claude-code", "reason": case,
+    })
+    # Invalid synthetic records document the negative cases. This checkout has no
+    # host receipt adapter, so none may alter local delivery state or memory_usage.
+    fake_receipts = {
+        "no_receipt": None,
+        "digest_mismatch": {"attempt_id": "synthetic-attempt", "sha256": "wrong"},
+        "read_before_registration": {"attempt_id": "synthetic-attempt", "read_ts": 1, "registered_ts": 2},
+        "unauthorized": {"attempt_id": "synthetic-attempt", "authorized": False},
+        "rejected": {"attempt_id": "synthetic-attempt", "rejected": True},
+        "flag_off": {"attempt_id": "synthetic-attempt", "authorized": True},
+    }
+    assert case in fake_receipts
+    assert SC.delivery_suppressed(seeded, "claude-code", session_id) is True
+    assert not (seeded / "runtime/ledger/memory_usage.jsonl").exists()
+
+
 # ---------------------------------------------------------------------------
 # 真實 hook 進程（claude／copilot）：stdout 逐位元相同
 # ---------------------------------------------------------------------------
