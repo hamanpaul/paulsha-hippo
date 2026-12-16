@@ -268,6 +268,44 @@ def test_presentation_primary_uses_control_treatment_blind_reviews(tmp_path):
     assert unknown_report["decision"]["status"] == "undetermined"
 
 
+def test_presentation_equal_correct_count_with_smaller_treatment_denominator_is_not_gain(tmp_path):
+    data = _engineering_fixture(base())
+    for assignment in data["assignments"]:
+        assignment["arm"] = "control" if assignment["arm"] == "off" else "treatment"
+        assignment.pop("paired_id", None)
+    for review in data["blind_reviews"]:
+        review["verdict"] = "correct"
+        review["acceptance_improved"] = review["task_id"].startswith("on-")
+    for i in range(32):
+        task = f"control-extra-{i}"
+        data["assignments"].append({"task_id": task, "cluster_id": task, "arm": "control", "stratum": "unknown"})
+        data["blind_reviews"].append({"task_id": task, "verdict": "incorrect", "acceptance_improved": False,
+            "cost": 0, "manual_approval_required": False, "manual_approval_obtained": False,
+            "rescue_minutes": 0, "wait_minutes": 0, "extra_usage": 0, "repeat_failures": 0})
+    sync_manifest(data)
+    data["preregistered"].update(primary="presentation", stratum_weights={"unknown": 1})
+    report = run(tmp_path, data)
+    assert report["counts"]["adoption"]["control"]["assigned_tasks"] == 64
+    assert report["counts"]["adoption"]["control"]["blind_correct_tasks"] == 32
+    assert report["counts"]["adoption"]["treatment"]["assigned_tasks"] == 32
+    assert report["counts"]["adoption"]["treatment"]["blind_correct_tasks"] == 32
+    assert report["decision"]["status"] == "undetermined"
+    assert any("presentation" in reason and "count" in reason for reason in report["reasons"])
+
+
+@pytest.mark.parametrize("verdict", ["unknown", "invalid"])
+def test_adoption_unknown_or_invalid_blind_verdict_has_reason(tmp_path, verdict):
+    data = base()
+    data["events"] = [event for event in data["events"] if event["task_id"].startswith("treatment-")]
+    for review in data["blind_reviews"]:
+        review["verdict"] = verdict
+    report = run(tmp_path, data)
+    assert report["decision"]["status"] == "undetermined"
+    joined = " ".join(report["reasons"])
+    assert joined
+    assert ("independent blind review" in joined) or ("invalid blind review" in joined)
+
+
 def test_invalid_review_duplicate_and_incomplete_pairs_cannot_drop_itt(tmp_path):
     data = base()
     data["blind_reviews"][0]["verdict"] = "made-up"

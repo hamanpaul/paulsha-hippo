@@ -475,6 +475,10 @@ def compare(data: dict[str, Any]) -> dict[str, Any]:
         reasons.append("severe misuse requires immediate stop: " + ", ".join(sorted(sensitive)))
     primary_ids = arm_tasks[left] + arm_tasks[right]
     independent_reviews_complete = all(task in reviews and reviews[task].get("verdict") in {"correct", "incorrect", "severe_misuse"} for task in primary_ids)
+    if primary == "adoption" and not independent_reviews_complete:
+        reasons.append("independent blind review is incomplete or contains unknown verdicts")
+    if invalid_reviews:
+        reasons.append("invalid blind review verdicts prevent an improvement claim")
     guard_cost = sum(float(reviews[t]["cost"]) for t in primary_ids if t in reviews)
     guard_rescue = sum(float(reviews[t]["rescue_minutes"]) for t in primary_ids if t in reviews)
     guard_repeats = sum(float(reviews[t]["repeat_failures"]) for t in primary_ids if t in reviews)
@@ -510,7 +514,11 @@ def compare(data: dict[str, Any]) -> dict[str, Any]:
     if primary == "adoption" and (interval["difference"] is not None and interval["difference"] <= 0 or strict_gain <= 0):
         reasons.append("no gain: the assigned-task denominator is fixed and adopted tasks did not improve")
     if primary in {"blind_correct", "presentation"} and interval["difference"] is not None and interval["difference"] <= 0:
-        reasons.append("engineering acceptance did not improve")
+        reasons.append(f"{primary} correct-use rate did not improve")
+    presentation_count_gain = (counts["adoption"]["treatment"]["blind_correct_tasks"] -
+                               counts["adoption"]["control"]["blind_correct_tasks"])
+    if primary == "presentation" and presentation_count_gain <= 0:
+        reasons.append("presentation correct-use task count did not increase")
     unknown = sum(counts["adoption" if primary == "adoption" else "engineering"].get(a, {}).get("missing_outcome_tasks", 0) for a in (left, right))
     # Worst-case risk bounds retain every assigned task: unresolved tasks are failures
     # in the new arm and successes in the old arm for the lower bound, reversed above.
@@ -536,7 +544,7 @@ def compare(data: dict[str, Any]) -> dict[str, Any]:
         reasons.append("worst-case missing-outcome bounds include no effect")
     if sensitive or event_contamination or any("crosses arms" in reason or "crosses strata" in reason for reason in reasons):
         status = "stop"
-    elif not independent_reviews_complete or guard_failed or (primary == "adoption" and strict_gain <= 0) or not interval["sufficient_clusters_and_preregistered_power"] or unknown or invalid_reviews or worst_bounds["difference"][0] <= 0 or interval["ci95_percentile"][0] is None or interval["ci95_percentile"][0] <= 0 or interval["difference"] is None or interval["difference"] < min_effect:
+    elif not independent_reviews_complete or guard_failed or (primary == "adoption" and strict_gain <= 0) or (primary == "presentation" and presentation_count_gain <= 0) or not interval["sufficient_clusters_and_preregistered_power"] or unknown or invalid_reviews or worst_bounds["difference"][0] <= 0 or interval["ci95_percentile"][0] is None or interval["ci95_percentile"][0] <= 0 or interval["difference"] is None or interval["difference"] < min_effect:
         status = "undetermined"
     else:
         status = "improved"
