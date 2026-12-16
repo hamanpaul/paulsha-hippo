@@ -29,8 +29,9 @@ class SearchTests(unittest.TestCase):
             root = Path(tmp)
             _slice(root, "sl-cjk", "proj", "uart", "韌體更新失敗時先檢查序列埠 UART")
             search.build_index(root, link_weights={})
-            with self.assertRaises(search.SearchIndexError):
-                search.search_experiment(root, "序列埠", project="proj", revision="cjk-bigram-v1")
+            fallback = search.search_experiment(root, "序列埠", project="proj", revision="cjk-bigram-v1")
+            self.assertEqual(fallback["degradation_reason"], "snapshot_missing")
+            self.assertEqual(fallback["fallback"], "A-prime")
             search.build_cjk_snapshot(root)
             legacy = search.search(root, "UART", project="proj", limit=5, include_decayed=True)
             self.assertEqual([x["slice_id"] for x in legacy], ["sl-cjk"])

@@ -46,3 +46,12 @@ def test_cjk_query_limits_fallback_whole_query():
     assert reason == "query_character_limit"
     _query, reason = search._cjk_query("甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳午未申酉戌亥" * 4)
     assert reason is None
+
+
+def test_cjk_run_boundaries_do_not_form_phrases(tmp_path):
+    _note(tmp_path, "joined", "p", "序列A埠")
+    search.build_index(tmp_path, {})
+    search.build_cjk_snapshot(tmp_path)
+    result = search.search_experiment(tmp_path, "序列埠", project="p")
+    assert result["candidates"] == []
+    assert result["degradation_reason"] is None

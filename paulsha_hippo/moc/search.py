@@ -39,8 +39,13 @@ _CJK_RUN = re.compile(r"[一-鿿]+")
 
 def _cjk_terms(text: str) -> list[str]:
     """Ordered, repeated bigrams; delimiters prevent crossing CJK run boundaries."""
-    return ["h" + hashlib.sha256(pair.encode("utf-8")).hexdigest()[:8]
-            for run in _CJK_RUN.findall(text) for pair in (run[i:i + 2] for i in range(len(run) - 1))]
+    tokens: list[str] = []
+    for run in _CJK_RUN.findall(text):
+        if tokens:
+            tokens.append("boundaryx")
+        tokens.extend("h" + hashlib.sha256(pair.encode("utf-8")).hexdigest()[:8]
+                      for pair in (run[i:i + 2] for i in range(len(run) - 1)))
+    return tokens
 
 
 def _cjk_query(raw: str) -> tuple[str, str | None]:
@@ -107,12 +112,22 @@ def search_experiment(memory_root: Path, raw: str, *, project: str | None,
                       boosts: dict[str, float] | None = None) -> dict[str, object]:
     """Offline-only dual-route ranking. Fused scores are never exposed as BM25."""
     path = cjk_snapshot_path(memory_root)
+    def fallback(reason: str) -> dict[str, object]:
+        try:
+            rows = search(memory_root, raw, project=project, limit=12, include_decayed=False)
+        except SearchIndexError:
+            rows = []
+        original = [{"slice_id": row["slice_id"], "bm25": row["score"]} for row in rows]
+        return {"revision": revision, "degradation_reason": reason, "fallback": "A-prime",
+                "original": original, "derived": [], "candidates": original}
     if revision != CJK_REVISION:
-        return {"revision": revision, "degradation_reason": "revision_mismatch", "candidates": []}
+        return fallback("revision_mismatch")
     if not path.exists():
-        raise SearchIndexError("CJK snapshot missing; A-prime fallback required")
+        return fallback("snapshot_missing")
     legacy_q = to_fts_query(raw)
     cjk_q, degradation = _cjk_query(raw)
+    if degradation:
+        return fallback(degradation)
     conn = sqlite3.connect(path)
     try:
         meta = conn.execute("SELECT revision,coverage FROM cjk_meta").fetchone()
@@ -122,7 +137,8 @@ def search_experiment(memory_root: Path, raw: str, *, project: str | None,
         elif meta[1] != total:
             degradation = "coverage_mismatch"
         if degradation:
-            return {"revision": revision, "degradation_reason": degradation, "candidates": []}
+            conn.close()
+            return fallback(degradation)
         def route(table: str, query: str) -> list[dict[str, object]]:
             if not query:
                 return []
@@ -159,8 +175,7 @@ def search_experiment(memory_root: Path, raw: str, *, project: str | None,
         return {"revision": revision, "degradation_reason": None, "original": original,
                 "derived": derived, "candidates": candidates}
     except sqlite3.DatabaseError as exc:
-        return {"revision": revision, "degradation_reason": f"derived_index_invalid:{type(exc).__name__}",
-                "candidates": []}
+        return fallback(f"derived_index_invalid:{type(exc).__name__}")
     finally:
         conn.close()
 
