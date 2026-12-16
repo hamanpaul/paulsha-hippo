@@ -108,3 +108,12 @@ def test_opt_in_index_builder_publishes_isolated_snapshot_from_markdown(tmp_path
     assert not search.index_path(tmp_path).exists()
     result = search.search_experiment(tmp_path, "序列埠", project="p")
     assert result["candidates"][0]["slice_id"] == "isolated"
+
+
+def test_degradation_uses_matching_snapshot_for_aprime_fallback(tmp_path):
+    _note(tmp_path, "snapshot-only", "p", "序列埠 UART")
+    search.build_index(tmp_path, {}, cjk_experiment=True)
+    search.index_path(tmp_path).unlink(missing_ok=True)
+    result = search.search_experiment(tmp_path, "序列埠", project="p", revision="future")
+    assert result["degradation_reason"] == "revision_mismatch"
+    assert [row["slice_id"] for row in result["candidates"]] == ["snapshot-only"]

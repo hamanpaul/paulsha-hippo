@@ -103,17 +103,43 @@ def search_experiment(memory_root: Path | sqlite3.Connection, raw: str, *, proje
     path = cjk_snapshot_path(memory_root) if owns_conn else None
     def fallback(reason: str) -> dict[str, object]:
         try:
-            if owns_conn:
+            if owns_conn and path is not None and path.exists():
+                fallback_conn = sqlite3.connect(path)
+                try:
+                    query = to_fts_query(raw)
+                    sql = ("SELECT f.slice_id,bm25(slices_fts),m.link_weight,m.read_count "
+                           "FROM slices_fts f JOIN slice_meta m ON m.slice_id=f.slice_id "
+                           "WHERE slices_fts MATCH ? AND m.active=1")
+                    params: list[object] = [query]
+                    if project:
+                        sql += " AND m.project=?"; params.append(project)
+                    raw_rows = [] if not query else fallback_conn.execute(sql, params).fetchall()
+                    def score(row: tuple) -> float:
+                        if boost_mode == "unboosted":
+                            return row[1]
+                        return row[1] - 0.1 * (row[2] or 0) - usage_ledger.usage_boost(row[3] or 0) - float((boosts or {}).get(row[0], 0.0))
+                    raw_rows.sort(key=lambda row: (score(row), row[1], row[0]))
+                    original = [{"slice_id": row[0], "rank": rank, "bm25": row[1], "adjusted_score": score(row)}
+                                for rank, row in enumerate(raw_rows[:12], 1)]
+                finally:
+                    fallback_conn.close()
+                return {"revision": revision, "degradation_reason": reason, "fallback": "A-prime",
+                        "original": original, "derived": [], "candidates": original}
+            elif owns_conn:
                 rows = search(memory_root, raw, project=project, limit=12, include_decayed=False)
             else:
                 match = to_fts_query(raw)
-                rows = [] if not match else [{"slice_id": row[0], "score": row[1]} for row in memory_root.execute(
-                    "SELECT f.slice_id,bm25(slices_fts) FROM slices_fts f JOIN slice_meta m ON m.slice_id=f.slice_id "
-                    "WHERE slices_fts MATCH ? AND m.active=1 AND m.project=? ORDER BY bm25(slices_fts) LIMIT 12",
-                    (match, project)).fetchall()]
+                sql = ("SELECT f.slice_id,bm25(slices_fts) FROM slices_fts f JOIN slice_meta m ON m.slice_id=f.slice_id "
+                       "WHERE slices_fts MATCH ? AND m.active=1")
+                params: list[object] = [match]
+                if project:
+                    sql += " AND m.project=?"; params.append(project)
+                sql += " ORDER BY bm25(slices_fts) LIMIT 12"
+                rows = [] if not match else [{"slice_id": row[0], "score": row[1]} for row in memory_root.execute(sql, params).fetchall()]
         except SearchIndexError:
             rows = []
-        original = [{"slice_id": row["slice_id"], "bm25": row["score"]} for row in rows]
+        original = [{"slice_id": row["slice_id"], "rank": rank, "bm25": row["score"],
+                     "adjusted_score": row["score"]} for rank, row in enumerate(rows, 1)]
         return {"revision": revision, "degradation_reason": reason, "fallback": "A-prime",
                 "original": original, "derived": [], "candidates": original}
     if revision != CJK_REVISION:
