@@ -52,6 +52,8 @@ def main() -> int:
         except Exception as exc:
             log_warn(root, TOOL, f"bounded delivery failed closed: {exc}")
             return 0
+        if result.reason:
+            log_warn(root, TOOL, f"bounded delivery unavailable: {result.reason}")
         if result.status in ("emitted", "unknown"):
             return 0
         if result.status == "not_emitted":

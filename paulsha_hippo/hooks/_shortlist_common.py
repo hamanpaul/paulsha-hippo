@@ -765,9 +765,10 @@ def emit_shortlist(root: Path, tool: str, session_id: str, cwd: str | None,
         if fd == 1:
             import sys
             buffer = getattr(sys.stdout, "buffer", None)
-            raw = getattr(buffer, "raw", None)
+            raw = getattr(buffer, "raw", buffer)
+            fileno = getattr(raw, "fileno", None)
             if (buffer is None or getattr(buffer, "closed", True)
-                    or raw is None or raw.fileno() != fd):
+                    or not callable(fileno) or fileno() != fd):
                 return DeliveryResult("empty", reason="stdout buffer ownership is not verifiable")
         data.update(encode=encode, wire_limit=wire_limit)
         build_shortlist_and_record(root, tool, session_id, cwd, prompt, _delivery=data)

@@ -88,6 +88,28 @@ def test_invalid_fd_probe_fails_closed_before_reservation(tmp_path, monkeypatch)
     assert not list((tmp_path / "runtime/wakeup/delivery").glob("*.json"))
 
 
+def test_unbuffered_stdout_fileio_is_accepted(tmp_path, monkeypatch):
+    """python -u exposes FileIO directly as stdout.buffer (without .raw)."""
+    _enable(monkeypatch); _seed(tmp_path)
+    import io
+    real_stdout = __import__("sys").stdout
+    # Model the exact -u wrapper shape while fd 1 is a genuine pipe.
+    rfd, wfd = os.pipe()
+    saved_stdout_fd = os.dup(1)
+    try:
+        os.dup2(wfd, 1)
+        monkeypatch.setattr("sys.stdout", type("Stdout", (), {"buffer": io.FileIO(1, "wb", closefd=False)})())
+        result = SC.emit_shortlist(tmp_path, "claude-code", "sid-unbuffered", "/x",
+            "SerialWrap UART", encode=lambda _: b"wire\n", fd=1,
+            writer=lambda data: len(data))
+        assert result.status == "emitted"
+    finally:
+        monkeypatch.setattr("sys.stdout", real_stdout)
+        os.dup2(saved_stdout_fd, 1)
+        os.close(saved_stdout_fd)
+        os.close(rfd); os.close(wfd)
+
+
 def test_unknown_suppresses_across_flag_off(tmp_path, monkeypatch):
     _enable(monkeypatch)
     _seed(tmp_path)
