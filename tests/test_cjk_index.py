@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 from pathlib import Path
+import sqlite3
 
 from paulsha_hippo.moc import search
+from paulsha_hippo import cjk_terms
 
 
 def _note(root: Path, sid: str, project: str, text: str) -> None:
@@ -55,3 +57,28 @@ def test_cjk_run_boundaries_do_not_form_phrases(tmp_path):
     result = search.search_experiment(tmp_path, "序列埠", project="p")
     assert result["candidates"] == []
     assert result["degradation_reason"] is None
+
+
+def test_encoder_and_query_use_canonical_compiler_and_stopwords():
+    assert search._cjk_terms("漢字 A 測試") == cjk_terms.document_terms("漢字 A 測試")
+    query, reason = search._cjk_query("怎麼")
+    assert (query, reason) == ("", None)
+    phrase, reason = search._cjk_query("序列埠")
+    assert reason is None and phrase == '"h5e8f5217 h521757e0"'
+
+
+def test_corrupt_index_degrades_and_active_filter_is_applied(tmp_path):
+    _note(tmp_path, "active", "p", "序列埠 UART")
+    _note(tmp_path, "inactive", "p", "序列埠 UART")
+    search.build_index(tmp_path, {})
+    search.build_cjk_snapshot(tmp_path)
+    db = search.cjk_snapshot_path(tmp_path)
+    with sqlite3.connect(db) as conn:
+        conn.execute("UPDATE slice_meta SET active=0 WHERE slice_id='inactive'")
+    result = search.search_experiment(tmp_path, "序列埠", project="p")
+    assert {row["slice_id"] for row in result["candidates"]} == {"active"}
+    with sqlite3.connect(db) as conn:
+        conn.execute("DROP TABLE cjk_meta")
+    degraded = search.search_experiment(tmp_path, "序列埠", project="p")
+    assert degraded["degradation_reason"].startswith("derived_index_invalid:")
+    assert degraded["fallback"] == "A-prime"

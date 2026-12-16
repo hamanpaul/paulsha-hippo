@@ -9,7 +9,6 @@ import secrets
 import sqlite3
 import shutil
 import hashlib
-import re
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -24,6 +23,7 @@ from ..ledger import retrieval_set
 from ..ledger import usage as usage_ledger
 from ..noise import classify_noise, pool_exclude_reason
 from ..retrieval import to_fts_query
+from .. import cjk_terms
 from . import frontmatter_io as fio
 
 INDEX_WRITE_BATCH_SIZE = 100
@@ -32,39 +32,19 @@ LOGGER = logging.getLogger("paulsha_hippo.moc.search")
 # 跨批次契約 #6：build_index() 回傳 dict 的六個 coverage 鍵。
 COVERAGE_KEYS = ("scanned", "invalid_frontmatter", "pool_excluded",
                  "noise_excluded", "eligible", "indexed")
-CJK_REVISION = "cjk-bigram-v1"
+CJK_REVISION = cjk_terms.REVISION
 CJK_SNAPSHOT_NAME = "retrieval.cjk-experiment.db"
-_CJK_RUN = re.compile(r"[一-鿿]+")
 
 
 def _cjk_terms(text: str) -> list[str]:
-    """Ordered, repeated bigrams; delimiters prevent crossing CJK run boundaries."""
-    tokens: list[str] = []
-    for run in _CJK_RUN.findall(text):
-        if tokens:
-            tokens.append("boundaryx")
-        tokens.extend("h" + hashlib.sha256(pair.encode("utf-8")).hexdigest()[:8]
-                      for pair in (run[i:i + 2] for i in range(len(run) - 1)))
-    return tokens
+    """Compatibility wrapper for the canonical cjk-bigram-v1 document encoder."""
+    return cjk_terms.document_terms(text)
 
 
 def _cjk_query(raw: str) -> tuple[str, str | None]:
-    phrases: list[str] = []
-    chars = 0
-    for run in _CJK_RUN.findall(raw):
-        chars += len(run)
-        if len(run) == 1:
-            continue
-        windows = [run[i:i + 3] for i in range(len(run) - 2)] if len(run) > 4 else [run]
-        for window in windows:
-            phrase = " ".join('"' + term + '"' for term in _cjk_terms(window))
-            if phrase not in phrases:
-                phrases.append(phrase)
-    if chars > 256:
-        return "", "query_character_limit"
-    if len(phrases) > 64:
-        return "", "query_phrase_limit"
-    return " OR ".join(f"({p})" for p in phrases), None
+    compiled = cjk_terms.compile_query(cjk_terms.raw_query(raw))
+    reasons = {"char_limit": "query_character_limit", "phrase_limit": "query_phrase_limit"}
+    return compiled.phrase_match, reasons.get(compiled.fallback_reason)
 
 
 def cjk_snapshot_path(memory_root: Path) -> Path:
@@ -72,7 +52,7 @@ def cjk_snapshot_path(memory_root: Path) -> Path:
 
 
 def build_cjk_snapshot(memory_root: Path) -> dict[str, object]:
-    """Create an opt-in derived snapshot; canonical retrieval.db is read-only."""
+    """Create an opt-in derived snapshot under the shared index writer lock."""
     source = index_path(memory_root)
     target = cjk_snapshot_path(memory_root)
     if not source.exists():
@@ -80,21 +60,26 @@ def build_cjk_snapshot(memory_root: Path) -> dict[str, object]:
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = _unique_tmp(target)
     try:
+      with _index_write_lock(memory_root):
         shutil.copyfile(source, tmp)
         conn = sqlite3.connect(tmp)
         try:
             conn.execute("CREATE VIRTUAL TABLE cjk_fts USING fts5(slice_id UNINDEXED, terms)")
             rows = conn.execute("SELECT slice_id,title,tags,body FROM slices_fts ORDER BY rowid").fetchall()
+            expected = conn.execute("SELECT slice_id FROM slice_meta ORDER BY slice_id").fetchall()
+            actual = sorted((row[0],) for row in rows)
+            if actual != expected:
+                raise SearchIndexError("CJK snapshot source rows do not match slice metadata")
             for sid, title, tags, body in rows:
-                # Separate fields and runs with a token that can never be queried.
                 text = "\n".join((title or "", tags or "", body or ""))
-                conn.execute("INSERT INTO cjk_fts VALUES (?,?)", (sid, " ".join(_cjk_terms(text))))
+                conn.execute("INSERT INTO cjk_fts VALUES (?,?)", (sid, " ".join(cjk_terms.document_terms(text))))
             conn.execute("CREATE TABLE cjk_meta (revision TEXT, coverage INTEGER, compiler_sha256 TEXT)")
-            compiler_hash = hashlib.sha256((_cjk_terms.__code__.co_code + _cjk_query.__code__.co_code)).hexdigest()
+            compiler_hash = hashlib.sha256((cjk_terms.document_terms.__code__.co_code + cjk_terms.compile_query.__code__.co_code)).hexdigest()
             conn.execute("INSERT INTO cjk_meta VALUES (?,?,?)", (CJK_REVISION, len(rows), compiler_hash))
             conn.commit()
-            if conn.execute("SELECT COUNT(*) FROM cjk_fts").fetchone()[0] != len(rows):
-                raise SearchIndexError("CJK snapshot coverage mismatch")
+            indexed = conn.execute("SELECT slice_id FROM cjk_fts ORDER BY slice_id").fetchall()
+            if indexed != expected:
+                raise SearchIndexError("CJK snapshot row coverage mismatch")
         finally:
             conn.close()
         os.replace(tmp, target)
@@ -124,8 +109,10 @@ def search_experiment(memory_root: Path, raw: str, *, project: str | None,
         return fallback("revision_mismatch")
     if not path.exists():
         return fallback("snapshot_missing")
-    legacy_q = to_fts_query(raw)
-    cjk_q, degradation = _cjk_query(raw)
+    compiled = cjk_terms.compile_query(cjk_terms.raw_query(raw))
+    legacy_q = compiled.original_match
+    cjk_q = compiled.phrase_match
+    degradation = {"char_limit": "query_character_limit", "phrase_limit": "query_phrase_limit"}.get(compiled.fallback_reason)
     if degradation:
         return fallback(degradation)
     conn = sqlite3.connect(path)
