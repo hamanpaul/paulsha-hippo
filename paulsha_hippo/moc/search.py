@@ -130,6 +130,8 @@ def search_experiment(memory_root: Path | sqlite3.Connection, raw: str, *, proje
     try:
         meta = conn.execute("SELECT revision,coverage,compiler_sha256 FROM cjk_meta").fetchone()
         total = conn.execute("SELECT COUNT(*) FROM cjk_fts").fetchone()[0]
+        indexed_ids = conn.execute("SELECT slice_id FROM cjk_fts ORDER BY slice_id").fetchall()
+        eligible_ids = conn.execute("SELECT slice_id FROM slice_meta ORDER BY slice_id").fetchall()
         compiler_hash = hashlib.sha256(cjk_terms.document_terms.__code__.co_code + cjk_terms.compile_query.__code__.co_code).hexdigest()
         if meta is None:
             degradation = "metadata_missing"
@@ -137,6 +139,8 @@ def search_experiment(memory_root: Path | sqlite3.Connection, raw: str, *, proje
             degradation = "revision_mismatch"
         elif meta[1] != total:
             degradation = "coverage_mismatch"
+        elif indexed_ids != eligible_ids:
+            degradation = "row_mismatch"
         elif meta[2] != compiler_hash:
             degradation = "compiler_mismatch"
         if degradation:
@@ -346,6 +350,7 @@ def build_index(
     *,
     usage_now: "datetime | None" = None,
     usage_window_days: int = usage_ledger.USAGE_BOOST_WINDOW_DAYS,
+    cjk_experiment: bool = False,
 ) -> dict[str, object]:
     """建 retrieval index（temp DB + atomic replace）並回傳 coverage 報表。
 
@@ -386,6 +391,7 @@ def build_index(
             doc_corpus,
             usage_now=effective_usage_now,
             usage_window_days=usage_window_days,
+            cjk_experiment=cjk_experiment,
         )
 
 
@@ -396,8 +402,9 @@ def _build_index_locked(
     *,
     usage_now: datetime,
     usage_window_days: int,
+    cjk_experiment: bool = False,
 ) -> dict[str, object]:
-    path = index_path(memory_root)
+    path = cjk_snapshot_path(memory_root) if cjk_experiment else index_path(memory_root)
     path.parent.mkdir(parents=True, exist_ok=True)
     # 持鎖中無其他活 writer：目錄裡任何 *.tmp 都是 crash 殘留的半成品
     # （含舊版固定名 retrieval.db.tmp），可安全清掉。
@@ -433,6 +440,8 @@ def _build_index_locked(
         conn.execute("CREATE TABLE slice_meta (slice_id TEXT PRIMARY KEY, project TEXT, "
                      "captured_at TEXT, active INTEGER, link_weight INTEGER, path TEXT, "
                      "read_count INTEGER NOT NULL DEFAULT 0, last_read_at TEXT)")
+        if cjk_experiment:
+            conn.execute("CREATE VIRTUAL TABLE cjk_fts USING fts5(slice_id UNINDEXED, terms)")
         knowledge = memory_root / "knowledge"
         events = lifecycle.read_events(memory_root)
         # v5 requirement #2/#9: read_count/last_read_at per slice, fed from the
@@ -467,6 +476,12 @@ def _build_index_locked(
                     for sid, project, _title, _tags, _body, captured_at, fpath in rows
                 ],
             )
+            if cjk_experiment:
+                conn.executemany(
+                    "INSERT INTO cjk_fts VALUES (?,?)",
+                    [(sid, " ".join(cjk_terms.document_terms("\n".join((title, tags, body)))))
+                     for sid, _project, title, tags, body, _captured_at, _path in rows],
+                )
 
         def project_corpus(project: str) -> object:
             cached = corpus_by_project.get(project)
@@ -579,6 +594,14 @@ def _build_index_locked(
             )
             LOGGER.warning(warning)
             warnings.append(warning)
+        if cjk_experiment:
+            compiler_hash = hashlib.sha256(cjk_terms.document_terms.__code__.co_code + cjk_terms.compile_query.__code__.co_code).hexdigest()
+            conn.execute("CREATE TABLE cjk_meta (revision TEXT, coverage INTEGER, compiler_sha256 TEXT)")
+            conn.execute("INSERT INTO cjk_meta VALUES (?,?,?)", (CJK_REVISION, coverage["eligible"], compiler_hash))
+            source_ids = conn.execute("SELECT slice_id FROM slice_meta ORDER BY slice_id").fetchall()
+            cjk_ids = conn.execute("SELECT slice_id FROM cjk_fts ORDER BY slice_id").fetchall()
+            if source_ids != cjk_ids:
+                raise SearchIndexError("CJK indexed rows do not match eligible slice metadata")
         conn.commit()
         # indexed 從 DB 讀回而非回抄迴圈計數——報表對 DB 的最小自檢
         coverage["indexed"] = conn.execute(
@@ -598,6 +621,8 @@ def _build_index_locked(
         raise
     conn.close()
     os.replace(tmp_path, path)  # atomic：索引＋coverage 一次發布，讀者永遠看到完整成對
+    if cjk_experiment:
+        return {**coverage, "path": str(path), "revision": CJK_REVISION}
     try:
         _write_coverage(memory_root, coverage)  # 派生 JSON；權威版已隨 DB 發布
     except OSError as exc:

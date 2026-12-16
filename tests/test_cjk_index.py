@@ -98,3 +98,13 @@ def test_connection_api_has_ranked_routes_and_boost_modes(tmp_path):
         assert plain["original"][0]["slice_id"] == "one"
     finally:
         conn.close()
+
+
+def test_opt_in_index_builder_publishes_isolated_snapshot_from_markdown(tmp_path):
+    _note(tmp_path, "isolated", "p", "韌體更新失敗時先檢查序列埠 UART")
+    built = search.build_index(tmp_path, {}, cjk_experiment=True)
+    assert built["revision"] == "cjk-bigram-v1"
+    assert search.cjk_snapshot_path(tmp_path).exists()
+    assert not search.index_path(tmp_path).exists()
+    result = search.search_experiment(tmp_path, "序列埠", project="p")
+    assert result["candidates"][0]["slice_id"] == "isolated"
