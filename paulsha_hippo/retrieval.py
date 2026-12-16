@@ -364,6 +364,34 @@ def first_informative_line(cleaned_body: str, title: str = "") -> str:
     return ""
 
 
+def _strip_echoed_title_lines(cleaned_body: str, title: str) -> str:
+    """移除與標題重複的標題／首行（與 _parse_body_for_assessment 保持一致）。"""
+    tkey = _norm_title_key(title)
+    if not tkey:
+        return cleaned_body
+    kept: list[str] = []
+    in_fence = False
+    fence_marker = ""
+    for raw_line in cleaned_body.splitlines():
+        stripped = raw_line.strip()
+        if in_fence:
+            kept.append(raw_line)
+            if fence_marker and stripped.startswith(fence_marker):
+                in_fence = False
+                fence_marker = ""
+            continue
+        if stripped.startswith("```") or stripped.startswith("~~~"):
+            kept.append(raw_line)
+            in_fence = True
+            fence_marker = stripped[:3]
+            continue
+        no_heading = stripped.lstrip("# ").strip()
+        if no_heading and _norm_title_key(no_heading) == tkey:
+            continue
+        kept.append(raw_line)
+    return "\n".join(kept)
+
+
 def _parse_body_for_assessment(
     title: str,
     body: str,
@@ -465,11 +493,13 @@ def assess_candidate_content(
     else:
         raw_body = str(row.get("summary") or "")
 
+    cleaned_body = _strip_frontmatter(raw_body)
     parsed_sections, informative_lines, has_opaque = _parse_body_for_assessment(title, raw_body)
     sections = explicit_sections if has_explicit_sections else parsed_sections
+    source_body = _strip_echoed_title_lines(cleaned_body, title)
     full_source = "\n".join(
         part for part in (
-            _strip_frontmatter(raw_body),
+            source_body,
             " ".join(explicit_sections["conditions"]),
             " ".join(explicit_sections["action"]),
             " ".join(explicit_sections["counterexample"]),
@@ -484,12 +514,22 @@ def assess_candidate_content(
             return title, GUIDANCE_FALLBACK_TEXT, "downgraded:unclear_structure"
         first_line = str(row.get("summary") or "").strip()
         if not first_line:
-            first_line = first_informative_line(_strip_frontmatter(raw_body), title)
+            first_line = first_informative_line(cleaned_body, title)
         if not first_line or not informative_lines:
             return title, GUIDANCE_FALLBACK_TEXT, "downgraded:unclear_structure"
         if not _negations_preserved(full_source, first_line):
             return title, GUIDANCE_FALLBACK_TEXT, "downgraded:negation_unpreserved"
         norm_first = _normalize_ws(first_line)
+        lead_line = _normalize_ws(informative_lines[0])
+        if len(informative_lines) > 1 and (
+            _NEGATION_RE.search(norm_first)
+            or _COUNTEREXAMPLE_FRAMING_RE.search(norm_first)
+            or norm_first.endswith((":", "："))
+            or _NEGATION_RE.search(lead_line)
+            or _COUNTEREXAMPLE_FRAMING_RE.search(lead_line)
+            or lead_line.endswith((":", "："))
+        ):
+            return title, GUIDANCE_FALLBACK_TEXT, "downgraded:incomplete_restrictions"
         for restriction in (*sections.get("conditions", ()), *sections.get("counterexample", ())):
             norm_restriction = _normalize_ws(restriction)
             if norm_restriction and norm_restriction not in norm_first:
@@ -661,8 +701,15 @@ def pack_shortlist_detailed(
             drop_reasons[uk] = "missing_locator"
             row_statuses[uk] = "dropped:missing_locator"
             continue
-        bound = row.get("allowed_root") if row.get("allowed_root") is not None else allowed_root
-        if not is_safe_locator(locator_raw, allowed_root=bound):
+        row_bound = row.get("allowed_root")
+        caller_ok = is_safe_locator(locator_raw, allowed_root=allowed_root)
+        row_ok = True
+        if row_bound is not None:
+            if not isinstance(row_bound, (str, Path)) or not str(row_bound):
+                row_ok = False
+            else:
+                row_ok = is_safe_locator(locator_raw, allowed_root=row_bound)
+        if not (caller_ok and row_ok):
             drop_reasons[uk] = "path_out_of_bounds"
             row_statuses[uk] = "dropped:path_out_of_bounds"
             continue

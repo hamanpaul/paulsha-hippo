@@ -258,7 +258,7 @@ def test_pack_shortlist_safety_and_redaction_failures(tmp_path):
         },
     ]
 
-    pol = policy.load_policy()
+    pol = policy.load_default_policy()
     res = pack_shortlist(
         rows,
         header="> H",
@@ -423,7 +423,7 @@ def test_offline_control_group_fixture_and_hashes():
         shortlist_header,
     )
 
-    pol = policy.load_policy()
+    pol = policy.load_default_policy()
     root = "/synthetic/hippo-memory"
     session_id = "00000000-0000-0000-0000-000000000182"
     show_cmd = (
@@ -814,3 +814,186 @@ def test_required_fields_intact_checks_structural_positions(tmp_path):
     )
     assert res_bad_loc.accepted_ids == ()
     assert res_bad_loc.drop_reasons == {"sl-struct01": "redaction_corrupted_required_fields"}
+
+
+def test_row_allowed_root_cannot_relax_caller_allowed_root(tmp_path):
+    from paulsha_hippo.retrieval import encode_claude_envelope, pack_shortlist
+
+    caller_root = tmp_path / "knowledge"
+    proj_root = caller_root / "proj"
+    other_root = caller_root / "other"
+    proj_root.mkdir(parents=True)
+    other_root.mkdir(parents=True)
+
+    rows = [
+        {
+            "slice_id": "sl-relax01",
+            "title": "RelaxAttempt",
+            "path": "/etc/passwd",
+            "allowed_root": "/",
+            "body": "ok",
+        },
+        {
+            "slice_id": "sl-emptybound01",
+            "title": "EmptyRowBound",
+            "path": str(proj_root / "a.md"),
+            "allowed_root": "",
+            "body": "ok",
+        },
+        {
+            "slice_id": "sl-tight01",
+            "title": "TighterRowBound",
+            "path": str(other_root / "b.md"),
+            "allowed_root": str(proj_root),
+            "body": "ok",
+        },
+        {
+            "slice_id": "sl-bothok01",
+            "title": "BothBoundsPass",
+            "path": str(proj_root / "ok.md"),
+            "allowed_root": str(caller_root),
+            "body": "單行安全內容",
+        },
+    ]
+    res = pack_shortlist(
+        rows,
+        header="> H",
+        hint="> A",
+        redact=lambda s: s,
+        encode=encode_claude_envelope,
+        wire_limit=4096,
+        allowed_root=caller_root,
+    )
+    assert res.accepted_ids == ("sl-bothok01",)
+    assert res.drop_reasons == {
+        "sl-relax01": "path_out_of_bounds",
+        "sl-emptybound01": "path_out_of_bounds",
+        "sl-tight01": "path_out_of_bounds",
+    }
+
+
+def test_baseline_multiline_negation_or_colon_lead_downgraded():
+    from paulsha_hippo.retrieval import (
+        GUIDANCE_FALLBACK_TEXT,
+        assess_candidate_content,
+        encode_claude_envelope,
+        pack_shortlist_detailed,
+    )
+
+    multiline_cases = [
+        {
+            "slice_id": "sl-ml01",
+            "title": "CJKNegationLead",
+            "path": "/synthetic/memory/knowledge/proj/ml1.md",
+            "body": "不可用於以下環境：\n- 量產機\n- revB 硬體",
+        },
+        {
+            "slice_id": "sl-ml02",
+            "title": "EngNegationColonLead",
+            "path": "/synthetic/memory/knowledge/proj/ml2.md",
+            "body": "Do not run on:\n- staging\n- production",
+        },
+        {
+            "slice_id": "sl-ml03",
+            "title": "EngNegationNoColonLead",
+            "path": "/synthetic/memory/knowledge/proj/ml3.md",
+            "body": "Do not run on\n- staging\n- production",
+        },
+        {
+            "slice_id": "sl-ml04",
+            "title": "ColonListLead",
+            "path": "/synthetic/memory/knowledge/proj/ml4.md",
+            "body": "必須先檢查下列項目：\n- 狀態 A\n- 狀態 B",
+        },
+    ]
+    for row in multiline_cases:
+        _, summary, reason = assess_candidate_content(row, presentation="baseline")
+        assert summary == GUIDANCE_FALLBACK_TEXT, f"{row['title']} should downgrade"
+        assert reason is not None and reason.startswith("downgraded:")
+
+    packed = pack_shortlist_detailed(
+        multiline_cases[:3],
+        header="> H",
+        hint="> A",
+        redact=lambda s: s,
+        encode=encode_claude_envelope,
+        wire_limit=4096,
+        presentation="baseline",
+    )
+    assert packed.accepted_ids == ("sl-ml01", "sl-ml02", "sl-ml03")
+    for sid in ("sl-ml01", "sl-ml02", "sl-ml03"):
+        assert packed.row_statuses[sid] == "downgraded:incomplete_restrictions"
+    decoded = packed.wire_bytes.decode("utf-8")
+    assert decoded.count(GUIDANCE_FALLBACK_TEXT) == 3
+
+    # 單行否定（無後續項目）在 baseline 仍完整保留
+    _, single_sum, single_reason = assess_candidate_content(
+        {"title": "SingleNeg", "body": "不可直接於量產機重啟"},
+        presentation="baseline",
+    )
+    assert single_reason is None
+    assert single_sum == "不可直接於量產機重啟"
+
+
+def test_echoed_title_with_negation_not_falsely_downgraded():
+    from paulsha_hippo.retrieval import (
+        assess_candidate_content,
+        encode_claude_envelope,
+        pack_shortlist_detailed,
+    )
+
+    eng_row = {
+        "slice_id": "sl-echotitle01",
+        "title": "Do Not Force Push",
+        "path": "/synthetic/memory/knowledge/proj/force-push.md",
+        "body": "# Do Not Force Push\nApplies when: shared branch\nAction: use --force-with-lease",
+    }
+    _, eng_sum, eng_reason = assess_candidate_content(eng_row, presentation="structured")
+    assert eng_reason is None
+    assert "適用條件: shared branch" in eng_sum
+    assert "行動: use --force-with-lease" in eng_sum
+
+    cjk_row = {
+        "slice_id": "sl-echotitle02",
+        "title": "不可直接 force push",
+        "path": "/synthetic/memory/knowledge/proj/cjk-force.md",
+        "body": "# 不可直接 force push\n適用條件: 共用分支\n行動: 使用 --force-with-lease",
+    }
+    _, cjk_sum, cjk_reason = assess_candidate_content(cjk_row, presentation="structured")
+    assert cjk_reason is None
+    assert "適用條件: 共用分支" in cjk_sum
+    assert "行動: 使用 --force-with-lease" in cjk_sum
+
+    packed = pack_shortlist_detailed(
+        [eng_row, cjk_row],
+        header="> H",
+        hint="> A",
+        redact=lambda s: s,
+        encode=encode_claude_envelope,
+        wire_limit=4096,
+        presentation="structured",
+    )
+    assert packed.accepted_ids == ("sl-echotitle01", "sl-echotitle02")
+    assert packed.row_statuses == {
+        "sl-echotitle01": "accepted",
+        "sl-echotitle02": "accepted",
+    }
+
+
+def test_offline_fixture_ignores_psc_config_override(tmp_path, monkeypatch):
+    cfg_dir = tmp_path / "psc-cfg"
+    cfg_dir.mkdir()
+    (cfg_dir / "policy.override.yaml").write_text(
+        "disable_rules:\n"
+        "  - openai_key\n"
+        "append_regex_rules:\n"
+        "  - id: custom_extra\n"
+        "    detector: regex\n"
+        "    pattern: 'UART'\n"
+        "    severity: high\n"
+        "    description: 'test override'\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("PSC_CONFIG_ROOT", str(cfg_dir))
+    test_offline_control_group_fixture_and_hashes()
+    test_pack_shortlist_safety_and_redaction_failures(tmp_path)
