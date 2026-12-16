@@ -111,9 +111,14 @@ def freeze_trial(snapshot: list[dict[str, Any]], tasks: list[dict[str, Any]],
         union: set[str] = set()
         for arm in ARMS:
             payload = arms[arm].get(tid, {})
+            attempted_delivery = [str(sid) for sid in payload.get("delivered", [])]
+            cross_project = sum(1 for sid in attempted_delivery
+                               if sid in records and records[sid].get("project") is not None
+                               and records[sid].get("project") != task.get("project"))
             candidates = list(dict.fromkeys(str(sid) for sid in payload.get("candidates", []) if str(sid) in eligible))[:12]
-            delivered = list(dict.fromkeys(str(sid) for sid in payload.get("delivered", []) if str(sid) in candidates))[:3]
-            raw_arm[arm] = {"candidates": candidates[:12], "delivered": delivered[:3]}
+            delivered = list(dict.fromkeys(sid for sid in attempted_delivery if sid in candidates))[:3]
+            raw_arm[arm] = {"candidates": candidates[:12], "delivered": delivered[:3],
+                            "cross_project_deliveries": cross_project}
             union.update(candidates)
         for sid in (independent_positives or {}).get(tid, []):
             sid = str(sid)
@@ -126,7 +131,8 @@ def freeze_trial(snapshot: list[dict[str, Any]], tasks: list[dict[str, Any]],
             blind_rows.append({"task_id": tid, "blind_id": blind})
         task_blinds[tid] = blind_ids
         per_arm = {arm: {"candidates": [blind_ids[sid] for sid in payload["candidates"] if sid in blind_ids],
-                         "delivered": [blind_ids[sid] for sid in payload["delivered"] if sid in blind_ids]}
+                         "delivered": [blind_ids[sid] for sid in payload["delivered"] if sid in blind_ids],
+                         "cross_project_deliveries": payload["cross_project_deliveries"]}
                    for arm, payload in raw_arm.items()}
         frozen_tasks.append({"task_id": tid, "solvable": bool(task.get("solvable")),
                              "language": task.get("language", "unknown"),
@@ -151,7 +157,7 @@ def score_trial(frozen: dict[str, Any], labels: dict[str, str], policy: dict[str
         raise ValueError("labels contain unknown ids or invalid verdict")
     expected = {"A": 0, "A-prime": 0, "B": 0}
     totals = {arm: {"sent": 0, "applicable": 0, "noise": 0, "hit3": 0,
-                    "known_pool": 0, "applicable_pool": 0} for arm in ARMS}
+                    "known_pool": 0, "applicable_pool": 0, "cross_project": 0} for arm in ARMS}
     tasks_out = []
     for task in frozen["tasks"]:
         all_blinds = task["blind_candidates"]
@@ -160,6 +166,7 @@ def score_trial(frozen: dict[str, Any], labels: dict[str, str], policy: dict[str
         per = {}
         for arm in ARMS:
             delivered = task["arms"][arm]["delivered"]
+            totals[arm]["cross_project"] += task["arms"][arm].get("cross_project_deliveries", 0)
             verdicts = [labels.get(blind_id) for blind_id in delivered]
             totals[arm]["sent"] += len(delivered)
             totals[arm]["applicable"] += sum(v == "applicable" for v in verdicts)
@@ -204,7 +211,9 @@ def score_trial(frozen: dict[str, Any], labels: dict[str, str], policy: dict[str
         outside_top12 += sum(labels.get(blind) == "applicable" and blind not in original_top
                              for blind in original["arms"]["B"]["delivered"])
     correct_abstain = {arm: sum(not t["solvable"] and not t["arms"][arm]["delivered_labels"] for t in tasks_out) for arm in ARMS}
+    false_sends = {arm: sum(not t["solvable"] and bool(t["arms"][arm]["delivered_labels"]) for t in tasks_out) for arm in ARMS}
     harmful = {arm: sum(v == "harmful" for t in tasks_out for v in t["arms"][arm]["delivered_labels"]) for arm in ARMS}
+    cross_project = {arm: row["cross_project"] for arm, row in totals.items()}
     all_empty = any(row["sent"] == 0 for row in totals.values())
     language_counts = {name: sum(t["solvable"] and t["language"] == name for t in tasks_out)
                        for name in ("zh", "mixed", "latin")}
@@ -218,11 +227,12 @@ def score_trial(frozen: dict[str, Any], labels: dict[str, str], policy: dict[str
                   "latin_non_regression": latin["B"] >= latin["A-prime"],
                   "noise_non_increase": (aggregate["B"]["noise_at_3"] is not None and aggregate["A-prime"]["noise_at_3"] is not None and aggregate["B"]["noise_at_3"] <= aggregate["A-prime"]["noise_at_3"]),
                   "correct_abstention_non_decrease": correct_abstain["B"] >= correct_abstain["A-prime"],
-                  "zero_harmful_delivery": harmful["B"] == 0}
+                  "zero_harmful_delivery": harmful["B"] == 0,
+                  "zero_cross_project_delivery": cross_project["B"] == 0}
     evidence_complete = evidence_complete and strata_ok
     verdict = "undetermined" if not evidence_complete or all_empty else (
         "pass" if thresholds["hit3_net_gain"] >= int(policy.get("minimum_hit_gain", 5)) and all(
-            thresholds[k] for k in ("outside_original_top12_positive_in_b_top3", "latin_non_regression", "noise_non_increase", "correct_abstention_non_decrease", "zero_harmful_delivery")) else "fail")
+            thresholds[k] for k in ("outside_original_top12_positive_in_b_top3", "latin_non_regression", "noise_non_increase", "correct_abstention_non_decrease", "zero_harmful_delivery", "zero_cross_project_delivery")) else "fail")
     for row in tasks_out:
         row["outcome"] = ("tie" if row["arms"]["B"]["hit3"] == row["arms"]["A-prime"]["hit3"]
                           else "win" if row["arms"]["B"]["hit3"] else "loss")
@@ -234,4 +244,5 @@ def score_trial(frozen: dict[str, Any], labels: dict[str, str], policy: dict[str
                          "language_solvable": language_counts, "generic_overlap_unsolvable": generic_unsolvable,
                          "required_solvable": min_solvable, "required_unsolvable": min_unsolvable,
                          "strata_complete": strata_ok, "correct_abstention": correct_abstain,
-                         "harmful_deliveries": harmful}}
+                         "false_sends": false_sends, "harmful_deliveries": harmful,
+                         "cross_project_deliveries": cross_project}}

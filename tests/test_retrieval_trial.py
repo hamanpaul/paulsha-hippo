@@ -112,3 +112,16 @@ def test_cost_table_is_separate_and_real_pack_clips_to_accepted_rows(tmp_path):
     costs = cost_table(123, 1.25, [0.4, 0.1, 0.3, 0.2])
     assert costs == {"index_bytes": 123, "build_seconds": 1.25, "query_count": 4,
                      "p50_seconds": 0.2, "p95_seconds": 0.3}
+
+
+def test_cross_project_delivery_is_counted_as_a_safety_gate():
+    snapshot, tasks, arms = _fixture(1)
+    snapshot.append({"slice_id": "foreign", "authorized": True, "active": True,
+                     "captured_at": "2026-01-01T00:00:00Z", "project": "other", "source_id": "src-x"})
+    arms["B"]["t"]["candidates"] = ["foreign"]
+    arms["B"]["t"]["delivered"] = ["foreign"]
+    frozen = freeze_trial(snapshot, tasks, arms)
+    report = score_trial(frozen, {row["blind_id"]: "applicable" for row in frozen["blind_table"]},
+                         {"required_solvable": 1, "required_unsolvable": 0})
+    assert report["evidence"]["cross_project_deliveries"]["B"] == 1
+    assert not report["thresholds"]["zero_cross_project_delivery"]
