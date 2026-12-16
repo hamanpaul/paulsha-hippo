@@ -7,6 +7,9 @@ import logging
 import os
 import secrets
 import sqlite3
+import shutil
+import hashlib
+import re
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -29,6 +32,137 @@ LOGGER = logging.getLogger("paulsha_hippo.moc.search")
 # 跨批次契約 #6：build_index() 回傳 dict 的六個 coverage 鍵。
 COVERAGE_KEYS = ("scanned", "invalid_frontmatter", "pool_excluded",
                  "noise_excluded", "eligible", "indexed")
+CJK_REVISION = "cjk-bigram-v1"
+CJK_SNAPSHOT_NAME = "retrieval.cjk-experiment.db"
+_CJK_RUN = re.compile(r"[一-鿿]+")
+
+
+def _cjk_terms(text: str) -> list[str]:
+    """Ordered, repeated bigrams; delimiters prevent crossing CJK run boundaries."""
+    return ["h" + hashlib.sha256(pair.encode("utf-8")).hexdigest()[:8]
+            for run in _CJK_RUN.findall(text) for pair in (run[i:i + 2] for i in range(len(run) - 1))]
+
+
+def _cjk_query(raw: str) -> tuple[str, str | None]:
+    phrases: list[str] = []
+    chars = 0
+    for run in _CJK_RUN.findall(raw):
+        chars += len(run)
+        if len(run) == 1:
+            continue
+        windows = [run[i:i + 3] for i in range(len(run) - 2)] if len(run) > 4 else [run]
+        for window in windows:
+            phrase = " ".join('"' + term + '"' for term in _cjk_terms(window))
+            if phrase not in phrases:
+                phrases.append(phrase)
+    if chars > 256:
+        return "", "query_character_limit"
+    if len(phrases) > 64:
+        return "", "query_phrase_limit"
+    return " OR ".join(f"({p})" for p in phrases), None
+
+
+def cjk_snapshot_path(memory_root: Path) -> Path:
+    return memory_root / "runtime" / "indexes" / CJK_SNAPSHOT_NAME
+
+
+def build_cjk_snapshot(memory_root: Path) -> dict[str, object]:
+    """Create an opt-in derived snapshot; canonical retrieval.db is read-only."""
+    source = index_path(memory_root)
+    target = cjk_snapshot_path(memory_root)
+    if not source.exists():
+        raise SearchIndexError("search index not built")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = _unique_tmp(target)
+    try:
+        shutil.copyfile(source, tmp)
+        conn = sqlite3.connect(tmp)
+        try:
+            conn.execute("CREATE VIRTUAL TABLE cjk_fts USING fts5(slice_id UNINDEXED, terms)")
+            rows = conn.execute("SELECT slice_id,title,tags,body FROM slices_fts ORDER BY rowid").fetchall()
+            for sid, title, tags, body in rows:
+                # Separate fields and runs with a token that can never be queried.
+                text = "\n".join((title or "", tags or "", body or ""))
+                conn.execute("INSERT INTO cjk_fts VALUES (?,?)", (sid, " ".join(_cjk_terms(text))))
+            conn.execute("CREATE TABLE cjk_meta (revision TEXT, coverage INTEGER, compiler_sha256 TEXT)")
+            compiler_hash = hashlib.sha256((_cjk_terms.__code__.co_code + _cjk_query.__code__.co_code)).hexdigest()
+            conn.execute("INSERT INTO cjk_meta VALUES (?,?,?)", (CJK_REVISION, len(rows), compiler_hash))
+            conn.commit()
+            if conn.execute("SELECT COUNT(*) FROM cjk_fts").fetchone()[0] != len(rows):
+                raise SearchIndexError("CJK snapshot coverage mismatch")
+        finally:
+            conn.close()
+        os.replace(tmp, target)
+    except BaseException:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
+    return {"path": str(target), "revision": CJK_REVISION, "coverage": len(rows)}
+
+
+def search_experiment(memory_root: Path, raw: str, *, project: str | None,
+                      revision: str = CJK_REVISION,
+                      boosts: dict[str, float] | None = None) -> dict[str, object]:
+    """Offline-only dual-route ranking. Fused scores are never exposed as BM25."""
+    path = cjk_snapshot_path(memory_root)
+    if revision != CJK_REVISION:
+        return {"revision": revision, "degradation_reason": "revision_mismatch", "candidates": []}
+    if not path.exists():
+        raise SearchIndexError("CJK snapshot missing; A-prime fallback required")
+    legacy_q = to_fts_query(raw)
+    cjk_q, degradation = _cjk_query(raw)
+    conn = sqlite3.connect(path)
+    try:
+        meta = conn.execute("SELECT revision,coverage FROM cjk_meta").fetchone()
+        total = conn.execute("SELECT COUNT(*) FROM cjk_fts").fetchone()[0]
+        if meta[0] != revision:
+            degradation = "revision_mismatch"
+        elif meta[1] != total:
+            degradation = "coverage_mismatch"
+        if degradation:
+            return {"revision": revision, "degradation_reason": degradation, "candidates": []}
+        def route(table: str, query: str) -> list[dict[str, object]]:
+            if not query:
+                return []
+            sql = (f"SELECT f.slice_id,bm25({table}),m.link_weight,m.read_count FROM {table} f "
+                   "JOIN slice_meta m ON m.slice_id=f.slice_id WHERE " + table + " MATCH ?")
+            params: list[object] = [query]
+            if project:
+                sql += " AND m.project=?"; params.append(project)
+            sql += " AND m.active=1"
+            rows = conn.execute(sql, params).fetchall()
+            rows.sort(key=lambda row: (row[1] - (float((boosts or {}).get(row[0], 0.0))), row[0]))
+            return [{"slice_id": row[0], "bm25": row[1],
+                     "adjusted_score": row[1] - float((boosts or {}).get(row[0], 0.0))}
+                    for row in rows[:12]]
+        original = route("slices_fts", legacy_q)
+        derived = route("cjk_fts", cjk_q)
+        if not derived:
+            return {"revision": revision, "degradation_reason": None, "original": original,
+                    "derived": [], "candidates": original}
+        positions = {}
+        for name, items in (("original", original), ("derived", derived)):
+            for rank, item in enumerate(items, 1):
+                positions.setdefault(item["slice_id"], {})[name] = (rank, item["bm25"])
+        ranked = sorted(positions, key=lambda sid: (
+            -sum(1 / (60 + v[0]) for v in positions[sid].values()),
+            positions[sid].get("original", (float("inf"),))[0],
+            positions[sid].get("derived", (float("inf"),))[0], sid))
+        candidates = [{"slice_id": sid, "fusion_score": sum(1 / (60 + v[0]) for v in positions[sid].values()),
+                      "original_rank": positions[sid].get("original", (None, None))[0],
+                      "original_bm25": positions[sid].get("original", (None, None))[1],
+                      "derived_rank": positions[sid].get("derived", (None, None))[0],
+                      "derived_bm25": positions[sid].get("derived", (None, None))[1]}
+                     for sid in ranked[:12]]
+        return {"revision": revision, "degradation_reason": None, "original": original,
+                "derived": derived, "candidates": candidates}
+    except sqlite3.DatabaseError as exc:
+        return {"revision": revision, "degradation_reason": f"derived_index_invalid:{type(exc).__name__}",
+                "candidates": []}
+    finally:
+        conn.close()
 
 
 @dataclass
