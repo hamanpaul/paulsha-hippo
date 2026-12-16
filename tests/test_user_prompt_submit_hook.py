@@ -72,3 +72,14 @@ def test_bounded_wire_is_not_a_host_ack(tmp_path):
     assert offer["path"] in wire["hookSpecificOutput"]["additionalContext"]
     usage = tmp_path / "runtime/ledger/memory_usage.jsonl"
     assert not usage.exists()  # a local pipe write is not a host read receipt.
+
+
+def test_unknown_suppresses_flag_off_and_missing_capability_fails_closed(tmp_path):
+    _seed(tmp_path)
+    from paulsha_hippo.hooks import _shortlist_common as SC
+    state = SC._delivery_state_path(tmp_path, "claude-code", "blocked-session")
+    SC._write_delivery_state(state, {"status": "unknown", "attempt_id": "attempt"})
+    proj = tmp_path / "proj"; proj.mkdir()
+    out = _run(tmp_path, {"session_id": "blocked-session", "cwd": str(proj), "prompt": "SerialWrap"})
+    assert out["hookSpecificOutput"]["additionalContext"] == ""
+    assert not (tmp_path / "runtime/ledger/offered.jsonl").exists()

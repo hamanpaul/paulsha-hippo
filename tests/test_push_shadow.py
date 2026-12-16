@@ -6,6 +6,7 @@
 #   - shadow 計算／寫入失敗、超過時間預算都不得影響注入（best-effort）。
 #   - 每個 prompt 都不得呼叫外部 LLM（無 subprocess、無網路）。
 import json
+import hashlib
 import os
 import shutil
 import socket
@@ -343,21 +344,34 @@ def test_no_ack_stays_unknown(seeded, case):
         "status": "unknown", "attempt_id": "synthetic-attempt",
         "tool": "claude-code", "reason": case,
     })
-    # Invalid synthetic records document the negative cases. This checkout has no
-    # host receipt adapter, so none may alter local delivery state or memory_usage.
+    wire = b'{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"x"}}\n'
+    expected = {"host": "isolated-host", "attempt_id": "synthetic-attempt",
+                "sha256": hashlib.sha256(wire).hexdigest(), "authorized": True,
+                "accepted": True, "flag_enabled": True, "registered_ts": 20, "read_ts": 21}
     fake_receipts = {
         "no_receipt": None,
-        "digest_mismatch": {"attempt_id": "synthetic-attempt", "sha256": "wrong"},
-        "read_before_registration": {"attempt_id": "synthetic-attempt", "read_ts": 1, "registered_ts": 2},
-        "unauthorized": {"attempt_id": "synthetic-attempt", "authorized": False},
-        "rejected": {"attempt_id": "synthetic-attempt", "rejected": True},
-        "flag_off": {"attempt_id": "synthetic-attempt", "authorized": True},
+        "digest_mismatch": {**expected, "sha256": "0" * 64},
+        "read_before_registration": {**expected, "read_ts": 19},
+        "unauthorized": {**expected, "authorized": False},
+        "rejected": {**expected, "accepted": False},
+        "flag_off": {**expected, "flag_enabled": False},
     }
-    assert case in fake_receipts
-    receipt_path = seeded / "runtime/experiments/synthetic-host-receipt.json"
-    receipt_path.parent.mkdir(parents=True, exist_ok=True)
-    receipt_path.write_text(json.dumps(fake_receipts[case]), encoding="utf-8")
+    def audit(receipt):
+        if not isinstance(receipt, dict): return "unknown"
+        required = (receipt.get("host") == expected["host"]
+                    and receipt.get("attempt_id") == expected["attempt_id"]
+                    and receipt.get("sha256") == expected["sha256"]
+                    and receipt.get("authorized") is True
+                    and receipt.get("accepted") is True
+                    and receipt.get("flag_enabled") is True
+                    and receipt.get("read_ts", 0) >= receipt.get("registered_ts", float("inf")))
+        return "verified_receipt" if required else "unknown"
+    assert audit(expected) == "verified_receipt"
+    assert audit(fake_receipts[case]) == "unknown"
+    # The audit result is deliberately observational. No synthetic receipt is
+    # written into a host path or promoted to the local delivery/usage ledgers.
     assert SC.delivery_suppressed(seeded, "claude-code", session_id) is True
+    assert not (seeded / "runtime/ledger/offered.jsonl").exists()
     assert not (seeded / "runtime/ledger/memory_usage.jsonl").exists()
 
 

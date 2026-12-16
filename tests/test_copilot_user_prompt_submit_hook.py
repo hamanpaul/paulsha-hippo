@@ -75,3 +75,14 @@ def test_bounded_wire_is_not_a_host_ack(tmp_path):
     assert offer["sl_id"] in wire["additionalContext"]
     assert offer["path"] in wire["additionalContext"]
     assert not (tmp_path / "runtime/ledger/memory_usage.jsonl").exists()
+
+
+def test_unknown_suppresses_flag_off(tmp_path):
+    _seed(tmp_path)
+    from paulsha_hippo.hooks import _shortlist_common as SC
+    state = SC._delivery_state_path(tmp_path, "copilot-cli", "blocked-session")
+    SC._write_delivery_state(state, {"status": "unknown", "attempt_id": "attempt"})
+    proj = tmp_path / "proj"; proj.mkdir()
+    out = _run(tmp_path, {"sessionId": "blocked-session", "cwd": str(proj), "prompt": "SerialWrap"})
+    assert out["additionalContext"] == ""
+    assert not (tmp_path / "runtime/ledger/offered.jsonl").exists()
