@@ -8,6 +8,8 @@ import os
 import re
 import secrets
 import shlex
+import hashlib
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
@@ -46,6 +48,93 @@ SHORTLIST_FETCH_K = 12
 # 沒在讀的 session」持續 offer 是純 context 污染。8 保留完整安全邊際（比實測讀取發生
 # 的最後一個事件序號 6 多兩個事件）。
 OFFER_STOP_AFTER_EVENTS = 8
+
+DELIVERY_VERSION = "1"
+_delivery_phase_hook: Callable[[str], None] = lambda phase: None
+
+
+class DeliveryResult(tuple):
+    """Small immutable result; status describes local emission only, never host delivery."""
+    __slots__ = ()
+    def __new__(cls, status: str, attempt_id: str = "", reason: str = ""):
+        return tuple.__new__(cls, (status, attempt_id, reason))
+    status = property(lambda self: self[0])
+    attempt_id = property(lambda self: self[1])
+    reason = property(lambda self: self[2])
+
+
+def _delivery_state_path(root: Path, tool: str, session_id: str) -> Path:
+    key = hashlib.sha256((tool + "\0" + session_id).encode("utf-8")).hexdigest()
+    return Path(root) / "runtime" / "wakeup" / "delivery" / f"{key}.json"
+
+
+def _read_delivery_state(path: Path) -> dict[str, Any] | None:
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+        return value if isinstance(value, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def delivery_suppressed(root: Path, tool: str, session_id: str) -> bool:
+    """Check pending/unknown delivery state before flag routing; corrupt state fails closed."""
+    if not session_id or session_id == "unknown":
+        return True
+    path = _delivery_state_path(root, tool, session_id)
+    with _session_lock(_offered_map_path(root, tool, session_id)):
+        state = _read_delivery_state(path)
+        if state is None:
+            return path.exists()
+        attempt_id = state.get("attempt_id")
+        if attempt_id:
+            try:
+                ledger = Path(root) / "runtime" / "ledger" / "offered.jsonl"
+                for line in ledger.read_text(encoding="utf-8").splitlines():
+                    try:
+                        event = json.loads(line)
+                    except ValueError:
+                        continue
+                    if (event.get("attempt_id") == attempt_id
+                            and event.get("session_id") == session_id
+                            and event.get("tool") == tool):
+                        pairs = [(item["sl_id"], item["path"]) for item in event.get("offered", [])
+                                 if isinstance(item, dict) and item.get("sl_id") and item.get("path")]
+                        _commit_offered_map(_offered_map_path(root, tool, session_id), pairs)
+                        path.unlink(missing_ok=True)
+                        return False
+            except OSError:
+                pass
+        if state.get("status") == "unknown":
+            return True
+        if state.get("status") == "pending" and float(state.get("deadline", 0)) <= time.time():
+            state["status"] = "unknown"
+            state["reason"] = "reservation expired without a committed ledger event"
+            _write_delivery_state(path, state)
+            return True
+        return state.get("status") == "pending"
+
+
+def _write_delivery_state(path: Path, payload: Mapping[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}-{secrets.token_hex(4)}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, ensure_ascii=False, sort_keys=True)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+        dirfd = os.open(path.parent, os.O_RDONLY)
+        try:
+            os.fsync(dirfd)
+        finally:
+            os.close(dirfd)
+    finally:
+        try:
+            tmp.unlink()
+        except FileNotFoundError:
+            pass
 
 
 def _families(root: Path) -> tuple:
@@ -198,7 +287,8 @@ def _session_lock(mpath: Path):
 
 def _append_offered_ledger(root: Path, tool: str, session_id: str, project: str,
                            offered: list[tuple[str, str]],
-                           collapsed: dict[str, list[str]] | None = None) -> None:
+                           collapsed: dict[str, list[str]] | None = None,
+                           delivery: Mapping[str, Any] | None = None) -> None:
     """Append 一筆 offered 事件到 append-only ledger 並 fsync 落盤。呼叫端持 per-session flock。
 
     ledger 是 offered 的單一真值＋crash commit point：write 後 flush＋fsync 確保硬中止
@@ -216,6 +306,9 @@ def _append_offered_ledger(root: Path, tool: str, session_id: str, project: str,
           "offered": [{"sl_id": sid, "path": p} for sid, p in offered]}
     if collapsed:
         ev["collapsed"] = collapsed
+    if delivery:
+        ev.update({k: delivery[k] for k in ("attempt_id", "version", "decision_time", "emitted_time")
+                   if k in delivery})
     with (led_dir / "offered.jsonl").open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(ev, ensure_ascii=False) + "\n")
         fh.flush()
@@ -295,7 +388,8 @@ def _reconcile_offered_map(root: Path, tool: str, session_id: str, mpath: Path) 
 
 def _publish_offered(root: Path, tool: str, session_id: str, project: str,
                      mpath: Path, offered: list[tuple[str, str]],
-                     collapsed: dict[str, list[str]] | None = None) -> None:
+                     collapsed: dict[str, list[str]] | None = None,
+                     delivery: Mapping[str, Any] | None = None) -> None:
     """發布一筆 offered 事件——offered ledger 為單一真值＋commit point，per-session map 為可重建 cache。呼叫端持 flock。
 
     排序反轉為「先 ledger、後 map」並讓 ledger fsync 落盤，關閉前輪 map-先寫留下的
@@ -316,7 +410,13 @@ def _publish_offered(root: Path, tool: str, session_id: str, project: str,
     # 一律以 keyword 傳 collapsed（None／{} 時 _append_offered_ledger 內部即省略該鍵，
     # ledger 事件與折疊功能上線前逐位元組相同）；不再依 collapsed 真假切換 5-/6-arg
     # 呼叫形狀——那是為了遷就舊版 monkeypatch 替身的權宜寫法，正確做法是替身跟著新簽名走。
-    _append_offered_ledger(root, tool, session_id, project, offered, collapsed=collapsed)
+    if delivery is None:
+        _append_offered_ledger(root, tool, session_id, project, offered, collapsed=collapsed)
+    else:
+        _delivery_phase_hook("before_ledger")
+        _append_offered_ledger(root, tool, session_id, project, offered, collapsed=collapsed,
+                               delivery=delivery)
+        _delivery_phase_hook("before_map")
     try:
         _commit_offered_map(mpath, offered)
     except Exception as exc:
@@ -447,7 +547,8 @@ def _record_push_shadow(root: Path, tool: str, session_id: str, project: str, qu
 def build_shortlist_and_record(root: Path, tool: str, session_id: str,
                                cwd: str | None, prompt: str,
                                *, bypass_early_stop: bool = False,
-                               record_push_shadow: bool = True) -> str:
+                               record_push_shadow: bool = True,
+                               _delivery: dict[str, Any] | None = None) -> str:
     """Resolve project, search by prompt, build shortlist, record offered. Returns '' if nothing.
 
     bypass_early_stop：跳過 OFFER_STOP_AFTER_EVENTS 早停判斷（其餘去重／redaction／
@@ -468,6 +569,9 @@ def build_shortlist_and_record(root: Path, tool: str, session_id: str,
         # tool 進入 offered-map 檔名；recall 的 --tool 為外部輸入——非法即整條
         # pipeline fail-closed（不注入、不記 offered），不讓歸因破損的 shortlist 流出。
         validate_tool(tool)
+        if (not bypass_early_stop and session_id and session_id != "unknown"
+                and delivery_suppressed(root, tool, session_id)):
+            return ""
         if not prompt or prompt.lstrip().startswith("/"):
             return ""
         project = resolve_project(cwd=cwd, memory_root=str(root))
@@ -517,6 +621,43 @@ def build_shortlist_and_record(root: Path, tool: str, session_id: str,
             collapsed = {k: v for k, v in collapsed.items() if any(h["slice_id"] == k for h in claim)}
             if not claim:
                 return ""
+            if _delivery is not None:
+                # The bounded path packs the exact wrapper wire before reserving. It must not
+                # publish a success event until the caller's single fd write is complete.
+                encoder = _delivery["encode"]
+                limit = _delivery["wire_limit"]
+                report = pack_bounded_shortlist(
+                    root, tool, session_id, project, claim, flags=flags,
+                    encode=encoder, wire_limit=limit)
+                if not report.wire_bytes or not report.accepted_ids:
+                    return ""
+                accepted = set(report.accepted_ids)
+                offered = [(str(h["slice_id"]), str(h["path"])) for h in claim
+                           if h.get("slice_id") in accepted and h.get("path")]
+                attempt_id = secrets.token_hex(16)
+                timeout_s = float(os.environ["HIPPO_BOUNDED_DELIVERY_TIMEOUT_SECONDS"])
+                state_path = _delivery_state_path(root, tool, session_id)
+                state = {
+                    "status": "pending", "attempt_id": attempt_id,
+                    "tool": tool,
+                    "session_sha256": hashlib.sha256(session_id.encode("utf-8")).hexdigest(),
+                    "candidate_ids": [sid for sid, _ in offered],
+                    "version": DELIVERY_VERSION,
+                    "decision_time": datetime.now(timezone.utc).isoformat(),
+                    "deadline": time.time() + timeout_s,
+                    "offered": offered, "project": project,
+                    "collapsed": collapsed,
+                }
+                try:
+                    _delivery_phase_hook("before_reserve")
+                    _write_delivery_state(state_path, state)
+                except OSError as exc:
+                    log_warn(root, tool, f"delivery reservation failed; no output: {exc}")
+                    return ""
+                _delivery.update(wire=report.wire_bytes, attempt_id=attempt_id,
+                                 state_path=state_path, state=state)
+                _delivery_phase_hook("before_output")
+                return ""
             for h in claim:
                 h["summary"] = _summary(h.get("path", ""), str(h.get("title") or ""))
             show_cmd = " ".join(shlex.quote(a) for a in hippo_invocation(root) + [
@@ -565,6 +706,110 @@ def envelope_encoder_for_tool(tool: str) -> Callable[[str], bytes]:
     if tool == "copilot-cli":
         return encode_copilot_envelope
     raise ValueError(f"unsupported bounded-delivery tool: {tool!r}")
+
+
+def bounded_delivery_capable() -> bool:
+    """Require an explicit, versioned host declaration and enforced hard timeout."""
+    return (
+        os.environ.get("HIPPO_BOUNDED_DELIVERY_VERSION") == DELIVERY_VERSION
+        and os.environ.get("HIPPO_BOUNDED_DELIVERY_HARD_TIMEOUT") == "1"
+        and os.environ.get("HIPPO_BOUNDED_DELIVERY_NO_MIXED_WRITERS") == "1"
+        and os.environ.get("HIPPO_BOUNDED_DELIVERY_FIFO") == "1"
+        and os.environ.get("HIPPO_BOUNDED_DELIVERY_TIMEOUT_SECONDS", "").isdigit()
+        and int(os.environ.get("HIPPO_BOUNDED_DELIVERY_TIMEOUT_SECONDS", "0")) > 0
+    )
+
+
+def emit_shortlist(root: Path, tool: str, session_id: str, cwd: str | None,
+                   prompt: str, *, encode: Callable[[str], bytes], fd: int,
+                   writer: Callable[[bytes], int] | None = None) -> DeliveryResult:
+    """Opt-in one-write delivery. `emitted` means local fd accepted all bytes, never delivered."""
+    validate_tool(tool)
+    if not bounded_delivery_capable():
+        return DeliveryResult("empty", reason="host capability declaration missing")
+    if not session_id or session_id == "unknown":
+        return DeliveryResult("empty", reason="valid session id required")
+    try:
+        flags = load_flags()
+        if not flags.bounded_delivery:
+            return DeliveryResult("empty", reason="bounded delivery flag is off")
+        if delivery_suppressed(root, tool, session_id):
+            return DeliveryResult("empty", reason="session has pending or unknown attempt")
+        from paulsha_hippo.retrieval import WIRE_MAX_BYTES, effective_wire_limit, fd_pipe_buf
+        wire_limit = effective_wire_limit(fd_pipe_buf(fd), hard_cap=WIRE_MAX_BYTES)
+        if wire_limit <= 0:
+            return DeliveryResult("empty", reason="invalid pipe atomic write limit")
+        data: dict[str, Any] = {"encode": encode, "wire_limit": wire_limit}
+        build_shortlist_and_record(root, tool, session_id, cwd, prompt, _delivery=data)
+        wire = data.get("wire")
+        if not wire:
+            return DeliveryResult("empty")
+        if len(wire) > wire_limit:
+            _mark_delivery_unknown(data, "wire exceeded validated atomic limit")
+            return DeliveryResult("unknown", data.get("attempt_id", ""), "wire too large")
+        write = writer or (lambda chunk: os.write(fd, chunk))
+        try:
+            count = write(wire)
+        except OSError as exc:
+            if exc.errno in (getattr(os, "EPIPE", 32), 32, 9, 22):
+                _release_delivery_reservation(data)
+                return DeliveryResult("not_emitted", data["attempt_id"], str(exc))
+            _mark_delivery_unknown(data, f"write outcome unknown: {exc}")
+            return DeliveryResult("unknown", data["attempt_id"], str(exc))
+        if count == 0:
+            _release_delivery_reservation(data)
+            return DeliveryResult("not_emitted", data["attempt_id"], "zero-byte write")
+        if count != len(wire):
+            _mark_delivery_unknown(data, f"partial write: {count}/{len(wire)} bytes")
+            return DeliveryResult("unknown", data["attempt_id"], "partial write")
+        state = dict(data["state"])
+        emitted_time = datetime.now(timezone.utc).isoformat()
+        delivery = {"attempt_id": data["attempt_id"], "version": DELIVERY_VERSION,
+                    "decision_time": state["decision_time"], "emitted_time": emitted_time}
+        try:
+            mpath = _offered_map_path(root, tool, session_id)
+            with _session_lock(mpath):
+                current = _read_delivery_state(data["state_path"])
+                if not current or current.get("attempt_id") != data["attempt_id"]:
+                    _mark_delivery_unknown(data, "reservation changed before ledger commit")
+                    return DeliveryResult("unknown", data["attempt_id"], "reservation mismatch")
+                _publish_offered(root, tool, session_id, state["project"], mpath,
+                                 [tuple(item) for item in state["offered"]],
+                                 collapsed=state.get("collapsed"), delivery=delivery)
+                data["state_path"].unlink(missing_ok=True)
+        except Exception as exc:
+            _mark_delivery_unknown(data, f"write completed but local commit failed: {exc}")
+            return DeliveryResult("unknown", data["attempt_id"], str(exc))
+        return DeliveryResult("emitted", data["attempt_id"])
+    except Exception as exc:
+        return DeliveryResult("empty", reason=str(exc))
+
+
+def _mark_delivery_unknown(data: Mapping[str, Any], reason: str) -> None:
+    path = data.get("state_path")
+    state = data.get("state")
+    if path and state:
+        updated = dict(state)
+        updated.update(status="unknown", reason=reason, unknown_time=time.time())
+        try:
+            _write_delivery_state(path, updated)
+        except OSError:
+            # Leave the durable pending reservation to become unknown at its deadline.
+            pass
+
+
+def _release_delivery_reservation(data: Mapping[str, Any]) -> None:
+    path = data.get("state_path")
+    if path:
+        try:
+            path.unlink()
+            dirfd = os.open(path.parent, os.O_RDONLY)
+            try:
+                os.fsync(dirfd)
+            finally:
+                os.close(dirfd)
+        except FileNotFoundError:
+            pass
 
 
 def read_safe_source(root: Path, hit: Mapping[str, Any]) -> dict[str, Any]:

@@ -18,15 +18,40 @@ TOOL = "claude-code"
 
 
 def main() -> int:
-    from paulsha_hippo.hooks._shortlist_common import build_shortlist_and_record
+    from paulsha_hippo.hooks._shortlist_common import (
+        build_shortlist_and_record, bounded_delivery_capable, delivery_suppressed,
+        emit_shortlist, envelope_encoder_for_tool,
+    )
     from paulsha_hippo.hooks._wakeup_common import log_warn, memory_root, read_payload
+    from paulsha_hippo.runtime_flags import load_flags
 
     root = memory_root()
     payload = read_payload(root, TOOL)
+    session_id = str(payload.get("session_id") or "unknown")
+    # Same-version wrapper suppression precedes the flag split: an unresolved attempt
+    # cannot fall through to the legacy injector when an operator closes the flag.
+    if session_id != "unknown" and delivery_suppressed(root, TOOL, session_id):
+        print(json.dumps({"hookSpecificOutput": {
+            "hookEventName": "UserPromptSubmit", "additionalContext": ""}}))
+        return 0
+    flags = load_flags()
+    if flags.bounded_delivery:
+        if not bounded_delivery_capable():
+            log_warn(root, TOOL, "bounded delivery disabled: host capability declaration missing")
+            print(json.dumps({"hookSpecificOutput": {
+                "hookEventName": "UserPromptSubmit", "additionalContext": ""}}))
+            return 0
+        result = emit_shortlist(root, TOOL, session_id, payload.get("cwd"),
+                                str(payload.get("prompt") or ""),
+                                encode=envelope_encoder_for_tool(TOOL), fd=1)
+        if result.status in ("emitted", "unknown"):
+            return 0  # emit_shortlist owns fd 1; never print a second envelope.
+        print(json.dumps({"hookSpecificOutput": {
+            "hookEventName": "UserPromptSubmit", "additionalContext": ""}}))
+        return 0
     context = ""
     try:
         cwd = payload.get("cwd")
-        session_id = str(payload.get("session_id") or "unknown")
         prompt = str(payload.get("prompt") or "")
         context = build_shortlist_and_record(root, TOOL, session_id, cwd, prompt)
     except Exception as exc:
