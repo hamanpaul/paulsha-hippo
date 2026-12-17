@@ -563,10 +563,15 @@ def _read_beneath_knowledge(memory_root: Path, raw_path: str) -> tuple[bytes, os
     candidate = Path(raw_path)
     if not candidate.is_absolute() or ".." in candidate.parts:
         raise TaskMemoryProviderError("scope-mismatch")
-    try:
+    # The index may retain the configured memory-root alias. Never resolve a
+    # hit's own components, which must still pass the no-follow walk below.
+    configured = memory_root.absolute() / "knowledge"
+    if candidate.is_relative_to(configured):
+        relative = candidate.relative_to(configured)
+    elif candidate.is_relative_to(root):
         relative = candidate.relative_to(root)
-    except ValueError:
-        raise TaskMemoryProviderError("scope-mismatch") from None
+    else:
+        raise TaskMemoryProviderError("scope-mismatch")
     if not relative.parts or candidate.suffix.lower() != ".md":
         raise TaskMemoryProviderError("scope-mismatch")
 
