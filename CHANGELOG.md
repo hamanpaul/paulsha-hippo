@@ -3,14 +3,26 @@
 本專案所有重大變更都會記錄在此檔案。
 
 格式基於 [Keep a Changelog 1.1.0](https://keepachangelog.com/zh-TW/1.1.0/)，
-本專案遵循 hamanpaul project policy v1.0.12。
+本專案遵循 hamanpaul project policy v1.0.17。
 
 ## [Unreleased]
+
+## [1.0.1] - 2026-12-17
+
+### Fixed
+- task-memory 接受設定的記憶根目錄別名與實體路徑。讀取時仍逐層拒絕 knowledge 內部的符號連結。
+- 補齊 OpenSpec 規格用途與缺漏的驗證情境。
+
+### Added
+- #96 離線匯入、重播與查詢歷史工程結果。正式來源最多為弱關聯，不會自動改權重。
+- #148 在原有報表增加漏斗診斷，另提供凍結試驗比較器，分開評估檢索、呈現與工程效益。
+- #181、#183 增加中文檢索離線比較。無解誤送增加，維持原詞路徑，暫停混合檢索。
+- #182 提供短清單位元組限制及送達狀態追蹤，預設關閉。啟用前須另驗主機管線。
+- #180 支援 Grok session 截取與筆記建議。
 
 ### Changed
 - #185 公開 `paulsha-cortex` 的合格 task-memory 請求預設採用 JEV System One R75，保留 `off`、`shadow`、`ab` 及失敗回退。正式收據標記 `mode=r75`。修正 `fetch` 無法取得重排前第 4 至 12 名中已交付的切片。
 
-### Added
 - #176 task-memory R75 重排序 shadow（`HIPPO_TASK_MEMORY_RERANK=shadow`）：只對 public paulsha-cortex 生效，正式輸出不變，另算 R75 並寫 shadow receipt；打開需 Paul 核准。
 - task-memory R75 A/B（`HIPPO_TASK_MEMORY_RERANK=ab`）：task ID 固定分組；A 維持原輸出並背景量測，R75 同步套用重排序，失敗回退 A 並記錄實際交付 manifest 與 fallback receipt。
 - #173 v5 Q0 結果：R75-slot-v1（JEV 連續分數重排序）在 60 題全新 cortex 題目上通過 qualification（ΔNDCG@3 ＋0.200、p90 2.4 s），見 `docs/h2-offline-baseline.md` 第 12 節。

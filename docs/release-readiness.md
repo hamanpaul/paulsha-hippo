@@ -7,6 +7,13 @@ commit or wheel hash, until the main agent runs the artifact-bound and live
 checks. See below for the currently bound candidate; the 0.1.1 section further
 down is kept as historical record of that release's readiness process.
 
+## 1.0.1 release candidate readiness
+
+2026-12-17 建立 1.0.1 候選版。以發版提交、wheel 和 manifest 的 SHA-256 對照實際安裝。
+本版的 16 項驗收從 pending 起算，既有矩陣綁定舊候選，不沿用先前結果。
+依既有流程在建置後另以 `readiness.bind_candidate()` 綁定新版，部署後核對正常排程的連續執行結果。
+只有全部通過才可發布正式 GitHub Release。離線合成試驗不代表現場成效。
+
 ## 1.0.0 release candidate readiness
 
 **Current state (2026-09-27) — `v1.0.0` is tagged at the candidate commit; gate evidence is still pending.**
