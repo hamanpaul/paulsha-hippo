@@ -216,3 +216,14 @@ def test_show_uses_index_and_survives_a_stale_one(tmp_path, monkeypatch, capsys)
     path.rename(path.with_name(f"renamed--{SID}.md"))
     assert cli.main(["show", SID, "--memory-root", str(tmp_path)]) == 0
     assert walked
+
+
+def test_note_paths_matches_sorted_rglob(tmp_path):
+    for name in ("b/x.md", "a-b/x.md", "a/z.md", "a/b/c.md", "a.md", "a b/q.md", "a/.h.md", "a/skip.txt", "a/B.md"):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text("x")
+    (tmp_path / "dir.md").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "a")
+    (tmp_path / "l.md").symlink_to(tmp_path / "a.md")
+    assert list(fm_cache.note_paths(tmp_path)) == sorted(tmp_path.rglob("*.md"))
+    assert list(fm_cache.note_paths(tmp_path / "missing")) == []

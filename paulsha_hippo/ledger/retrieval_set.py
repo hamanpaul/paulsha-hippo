@@ -81,7 +81,8 @@ def active_records(
         # No lifecycle events means all records are in default active state
         return record_ids
 
-    lifecycle_state = _fold_memo(lifecycle_events)
+    # 自己讀的 events 用完即丟；只有呼叫端持有的那份才值得記住摺疊結果。
+    lifecycle_state = fold_lifecycle(lifecycle_events) if events is None else _fold_memo(events)
     
     result = []
     for rid in record_ids:

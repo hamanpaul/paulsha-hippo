@@ -100,9 +100,15 @@ def _project(text: str) -> dict[str, Any] | None:
     return kept
 
 
-def note_paths(base: Path) -> list[Path]:
-    """``sorted(base.rglob("*.md"))`` 的同序結果；預先算好排序鍵，省去逐次 Path 比較。"""
-    return sorted(base.rglob("*.md"), key=lambda path: str(path).split(os.sep))
+def note_paths(base: Path) -> Iterator[Path]:
+    """依 ``sorted(base.rglob("*.md"))`` 的順序逐一產生；快照只存字串，走訪期間可安全改名或刪檔。
+
+    把分隔符換成最小字元後的字串序，等於 Path 的逐段比較序。
+    """
+    names = [f"{parent}{os.sep}{name}" for parent, dirs, files in os.walk(base)
+             for group in (files, dirs) for name in group if name.endswith(".md")]
+    names.sort(key=lambda name: name.replace(os.sep, "\0"))
+    return map(Path, names)
 
 
 def get(path: Path) -> dict[str, Any] | None:

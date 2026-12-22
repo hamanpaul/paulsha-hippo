@@ -100,7 +100,9 @@ def _write_moc(path: Path, kind: str, now: str, header: str, lines: list[str], p
         fm.append(f"project: {project}")
     fm.append("---")
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join(fm) + f"\n# {header}\n\n" + "\n".join(lines) + "\n", encoding="utf-8")
+    with path.open("w", encoding="utf-8") as out:
+        out.write("\n".join(fm) + f"\n# {header}\n\n")
+        out.writelines(f"{line}\n" for line in lines or [""])
 
 
 def build_mocs(memory_root: Path, now: str) -> None:
