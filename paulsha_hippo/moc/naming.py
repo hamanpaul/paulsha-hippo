@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from paulsha_hippo.ledger import lifecycle
-from paulsha_hippo.moc import frontmatter_io
+from paulsha_hippo.moc import fm_cache, frontmatter_io
 
 
 # Keep Unicode word chars (letters incl. CJK, digits, underscore); fold every run
@@ -130,7 +130,7 @@ def reconcile(memory_root: Path, now: str | None = None) -> list[str]:
     if not knowledge.exists():
         return warnings
     seen: dict[str, Path] = {}
-    for path in sorted(knowledge.rglob("*.md")):
+    for path in fm_cache.note_paths(knowledge):
         try:
             _reconcile_one(memory_root, path, seen, warnings, now)
         except Exception as exc:  # fail-soft: 跳過毒 slice，整輪續行
@@ -146,7 +146,9 @@ def _reconcile_one(
     now: str | None,
 ) -> None:
     """單一檔案的 rename + dedup；任何例外交由 reconcile() fail-soft 收掉。"""
-    fm, body = frontmatter_io.read(path.read_text(encoding="utf-8"))
+    fm, body = fm_cache.get(path), ""
+    if fm is None or not any(isinstance(fm.get(k), str) and fm[k].strip() for k in ("title", "atom_title")):
+        fm, body = frontmatter_io.read(path.read_text(encoding="utf-8"))
     if fm.get("memory_layer") != "knowledge":
         return
     slice_id = fm.get("slice_id")

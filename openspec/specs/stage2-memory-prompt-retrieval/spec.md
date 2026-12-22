@@ -28,6 +28,10 @@ memory prompt-retrieval hook SHALL 於 UserPromptSubmit 解析 session 的 proje
 - **WHEN** prompt 經 `to_fts_query` 後為空（如 `/effort`、純標點）或檢索無過 gate 命中
 - **THEN** hook MUST NOT 注入任何短清單，prompt 照常進行
 
+#### Scenario: 機器協定 prompt 不自動注入
+- **WHEN** prompt 開頭符合固定的機器協定樣板（`retrieval.is_machine_prompt`：workflow card 執行指令、`Respond with OK` 類健康檢查、只准回傳指定 JSON、固定句數輸出）
+- **THEN** 自動 hook MUST NOT 注入短清單，也 MUST NOT 寫 offered 事件；`hippo recall` 等顯式檢索 SHALL 不受影響；一般 prompt 內文引用這些字句時 SHALL 照常注入
+
 #### Scenario: 未知 project 或 index 缺失不注入
 - **WHEN** cwd 解析為 `_unknown`，或 `retrieval.db` 不存在
 - **THEN** hook MUST NOT 注入，且 exit 0

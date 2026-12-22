@@ -23,6 +23,19 @@ _CJK_STOPWORDS = frozenset({
     "怎麼", "如何", "幫我", "請", "這個", "那個", "一下", "可以", "要", "把",
 })
 
+# 自動化呼叫端的固定協定：指令本身就規定了唯一輸出，注入記憶不可能被使用，只佔 context。
+# 只看開頭，避免人類 prompt 內文引用到同樣字句時被誤判。工作流卡片另有 task-memory 通道。
+_MACHINE_PROMPT = re.compile(
+    r"\s*(?:Execute exactly one workflow card\b"
+    r"|(?:Respond|Reply)(?: with)? OK\b"
+    r"|Return only (?:this|the exact)\b[^\n]{0,40}\bJSON\b"
+    r"|Write exactly \w+ plain factual sentences\b)", re.IGNORECASE)
+
+
+def is_machine_prompt(prompt: str) -> bool:
+    return _MACHINE_PROMPT.match(prompt) is not None
+
+
 _SHORTLIST_HINT = "> 與當前任務相關的記憶（相關項用 Read 開啟下列絕對路徑取全文）："
 _SHORTLIST_HINT_SHOW = ("> 與當前任務相關的記憶（相關項執行 `{cmd} <slice_id>` 取精簡全文，"
                         "比 Read 省約 70% token）：")

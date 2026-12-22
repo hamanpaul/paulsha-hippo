@@ -21,7 +21,7 @@ from ..ledger import retrieval_set
 from ..ledger import usage as usage_ledger
 from ..noise import classify_noise, pool_exclude_reason
 from ..retrieval import to_fts_query
-from . import frontmatter_io as fio
+from . import fm_cache, frontmatter_io as fio
 
 INDEX_WRITE_BATCH_SIZE = 100
 LOGGER = logging.getLogger("paulsha_hippo.moc.search")
@@ -285,13 +285,8 @@ def _build_index_locked(
         def flush_batch(rows: list[tuple[str, str, str, str, str, str, str]]) -> None:
             if not rows:
                 return
-            active = set(
-                retrieval_set.active_records(
-                    memory_root,
-                    [row[0] for row in rows],
-                    events=events,
-                )
-            )
+            active = set(retrieval_set.active_records(
+                memory_root, [row[0] for row in rows], events=events))
             conn.executemany(
                 "INSERT INTO slices_fts VALUES (?,?,?,?,?)",
                 [(sid, project, title, tags, body)
@@ -330,7 +325,12 @@ def _build_index_locked(
             （否則 fate 分割總和會失衡、reconcile 誤報）。
             """
             try:
-                fm, body = fio.read(fpath.read_text(encoding="utf-8"))
+                text = fpath.read_text(encoding="utf-8")
+                fm = fm_cache.get(fpath)
+                if fm is None:
+                    fm, body = fio.read(text)
+                else:
+                    body = text[text.index("\n---\n", 3) + 5:]
             except (OSError, UnicodeDecodeError) as exc:
                 coverage["invalid_frontmatter"] += 1
                 warnings.append(f"index: unreadable {fpath.name} ({exc})")
@@ -392,7 +392,7 @@ def _build_index_locked(
         rows: list[tuple[str, str, str, str, str, str, str]] = []
         seen_slice_ids: set[str] = set()
         if knowledge.exists():
-            for fpath in sorted(knowledge.rglob("*.md")):
+            for fpath in fm_cache.note_paths(knowledge):
                 coverage["scanned"] += 1
                 try:
                     row = classify(fpath)

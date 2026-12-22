@@ -11,6 +11,8 @@ from typing import Any, Mapping, Sequence
 
 from ..agent_profiles import AgentRunResult
 from ..ledger import processing, relations
+from ..moc import fm_cache
+from ..moc.frontmatter_io import load_yaml
 from ..noise import DocCorpus, classify_noise, episodic_reason
 from ..topic import canonical_title as _canonical_title, recency_key as _recency_key
 from . import slice_frontmatter, splitter
@@ -47,7 +49,7 @@ def _parse_frontmatter(text: str) -> tuple[Mapping[str, Any] | None, str]:
     except ModuleNotFoundError:
         return None, body
     try:
-        data = yaml.safe_load(block)
+        data = load_yaml(block)
     except yaml.YAMLError:
         # Malformed frontmatter: return the unparseable sentinel so the caller skips
         # this one doc (recording a warning) instead of aborting the atomize pass (#139).
@@ -66,7 +68,7 @@ def _raw_session_docs(memory_root: Path) -> list[Path]:
     inbox = memory_root / "inbox"
     slices_dir = inbox / "_slices"
     docs: list[Path] = []
-    for path in sorted(inbox.rglob("*.md")):
+    for path in fm_cache.note_paths(inbox):
         if slices_dir in path.parents:
             continue
         docs.append(path)
@@ -308,29 +310,19 @@ def _park_session(memory_root: Path, *, session_key: str, category: str, attempt
     )
 
 
-def _residual_cache_keys(memory_root: Path, session_key: str) -> list[str]:
-    """列出 session 遺留在 cache 目錄的所有 cache_key 變體（`.json`／`.retries`）。
+def _cache_files_by_session(memory_root: Path) -> dict[str, list[str]]:
+    """session_key -> 遺留在 cache 目錄的所有 cache_key 變體（`.json`／`.retries`，排序）。
 
     初始化失敗路徑（park_split_sessions）拿不到 promoter、無法重算 cache_key，
-    只能從磁碟殘留反推。glob 安全：caller 已驗證 agent／session 為 safe path
-    component（`*?[]` 皆被拒），session_key 可直接當字面 pattern。session 名
-    本身含 `__` 時 prefix glob 可能撈到別的 session（`claude:a` 的 pattern 會
-    命中 `claude:a__b` 的 sidecar）——以 rpartition 還原 session_key 精確比對。
+    只能從磁碟殘留反推。以 rpartition 還原 session_key 精確歸戶，不會讓
+    `claude:a` 撈到 `claude:a__b` 的 sidecar。
     """
+    result: dict[str, set[str]] = {}
     cache_root = memory_root / "runtime" / "cache" / "atomize"
-    if not cache_root.is_dir():
-        return []
-    keys: set[str] = set()
-    for path in cache_root.glob(f"{session_key}__*"):
-        if path.suffix not in {".json", ".retries"}:
-            continue
-        cache_key = path.stem
-        if cache_key.rpartition("__")[0] != session_key:
-            continue
-        if not LLMPromoter.is_valid_cache_key(cache_key):
-            continue
-        keys.add(cache_key)
-    return sorted(keys)
+    for path in cache_root.iterdir() if cache_root.is_dir() else ():
+        if path.suffix in {".json", ".retries"} and LLMPromoter.is_valid_cache_key(path.stem):
+            result.setdefault(path.stem.rpartition("__")[0], set()).add(path.stem)
+    return {key: sorted(values) for key, values in result.items()}
 
 
 def park_split_sessions(memory_root: Path, *, error_text: str, now: str,
@@ -350,13 +342,14 @@ def park_split_sessions(memory_root: Path, *, error_text: str, now: str,
     即重新 park），且 parked 證據的 cache_key／attempts 欄位失真。
     """
     parked: list[str] = []
+    residual_keys = _cache_files_by_session(memory_root)
     for session_key, state in sorted(processing.fold_states(memory_root).items()):
         if state != "split":
             continue
         agent, _, session = session_key.partition(":")
         if not all(is_safe_path_component(value) for value in (agent, session)):
             continue
-        residual = _residual_cache_keys(memory_root, session_key)
+        residual = residual_keys.get(session_key, [])
         cache_key = ""
         attempts = 0
         for candidate in residual:
@@ -482,57 +475,13 @@ def _knowledge_path_for(memory_root: Path, project: str, slice_id: str) -> Path:
     for key in keys:
         project_dir = memory_root / "knowledge" / key
         if project_dir.exists():
-            for candidate in sorted(project_dir.glob(f"*--{slice_id}.md")):
-                return candidate
+            named = [name for name in os.listdir(project_dir) if name.endswith(f"--{slice_id}.md")]
+            if named:
+                return project_dir / min(named)
             legacy = project_dir / f"{slice_id}.md"
             if legacy.exists():
                 return legacy
     return memory_root / "knowledge" / keys[0] / f"{slice_id}.md"
-
-
-def _append_semantic_edges(
-    memory_root: Path,
-    *,
-    slice_: slice_frontmatter.Slice,
-    title_to_slice_id: dict[str, str],
-    now: str,
-    config_hash: str,
-    warnings: list[str],
-) -> None:
-    for relation in slice_.relations:
-        relation_type = relation["type"]
-        if relation_type == "relates_to":
-            target_title = str(relation["target_title"])
-            target_slice_id = title_to_slice_id.get(target_title)
-            if target_slice_id is None:
-                warnings.append(
-                   f"slice:{slice_.slice_id}: relates_to target_title {target_title!r} not found; edge skipped"
-                )
-                continue
-            relations.append_edge(
-                memory_root,
-                type="relates_to",
-                frm=f"slice:{slice_.slice_id}",
-                to=f"slice:{target_slice_id}",
-                now=now,
-                config_hash=config_hash,
-            )
-            continue
-
-        if relation_type == "mentions":
-            relations.append_edge(
-                memory_root,
-                type="mentions",
-                frm=f"slice:{slice_.slice_id}",
-                to=f"entity:{relation['entity']}",
-                now=now,
-                config_hash=config_hash,
-            )
-            continue
-
-        warnings.append(
-            f"slice:{slice_.slice_id}: unsupported semantic relation type {relation_type!r}; edge skipped"
-        )
 
 
 def _semantic_edge_specs(
@@ -568,16 +517,6 @@ def _semantic_edge_specs(
                 }
             )
     return specs
-
-
-def _append_publication_event(memory_root: Path, event: dict[str, Any]) -> None:
-    path = memory_root / "runtime" / "ledger" / "publication.jsonl"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    line = json.dumps(event, sort_keys=True, separators=(",", ":")) + "\n"
-    with path.open("a", encoding="utf-8") as handle:
-        handle.write(line)
-        handle.flush()
-        os.fsync(handle.fileno())
 
 
 def _fsync_parent(path: Path) -> None:
@@ -747,30 +686,45 @@ def _attach_unambiguous_supersedes(
     開通，而 publish 這條路徑不讀 projects.yaml，所以它一律不跨專案（跨專案的
     同主題候選由 ``supersedes_link`` 的 review tier 出報表給人決定）。
     """
-    existing: list[Mapping[str, Any]] = []
+    def slice_title(frontmatter: Mapping[str, Any]) -> str:
+        key = "atom_title" if frontmatter.get("atom_title") else "session_title"
+        return _canonical_title(frontmatter.get(key))
+
+    # 只掃一次，且只留下標題對得上的既存筆記；整庫 frontmatter 不常駐記憶體。
+    projects = [slice_.frontmatter.get("project") for slice_ in promoted]
+    titles = {slice_title(slice_.frontmatter) for slice_ in promoted} - {""}
+    existing: list[tuple[Mapping[str, Any], set[str]]] = []
     knowledge = memory_root / "knowledge"
     if knowledge.is_dir():
-        for path in sorted(knowledge.rglob("*.md")):
-            try:
-                frontmatter, _ = _parse_frontmatter(path.read_text(encoding="utf-8"))
-            except (OSError, UnicodeError):
-                continue
-            if frontmatter is not None:
-                existing.append(frontmatter)
+        for path in fm_cache.note_paths(knowledge):
+            frontmatter = fm_cache.get(path)
+            if frontmatter is None:
+                try:
+                    frontmatter, _ = _parse_frontmatter(path.read_text(encoding="utf-8"))
+                except (OSError, UnicodeError):
+                    continue
+            if frontmatter is not None and frontmatter.get("project") in projects:
+                names = _existing_names(frontmatter) & titles
+                if names:
+                    existing.append((frontmatter, names))
     result = []
     for slice_ in promoted:
         frontmatter = dict(slice_.frontmatter)
-        title_key = "atom_title" if frontmatter.get("atom_title") else "session_title"
-        title = _canonical_title(frontmatter.get(title_key))
+        title = slice_title(frontmatter)
         matches = [
             item
-            for item in existing
+            for item, names in existing
             if item.get("slice_id") != slice_.slice_id
             and item.get("project") == frontmatter.get("project")
-            and title in _existing_names(item)
+            and title in names
             and item.get("checksum") != frontmatter.get("checksum")
             and _recency_key(item.get("captured_at")) <= _recency_key(frontmatter.get("captured_at"))
         ]
+        # 已被同批候選取代的舊版不是前身候選：否則同主題一旦累積兩版（A←B），
+        # 第三版起永遠「多重匹配」而平行存在，重複筆記無上限增長。彼此沒有取代
+        # 關係的多筆候選仍維持平行，留給人工判斷。
+        replaced = {str(sid) for item in matches for sid in (item.get("supersedes") or [])}
+        matches = [item for item in matches if str(item.get("slice_id")) not in replaced]
         if title and len(matches) == 1:
             predecessor = str(matches[0].get("slice_id") or "")
             if predecessor:
@@ -797,6 +751,7 @@ def _split_pass(memory_root: Path, config: AtomizerConfig, config_hash: str, now
                 dry_run: bool, warnings: list[str]) -> tuple[int, dict[str, list[Fragment]], int]:
     count = 0
     skipped_already_processed = 0
+    folded: dict[str, dict[str, Any]] | None = None
     dry_run_fragments: dict[str, list[Fragment]] = {}
     for raw_path in _raw_session_docs(memory_root):
         path_session_key = f"{raw_path.parent.parent.name}:{raw_path.stem}"
@@ -863,7 +818,9 @@ def _split_pass(memory_root: Path, config: AtomizerConfig, config_hash: str, now
             continue
         project_path = project_directory_key(project)
         session_key = f"{agent}:{session}"
-        current_event = processing.fold_events(memory_root).get(session_key)
+        if folded is None:
+            folded = processing.fold_events(memory_root)
+        current_event = folded.get(session_key)
         current_state = str(current_event.get("state", "")) if current_event else ""
         if current_state in {"split", "parked"}:
             # Idempotency is correct here (re-dispatching a document whose
@@ -911,14 +868,15 @@ def _split_pass(memory_root: Path, config: AtomizerConfig, config_hash: str, now
             dry_run_fragments[session_key] = fragments
             count += 1
             continue
+        edges: list[dict[str, str]] = []
         for index, frag_body in enumerate(bodies):
             frag_path = (memory_root / "inbox" / "_slices" / project_path
                          / f"{agent}__{session}__{index:03d}.md")
             _atomic_write(frag_path, _render_fragment(
                 project, agent, session, source_artifact, captured_at, provenance, index, frag_body, session_title))
-            relations.append_edge(memory_root, type="fragment_of",
-                                  frm=f"fragment:{agent}__{session}__{index:03d}",
-                                  to=f"session:{session_key}", now=now, config_hash=config_hash)
+            edges.append({"type": "fragment_of", "from": f"fragment:{agent}__{session}__{index:03d}",
+                          "to": f"session:{session_key}"})
+        relations.append_edges(memory_root, edges, now=now, config_hash=config_hash)
         processing.append_state(
             memory_root,
             session_key=session_key,
@@ -928,6 +886,7 @@ def _split_pass(memory_root: Path, config: AtomizerConfig, config_hash: str, now
             fragments=len(bodies),
             source_inbox_hash=source_inbox_hash,
         )
+        folded = None  # 同 session 可能還有另一份文件，下次需重讀
         archive = memory_root / "archive" / "sessions" / _month(captured_at, now) / f"{agent}__{session}.md"
         if archive.exists() and archive.read_bytes() != raw_bytes:
             archive = archive.with_name(
@@ -974,6 +933,17 @@ def _read_fragment(path: Path) -> Fragment | None:
                     session_title=str(data.get("session_title", "")))
 
 
+def _fragment_files(memory_root: Path) -> dict[str, list[Path]]:
+    """``agent__session`` -> 排序後的 fragment 檔；等價於逐 session rglob，但只走訪一次。"""
+    result: dict[str, list[Path]] = {}
+    for path in fm_cache.note_paths(memory_root / "inbox" / "_slices"):
+        cut = path.name.find("__")
+        while cut != -1:
+            result.setdefault(path.name[:cut], []).append(path)
+            cut = path.name.find("__", cut + 1)
+    return result
+
+
 def _promote_pass(memory_root: Path, config: AtomizerConfig, config_hash: str, now: str,
                   dry_run: bool, promoter: Promoter, warnings: list[str],
                   dry_run_fragments: dict[str, list[Fragment]],
@@ -1018,13 +988,15 @@ def _promote_pass(memory_root: Path, config: AtomizerConfig, config_hash: str, n
         return slices_written, noise_dropped, produced_slice_ids
 
     events = processing.fold_events(memory_root)
+    fragment_files = _fragment_files(memory_root)
+    residual_keys = _cache_files_by_session(memory_root)
     for session_key, event in events.items():
         state = str(event.get("state", ""))
         agent, _, session = session_key.partition(":")
         if not all(is_safe_path_component(value) for value in (agent, session)):
             warnings.append(f"session {session_key}: unsafe processing ledger session key; skipped")
             continue
-        frag_dir_glob = sorted((memory_root / "inbox" / "_slices").rglob(f"{agent}__{session}__*.md"))
+        frag_dir_glob = [path for path in fragment_files.get(f"{agent}__{session}", ()) if path.exists()]
         if state in {"promoted", "no-findings"}:
             cache_key = event.get("cache_key")
             _clear_cache_key(memory_root, cache_key if isinstance(cache_key, str) else None)
@@ -1035,7 +1007,7 @@ def _promote_pass(memory_root: Path, config: AtomizerConfig, config_hash: str, n
                     if isinstance(chunk_cache_key, str):
                         _clear_cache_key(memory_root, chunk_cache_key)
             else:
-                for residual in _residual_cache_keys(memory_root, session_key):
+                for residual in residual_keys.get(session_key, ()):
                     _clear_cache_key(memory_root, residual)
             if frag_dir_glob:
                 _archive_fragments(memory_root, frag_dir_glob, now)

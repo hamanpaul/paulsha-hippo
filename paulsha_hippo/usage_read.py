@@ -1,37 +1,30 @@
-"""``hippo show`` 的 read 事件寫入器：與 hooks/claude_post_tool_use.py 同 schema。
+"""read 事件的唯一寫入器：PostToolUse hooks 與 ``hippo show`` 共用同一 schema。
 
-memory-consumer：`hippo show --agent --tool T --session-id S` 是 Read 以外的
-另一條讀取路徑（省 token 的精簡視圖）——但省下的 Read 不能連帶讓
-memory-usage KPI（看過率）失真，所以這裡複用同一批共用構點
-(`offered_map_path`) 產生與 hook 完全相同 schema 的 read 事件，讓
-`ledger/usage.py` 的 reader 對兩者一視同仁。
+`ledger/usage.py` 的 reader 因此對「用工具讀檔」與「用 show 取精簡視圖」一視同仁，
+省下的 Read 不會讓看過率失真。
 """
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 
 from paulsha_hippo.hooks._wakeup_common import offered_map_path
 
 
-def append_read_event(
-    root: Path, *, tool: str, session_id: str, sl_id: str, path: Path, project: str
-) -> dict:
-    """Append 一筆 read 事件到 ``runtime/ledger/memory_usage.jsonl``。
-
-    ``offered`` 由 per-session offered map（``offered_map_path`` 的 ``by_id``）
-    決定：sl_id 在該 session 的 offered 集合內即 True。查不到/檔案壞掉一律
-    fail-soft 為 False（歸因寧缺勿誤標）。
-    """
-    offered = False
+def _offered_map(root: Path, tool: str, session_id: str, key: str) -> dict:
+    """per-session offered map 的 ``by_id``／``by_path``；查不到或壞檔一律 {}（寧缺勿誤標）。"""
     try:
-        by_id = json.loads(
-            offered_map_path(root, tool, session_id).read_text(encoding="utf-8")
-        ).get("by_id", {})
-        offered = sl_id in by_id
+        value = json.loads(
+            offered_map_path(root, tool, session_id).read_text(encoding="utf-8")).get(key, {})
     except Exception:
-        offered = False
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _append(root: Path, *, tool: str, session_id: str, sl_id: str, path: Path,
+            project: str, offered: bool) -> dict:
     ev = {
         "ts": datetime.now(timezone.utc).isoformat(),
         "session_id": session_id,
@@ -47,3 +40,47 @@ def append_read_event(
     with (led / "memory_usage.jsonl").open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(ev, ensure_ascii=False) + "\n")
     return ev
+
+
+def append_read_event(
+    root: Path, *, tool: str, session_id: str, sl_id: str, path: Path, project: str
+) -> dict:
+    """``hippo show``：以 slice_id 歸因。"""
+    offered = sl_id in _offered_map(root, tool, session_id, "by_id")
+    return _append(root, tool=tool, session_id=session_id, sl_id=sl_id, path=path,
+                   project=project, offered=offered)
+
+
+def _field(text: str, name: str) -> str:
+    found = re.search(rf"^{name}:\s*(\S+)", text, re.MULTILINE)
+    return found.group(1).strip().strip("'\"") if found else ""
+
+
+def record_file_read(root: Path, tool: str, session_id: str, file_path: object) -> None:
+    """PostToolUse：讀的是 knowledge 底下的筆記檔才記；目錄與其他路徑略過。"""
+    from paulsha_hippo import policy  # memory-consumer: boundary-aware
+
+    if not file_path:
+        return
+    path = Path(str(file_path)).resolve()
+    if (root / "knowledge").resolve() not in path.parents or not path.is_file():
+        return
+    # offered map 的鍵是 shortlist 當時給出的字面路徑；memory root 若是 symlink，
+    # resolve 後會不同，故三種寫法都比對，避免把真正 offer 過的讀取記成 offered=False。
+    by_path = _offered_map(root, tool, session_id, "by_path")
+    candidates = (str(file_path), str(Path(str(file_path))), str(path))
+    offered_id = next((by_path[c] for c in candidates if c in by_path), "")
+    try:
+        head = path.read_text(encoding="utf-8", errors="ignore")[:2000]
+    except Exception:
+        head = ""
+    project = _field(head, "project")
+    try:
+        # best-effort：內容上游已蒸餾過，檢查失敗也不該丟掉歸因。
+        head = policy.check_boundary(
+            "external_to_raw", head, project_slug=project or "_unknown", session_ref=session_id,
+        ).text
+    except Exception:
+        pass
+    _append(root, tool=tool, session_id=session_id, sl_id=offered_id or _field(head, "slice_id"),
+            path=path, project=project or _field(head, "project"), offered=bool(offered_id))

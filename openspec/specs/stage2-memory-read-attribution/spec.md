@@ -34,7 +34,7 @@ read 歸因對齊 SHALL 以絕對路徑（realpath）為主鍵比對 offered 映
 
 ### Requirement: hippo show --agent 的精簡輸出與 read 歸因
 
-系統 SHALL 提供 `hippo show <slice_id|path> [--memory-root <root>] [--agent] [--tool <tool> --session-id <sid>]`。`--agent` 輸出 SHALL 只含 ≤ 8 行 header（title、slice_id、project、captured_at、artifact_kind、supersedes、`commit (commit_source)`、cites）與 slice body，MUST NOT 含 `distiller`、`checksum`、`publication_id`、attempts 或其他 provenance 機器欄位；輸出 bytes SHALL ≤ body 長度 + 400。
+系統 SHALL 提供 `hippo show <slice_id|path> [--memory-root <root>] [--agent] [--tool <tool> --session-id <sid>]`。`--agent` 輸出 SHALL 只含 ≤ 8 行 header（title、slice_id、project、captured_at、artifact_kind、supersedes、`commit (commit_source)`、cites）與 slice body，MUST NOT 含 `distiller`、`checksum`、`publication_id`、attempts 或其他 provenance 機器欄位；輸出 bytes SHALL ≤ body 長度 + 400。唯一例外：`--agent` 同時給定 `--tool` 與 `--session-id` 時，body 之後 SHALL 另附一段 applied 回報指引（分隔線＋一行已填好歸因參數與 `slice_id` 的 `hippo usage mark-applied` 命令），此段不計入上述上限。
 
 #### Scenario: 精簡輸出的閱讀事件
 - **WHEN** 代理使用 show 讀取切片
@@ -50,7 +50,7 @@ read 歸因對齊 SHALL 以絕對路徑（realpath）為主鍵比對 offered 映
 
 #### Scenario: 不帶歸因參數不寫事件
 - **WHEN** 只執行 `hippo show <slice_id> --agent`
-- **THEN** `memory_usage.jsonl` MUST NOT 新增事件，輸出仍完整
+- **THEN** `memory_usage.jsonl` MUST NOT 新增事件，輸出仍完整，且 MUST NOT 附 applied 回報指引
 
 #### Scenario: 歸因失敗不影響輸出
 - **WHEN** ledger 目錄不可寫或 offered 映射損毀

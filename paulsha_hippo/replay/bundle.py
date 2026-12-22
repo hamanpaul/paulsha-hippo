@@ -23,36 +23,6 @@ def _is_within(path: Path, parent: Path) -> bool:
         return False
 
 
-def _frontmatter_lines(text: str) -> list[str]:
-    lines = (text or "").splitlines()
-    if not lines or lines[0] != "---":
-        return []
-    try:
-        end = lines.index("---", 1)
-    except ValueError:
-        return []
-    return lines[1:end]
-
-
-def _frontmatter_dict(text: str) -> dict[str, Any]:
-    lines = _frontmatter_lines(text)
-    if not lines:
-        return {}
-    block = "\n".join(lines)
-    if not block.strip():
-        return {}
-
-    try:
-        import yaml  # type: ignore
-
-        data = yaml.safe_load(block)
-        if isinstance(data, dict):
-            return data
-        return {}
-    except Exception:
-        return {}
-
-
 def _frontmatter_value(lines: Iterable[str], key: str) -> str | None:
     prefix = f"{key}:"
     for line in lines:
