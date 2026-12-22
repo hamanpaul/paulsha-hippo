@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -12,7 +13,7 @@ from paulsha_hippo.atomizer import pipeline
 from paulsha_hippo.atomizer.publication import PublicationItem, PublicationTransaction, recover_incomplete
 from paulsha_hippo.atomizer.slice_frontmatter import Slice
 from paulsha_hippo.hooks import _shortlist_common as SC
-from paulsha_hippo.ledger import processing
+from paulsha_hippo.ledger import lifecycle, processing
 from paulsha_hippo.moc import fm_cache, frontmatter_io, linker, search
 from paulsha_hippo.retrieval import is_machine_prompt
 
@@ -227,3 +228,38 @@ def test_note_paths_matches_sorted_rglob(tmp_path):
     (tmp_path / "l.md").symlink_to(tmp_path / "a.md")
     assert list(fm_cache.note_paths(tmp_path)) == sorted(tmp_path.rglob("*.md"))
     assert list(fm_cache.note_paths(tmp_path / "missing")) == []
+
+
+def test_lifecycle_append_skips_reparse_only_while_the_file_is_untouched(tmp_path, monkeypatch):
+    path = tmp_path / "lifecycle.jsonl"
+    reads: list[int] = []
+    real = lifecycle._read_events_from_locked_file
+    monkeypatch.setattr(lifecycle, "_read_events_from_locked_file", lambda f: reads.append(1) or real(f))
+
+    def add(rid):
+        return lifecycle.append_event(path, rid, "decayed", "t", "r", "a", ts="2026-01-01T00:00:00Z")
+
+    first, second = add("a"), add("b")
+    assert len(reads) == 1 and (second["seq"], second["prev_hash"]) == (2, first["event_hash"])
+    with path.open("a", encoding="utf-8") as other:  # 其他 writer 寫入後要接在它後面
+        other.write(json.dumps({**second, "seq": 3, "event_hash": "other"}) + "\n")
+    fourth = add("c")
+    assert len(reads) == 2 and (fourth["seq"], fourth["prev_hash"]) == (4, "other")
+    with path.open("a", encoding="utf-8") as other:
+        other.write("{broken\n")
+    with pytest.raises(ValueError):  # 毀損仍會擋下寫入
+        add("d")
+
+
+def test_supersede_scan_keeps_only_title_matches(tmp_path, monkeypatch):
+    """整庫只掃一次；標題正規化的次數不隨「新筆記數 × 既存筆記數」成長。"""
+    for index in range(30):
+        _note(tmp_path, f"sl-{index:02d}", title=f"T{index}")
+    calls: list[int] = []
+    real = pipeline._existing_names
+    monkeypatch.setattr(pipeline, "_existing_names", lambda item: calls.append(1) or real(item))
+    incoming = [replace(item, frontmatter={**item.frontmatter, "atom_title": f"T{index}", "slice_id": f"new-{index}"})
+                for index, item in enumerate([_incoming("2026-07-01T00:00:00Z")] * 5)]
+    results = pipeline._attach_unambiguous_supersedes(tmp_path, incoming)
+    assert [r.frontmatter["supersedes"] for r in results] == [[f"sl-{index:02d}"] for index in range(5)]
+    assert len(calls) == 30

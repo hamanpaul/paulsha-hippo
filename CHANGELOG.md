@@ -8,7 +8,7 @@
 ## [Unreleased]
 
 ### Changed
-- dream 維護 pass 不再每輪重複掃描整庫：同條件量測整輪 CPU 10,256 s → 32.5 s、峰值記憶體 838 MB → 228 MB，筆記與索引輸出不變。修正同標題筆記第三版起不再接上取代鏈的問題。機器協定 prompt 不再自動注入 shortlist；`hippo show --agent` 尾端附 `mark-applied` 命令。量測與未達成項目見 `docs/dream-performance.md`。
+- dream 維護 pass 不再每輪重複掃描整庫：同條件量測整輪 CPU 10,256 s → 32–95 s（依主機負載）、峰值記憶體 838 MB → 228 MB，筆記與索引輸出不變。修正同標題筆記第三版起不再接上取代鏈的問題。機器協定 prompt 不再自動注入 shortlist；`hippo show --agent` 尾端附 `mark-applied` 命令。量測與未達成項目見 `docs/dream-performance.md`。
 - #185 公開 `paulsha-cortex` 的合格 task-memory 請求預設採用 JEV System One R75，保留 `off`、`shadow`、`ab` 及失敗回退。正式收據標記 `mode=r75`。修正 `fetch` 無法取得重排前第 4 至 12 名中已交付的切片。
 
 ### Added

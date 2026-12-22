@@ -475,8 +475,9 @@ def _knowledge_path_for(memory_root: Path, project: str, slice_id: str) -> Path:
     for key in keys:
         project_dir = memory_root / "knowledge" / key
         if project_dir.exists():
-            for candidate in sorted(project_dir.glob(f"*--{slice_id}.md")):
-                return candidate
+            named = [name for name in os.listdir(project_dir) if name.endswith(f"--{slice_id}.md")]
+            if named:
+                return project_dir / min(named)
             legacy = project_dir / f"{slice_id}.md"
             if legacy.exists():
                 return legacy
@@ -685,7 +686,14 @@ def _attach_unambiguous_supersedes(
     開通，而 publish 這條路徑不讀 projects.yaml，所以它一律不跨專案（跨專案的
     同主題候選由 ``supersedes_link`` 的 review tier 出報表給人決定）。
     """
-    existing: list[Mapping[str, Any]] = []
+    def slice_title(frontmatter: Mapping[str, Any]) -> str:
+        key = "atom_title" if frontmatter.get("atom_title") else "session_title"
+        return _canonical_title(frontmatter.get(key))
+
+    # 只掃一次，且只留下標題對得上的既存筆記；整庫 frontmatter 不常駐記憶體。
+    projects = [slice_.frontmatter.get("project") for slice_ in promoted]
+    titles = {slice_title(slice_.frontmatter) for slice_ in promoted} - {""}
+    existing: list[tuple[Mapping[str, Any], set[str]]] = []
     knowledge = memory_root / "knowledge"
     if knowledge.is_dir():
         for path in fm_cache.note_paths(knowledge):
@@ -695,19 +703,20 @@ def _attach_unambiguous_supersedes(
                     frontmatter, _ = _parse_frontmatter(path.read_text(encoding="utf-8"))
                 except (OSError, UnicodeError):
                     continue
-            if frontmatter is not None:
-                existing.append(frontmatter)
+            if frontmatter is not None and frontmatter.get("project") in projects:
+                names = _existing_names(frontmatter) & titles
+                if names:
+                    existing.append((frontmatter, names))
     result = []
     for slice_ in promoted:
         frontmatter = dict(slice_.frontmatter)
-        title_key = "atom_title" if frontmatter.get("atom_title") else "session_title"
-        title = _canonical_title(frontmatter.get(title_key))
+        title = slice_title(frontmatter)
         matches = [
             item
-            for item in existing
+            for item, names in existing
             if item.get("slice_id") != slice_.slice_id
             and item.get("project") == frontmatter.get("project")
-            and title in _existing_names(item)
+            and title in names
             and item.get("checksum") != frontmatter.get("checksum")
             and _recency_key(item.get("captured_at")) <= _recency_key(frontmatter.get("captured_at"))
         ]
