@@ -1,5 +1,5 @@
 ---
-type: perf
+type: change
 ---
 - dream 維護 pass 不再每輪重複解析整個 knowledge 樹：新增 `paulsha_hippo/moc/fm_cache.py`（衍生快取 `runtime/cache/frontmatter.db`，可隨時刪除重建），並優先使用 libyaml。量測見 `docs/dream-performance.md`。
 - ledger 改為串流摺疊；publication recovery 每輪只讀一次 processing ledger，不再替已發布後又轉入其他狀態的 session 重複補寫 `promoted`。
