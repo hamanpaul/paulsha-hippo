@@ -30,7 +30,10 @@ def _indexed_path(memory_root: Path, slice_id: str) -> Path | None:
     except sqlite3.Error:
         return None
     path = Path(row[0]) if row and row[0] else None
-    return path if path is not None and path.name.endswith(f"--{slice_id}.md") and path.is_file() else None
+    if path is None or not path.name.endswith(f"--{slice_id}.md") or not path.is_file():
+        return None
+    # 索引存絕對路徑；memory root 搬移或複製後可能仍指向舊 root。
+    return path if path.resolve().is_relative_to((memory_root / "knowledge").resolve()) else None
 
 
 def resolve_ref(memory_root: Path, ref: str) -> Path:

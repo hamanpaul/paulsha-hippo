@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
+import shutil
 from dataclasses import replace
 from pathlib import Path
 
@@ -217,6 +219,26 @@ def test_show_uses_index_and_survives_a_stale_one(tmp_path, monkeypatch, capsys)
     path.rename(path.with_name(f"renamed--{SID}.md"))
     assert cli.main(["show", SID, "--memory-root", str(tmp_path)]) == 0
     assert walked
+
+
+def test_show_applied_command_quotes_the_slice_id(tmp_path, capsys):
+    sid = "sl-a; echo $(id)"
+    _note(tmp_path, sid)
+    assert cli.main(["show", sid, "--memory-root", str(tmp_path), "--agent", "--tool", "codex",
+                     "--session-id", "s"]) == 0
+    command = capsys.readouterr().out.rstrip().rsplit("執行：`", 1)[1].removesuffix("`")
+    assert shlex.split(command)[-2:] == ["--slice-id", sid]
+
+
+def test_show_ignores_index_paths_outside_the_current_root(tmp_path, capsys):
+    old, new = tmp_path / "old", tmp_path / "new"
+    _note(old, body="舊根目錄\n")
+    search.build_index(old, link_weights={})
+    shutil.copytree(old, new)
+    _note(new, body="新根目錄\n")
+    assert cli.main(["show", SID, "--memory-root", str(new)]) == 0
+    out = capsys.readouterr().out
+    assert "新根目錄" in out and "舊根目錄" not in out
 
 
 def test_note_paths_matches_sorted_rglob(tmp_path):

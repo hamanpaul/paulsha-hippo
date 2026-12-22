@@ -6,6 +6,7 @@ import json
 import math
 import os
 import re
+import shlex
 import sqlite3
 import sys
 from collections import Counter
@@ -2261,7 +2262,7 @@ def _show(args: argparse.Namespace) -> int:
                 from .hooks._shortlist_common import applied_command
 
                 print(("" if text.endswith("\n") else "\n") + "---\n> 若這則記憶影響了你的做法，執行："
-                      f"`{applied_command(root, args.tool, args.session_id)} {fm['slice_id']}`")
+                      f"`{applied_command(root, args.tool, args.session_id)} {shlex.quote(str(fm['slice_id']))}`")
             append_read_event(
                 root, tool=args.tool, session_id=args.session_id,
                 sl_id=str(fm.get("slice_id", "")), path=path, project=str(fm.get("project", "")))
