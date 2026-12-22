@@ -8,7 +8,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable, Iterator
 
 
 VALID_STATES = {"split", "promoted", "no-findings", "skipped", "parked", "quarantined"}
@@ -130,27 +130,38 @@ def append_state(
             fcntl.flock(f.fileno(), fcntl.LOCK_UN)
 
 
-def _parse_events(lines: Any) -> list[dict[str, Any]]:
+def _iter_events(lines: Iterable[str]) -> Iterator[dict[str, Any]]:
     """Parse JSONL lines into events (blank lines skipped).
 
-    Shared by read_events 與 transition_state_atomic 持鎖時的重讀，確保兩者
-    從「同一套解析」摺疊，原子轉移的守門判定與 fold_events 的勝出判定同源。
+    read_events、fold_events 與 transition_state_atomic 持鎖時的重讀共用同一套解析，
+    原子轉移的守門判定因此與 fold_events 的勝出判定同源。
 
     Raises:
         ProcessingLedgerError: If a line is malformed JSON.
     """
-    events = []
     for line_num, line in enumerate(lines, start=1):
         line = line.strip()
         if not line:  # Skip blank lines
             continue
         try:
-            events.append(json.loads(line))
+            yield json.loads(line)
         except json.JSONDecodeError as e:
             raise ProcessingLedgerError(
                 f"Malformed JSON at line {line_num}: {e}"
             ) from e
-    return events
+
+
+def iter_events(memory_root: Path) -> Iterator[dict[str, Any]]:
+    """Stream events in file order under a shared lock (see read_events)."""
+    ledger_path = processing_path(memory_root)
+    if not ledger_path.exists():
+        return
+    with open(ledger_path, "r") as f:
+        fcntl.flock(f.fileno(), fcntl.LOCK_SH)
+        try:
+            yield from _iter_events(f)
+        finally:
+            fcntl.flock(f.fileno(), fcntl.LOCK_UN)
 
 
 def read_events(memory_root: Path) -> list[dict[str, Any]]:
@@ -166,35 +177,29 @@ def read_events(memory_root: Path) -> list[dict[str, Any]]:
     Raises:
         ProcessingLedgerError: If ledger contains malformed JSON
     """
-    ledger_path = processing_path(memory_root)
-
-    if not ledger_path.exists():
-        return []
-
-    with open(ledger_path, "r") as f:
-        fcntl.flock(f.fileno(), fcntl.LOCK_SH)
-        try:
-            return _parse_events(f)
-        finally:
-            fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+    return list(iter_events(memory_root))
 
 
-def _fold_indexed(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+def _fold_indexed(events: Iterable[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """Fold events into latest-per-session map by (ts, original_index).
 
     Latest timestamp wins deterministically；ts 相同時後追加者（index 較大）勝出。
     抽為純函式讓 transition_state_atomic 能在持鎖重讀後，用與 fold_events 完全
-    相同的勝出規則預判「這次 append 是否真的會成為最新狀態」。
+    相同的勝出規則預判「這次 append 是否真的會成為最新狀態」。只保留每個 session
+    目前的勝出事件，ledger 再大也不會整份進記憶體。輸出順序＝各 session 最早事件的 (ts, index)。
     """
-    indexed_events = [(event, idx) for idx, event in enumerate(events)]
-    indexed_events.sort(key=lambda x: (x[0].get("ts", ""), x[1]))
-
-    event_map: dict[str, dict[str, Any]] = {}
-    for event, _ in indexed_events:
+    winners: dict[str, tuple[str, int, dict[str, Any]]] = {}
+    first: dict[str, tuple[str, int]] = {}
+    for idx, event in enumerate(events):
         session_key = event.get("session_key")
-        if session_key:
-            event_map[session_key] = event
-    return event_map
+        if not session_key:
+            continue
+        ts = event.get("ts", "")
+        if session_key not in winners or ts >= winners[session_key][0]:
+            winners[session_key] = (ts, idx, event)
+        if session_key not in first or ts < first[session_key][0]:
+            first[session_key] = (ts, idx)
+    return {key: winners[key][2] for key in sorted(winners, key=first.__getitem__)}
 
 
 def fold_states(memory_root: Path) -> dict[str, str]:
@@ -218,7 +223,7 @@ def fold_events(memory_root: Path) -> dict[str, dict[str, Any]]:
     Returns:
         Dictionary mapping session_key to the latest event for that session
     """
-    return _fold_indexed(read_events(memory_root))
+    return _fold_indexed(iter_events(memory_root))
 
 
 def transition_state_atomic(
@@ -279,7 +284,7 @@ def transition_state_atomic(
         fcntl.flock(f.fileno(), fcntl.LOCK_EX)
         try:
             f.seek(0)
-            current = _fold_indexed(_parse_events(f)).get(session_key)
+            current = _fold_indexed(_iter_events(f)).get(session_key)
             current_state = str(current.get("state", "")) if current else ""
             if current_state not in expected:
                 return False, current_state or "unknown session"
@@ -295,7 +300,7 @@ def transition_state_atomic(
             # 持同一把鎖重讀，確認 append 後的勝出事件狀態確為 target——
             # 永不把「落地但被遮蔽」的轉移回報成功。
             f.seek(0)
-            after = _fold_indexed(_parse_events(f)).get(session_key)
+            after = _fold_indexed(_iter_events(f)).get(session_key)
             if not after or str(after.get("state", "")) != state:
                 return False, "fold-verify-failed"
             return True, ""

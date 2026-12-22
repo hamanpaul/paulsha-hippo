@@ -8,6 +8,8 @@
 """
 from __future__ import annotations
 
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 from paulsha_hippo.moc import frontmatter_io as fio
@@ -17,11 +19,28 @@ class ShowError(Exception):
     pass
 
 
+def _indexed_path(memory_root: Path, slice_id: str) -> Path | None:
+    """先問索引，省去走訪整個 knowledge 樹；索引缺席或過期時回 None 改走檔案搜尋。"""
+    db = memory_root / "runtime" / "indexes" / "retrieval.db"
+    if not db.is_file():
+        return None
+    try:
+        with closing(sqlite3.connect(db)) as conn:
+            row = conn.execute("SELECT path FROM slice_meta WHERE slice_id=?", (slice_id,)).fetchone()
+    except sqlite3.Error:
+        return None
+    path = Path(row[0]) if row and row[0] else None
+    return path if path is not None and path.name.endswith(f"--{slice_id}.md") and path.is_file() else None
+
+
 def resolve_ref(memory_root: Path, ref: str) -> Path:
     """``ref`` 是既存路徑則直接用；否則視為 slice_id，於 knowledge 目錄下唯一比對檔名。"""
     candidate = Path(ref)
     if candidate.is_file():
         return candidate
+    indexed = _indexed_path(memory_root, ref)
+    if indexed is not None:
+        return indexed
     hits = (
         sorted((memory_root / "knowledge").rglob(f"*--{ref}.md"))
         if (memory_root / "knowledge").is_dir()

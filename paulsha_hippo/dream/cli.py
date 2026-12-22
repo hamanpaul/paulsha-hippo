@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from contextlib import nullcontext
 from datetime import datetime
 from pathlib import Path
 
@@ -14,7 +15,7 @@ from ..janitor import config as janitor_config
 from ..janitor import scanner as janitor_scanner
 from ..ledger import dream as dream_ledger
 from ..ledger import processing
-from ..moc import runner as moc_runner
+from ..moc import fm_cache, runner as moc_runner
 from ..lib import idle
 from ..runtime_flags import load_flags
 from .. import followups, storage
@@ -213,19 +214,20 @@ def _run(args: argparse.Namespace) -> int:
                 "warnings": warnings,
             }
 
-        result = orchestrator.run_dream(
-            memory_root,
-            atomize_fn=atomize_fn,
-            janitor_fn=janitor_fn,
-            followups_fn=followups_fn,
-            moc_fn=moc_fn,
-            now=now,
-            config_hash=(
-                f"{atom_hash[:8] if atom_hash else 'invalid'}"
-                f":{jan_hash[:8] if jan_hash else 'invalid'}"
-            ),
-            dry_run=args.dry_run,
-        )
+        with nullcontext() if args.dry_run else fm_cache.active(memory_root):
+            result = orchestrator.run_dream(
+                memory_root,
+                atomize_fn=atomize_fn,
+                janitor_fn=janitor_fn,
+                followups_fn=followups_fn,
+                moc_fn=moc_fn,
+                now=now,
+                config_hash=(
+                    f"{atom_hash[:8] if atom_hash else 'invalid'}"
+                    f":{jan_hash[:8] if jan_hash else 'invalid'}"
+                ),
+                dry_run=args.dry_run,
+            )
         print(json.dumps(result, sort_keys=True, indent=2))
         return 0
     finally:

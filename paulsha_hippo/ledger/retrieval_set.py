@@ -42,6 +42,18 @@ def active_record_ids(lifecycle_path: Path) -> set[str]:
     return active_ids
 
 
+_last_fold: tuple[List[LifecycleEvent], int, dict] | None = None
+
+
+def _fold_memo(events: List[LifecycleEvent]) -> dict:
+    """同一份 events 逐批查詢時只摺疊一次（索引重建每 100 筆查一次）。"""
+    global _last_fold
+    memo = _last_fold
+    if memo is None or memo[0] is not events or memo[1] != len(events):
+        memo = _last_fold = (events, len(events), fold_lifecycle(events))
+    return memo[2]
+
+
 def active_records(
     memory_root: Path,
     record_ids: List[str],
@@ -69,7 +81,7 @@ def active_records(
         # No lifecycle events means all records are in default active state
         return record_ids
 
-    lifecycle_state = fold_lifecycle(lifecycle_events)
+    lifecycle_state = _fold_memo(lifecycle_events)
     
     result = []
     for rid in record_ids:

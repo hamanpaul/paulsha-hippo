@@ -2256,6 +2256,12 @@ def _show(args: argparse.Namespace) -> int:
         from .usage_read import append_read_event
 
         try:
+            if args.agent and fm.get("slice_id"):
+                # 讀完當下才知道有沒有用上；shortlist 的同款指引此時多半已離開視野。
+                from .hooks._shortlist_common import applied_command
+
+                print(("" if text.endswith("\n") else "\n") + "---\n> 若這則記憶影響了你的做法，執行："
+                      f"`{applied_command(root, args.tool, args.session_id)} {fm['slice_id']}`")
             append_read_event(
                 root, tool=args.tool, session_id=args.session_id,
                 sl_id=str(fm.get("slice_id", "")), path=path, project=str(fm.get("project", "")))

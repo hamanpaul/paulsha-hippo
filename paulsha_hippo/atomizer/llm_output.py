@@ -122,13 +122,6 @@ def _previous_non_whitespace_index(raw: str, index: int) -> int | None:
     return None
 
 
-def _previous_non_whitespace(raw: str, index: int) -> str | None:
-    position = _previous_non_whitespace_index(raw, index)
-    if position is not None:
-        return raw[position]
-    return None
-
-
 def _has_plaintext_array_label(raw: str, previous_position: int, start: int) -> bool:
     line_start = raw.rfind("\n", 0, previous_position) + 1
     prefix = raw[line_start:start].strip()

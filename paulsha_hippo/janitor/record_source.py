@@ -9,9 +9,12 @@ from types import MappingProxyType
 from typing import Any, Mapping
 
 from paulsha_hippo.atomizer.slice_frontmatter import PROVENANCE_KEYS
+from paulsha_hippo.moc import fm_cache
+
+from paulsha_hippo.moc.frontmatter_io import load_yaml
 
 try:
-    import yaml
+    import yaml  # noqa: F401
     HAS_YAML = True
 except ImportError:
     HAS_YAML = False
@@ -53,7 +56,7 @@ def _parse_frontmatter(text: str) -> Mapping[str, Any] | None:
     # Parse YAML if available, else JSON
     if HAS_YAML:
         try:
-            data = yaml.safe_load(block)
+            data = load_yaml(block)
             if isinstance(data, dict):
                 return data
         except Exception:
@@ -157,7 +160,7 @@ def iter_records(knowledge_root: Path) -> tuple[list[KnowledgeRecord], list[str]
     warnings: list[str] = []
     seen_record_ids: set[str] = set()
     
-    for md_path in sorted(knowledge_root.rglob("*.md")):
+    for md_path in fm_cache.note_paths(knowledge_root):
         if md_path.is_symlink():
             warnings.append(f"{md_path}: symlink not allowed; skipped")
             continue
@@ -169,13 +172,14 @@ def iter_records(knowledge_root: Path) -> tuple[list[KnowledgeRecord], list[str]
         if file_size > MAX_RECORD_FILE_BYTES:
             warnings.append(f"{md_path}: file too large ({file_size} bytes); skipped")
             continue
-        try:
-            text = md_path.read_text(encoding="utf-8")
-        except Exception:
-            warnings.append(f"{md_path}: could not read file")
-            continue
-        
-        data = _parse_frontmatter(text)
+        data = fm_cache.get(md_path)
+        if data is None:
+            try:
+                text = md_path.read_text(encoding="utf-8")
+            except Exception:
+                warnings.append(f"{md_path}: could not read file")
+                continue
+            data = _parse_frontmatter(text)
         if data is None:
             warnings.append(f"{md_path}: unparseable frontmatter; skipped")
             continue

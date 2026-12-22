@@ -170,15 +170,18 @@ def backlog_census(memory_root: Path, *, now: str | None = None) -> dict[str, An
     knowledge = memory_root / "knowledge"
     if knowledge.exists():
         from ..lib.lifecycle.schema import compute_checksum
-        from ..moc import frontmatter_io
+        from ..moc import fm_cache, frontmatter_io
         from ..noise import is_generic_title
 
         for path in knowledge.rglob("*.md"):
-            try:
-                frontmatter, body = frontmatter_io.read(path.read_text(encoding="utf-8"))
-            except (OSError, UnicodeError):
-                invalid_frontmatter += 1
-                continue
+            frontmatter = fm_cache.get(path)
+            if frontmatter is None:
+                try:
+                    frontmatter, body = frontmatter_io.read(path.read_text(encoding="utf-8"))
+                except (OSError, UnicodeError):
+                    invalid_frontmatter += 1
+                    continue
+                frontmatter[fm_cache.BODY_OK] = str(frontmatter.get("checksum")) == compute_checksum(body)
             # 生成的 MOC 索引檔依設計不帶 slice frontmatter，計入會讓這些指標
             # 永遠無法歸零而失去診斷價值（issue #64）。以欄位而非檔名判別。
             if str(frontmatter.get("memory_layer") or "") == "moc":
@@ -187,7 +190,7 @@ def backlog_census(memory_root: Path, *, now: str | None = None) -> dict[str, An
             if not frontmatter or any(field not in frontmatter for field in required):
                 invalid_frontmatter += 1
                 continue
-            if str(frontmatter.get("checksum")) != compute_checksum(body):
+            if not frontmatter[fm_cache.BODY_OK]:
                 invalid_checksum += 1
             title = frontmatter.get("atom_title") or frontmatter.get("title") or frontmatter.get("session_title")
             generic_title += int(is_generic_title(str(title or "")))

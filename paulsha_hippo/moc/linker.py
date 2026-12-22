@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from ..ledger import relations
-from . import frontmatter_io as fio
+from . import fm_cache, frontmatter_io as fio
 
 
 def _slice_files(memory_root: Path) -> tuple[dict[str, Path], list[str]]:
@@ -17,9 +17,9 @@ def _slice_files(memory_root: Path) -> tuple[dict[str, Path], list[str]]:
     knowledge = memory_root / "knowledge"
     if not knowledge.exists():
         return mapping, warnings
-    for path in sorted(knowledge.rglob("*.md")):
+    for path in fm_cache.note_paths(knowledge):
         try:
-            fm, _ = fio.read(path.read_text(encoding="utf-8"))
+            fm = fm_cache.get(path) or fio.read(path.read_text(encoding="utf-8"))[0]
         except (OSError, UnicodeDecodeError) as exc:
             warnings.append(f"{path.name}: linker skipped ({exc})")
             continue
@@ -41,7 +41,7 @@ def materialize_links(memory_root: Path) -> tuple[dict[str, int], list[str]]:
     files, warnings = _slice_files(memory_root)
     # build bidirectional adjacency
     related: dict[str, set[str]] = {sid: set() for sid in files}
-    for edge in relations.read_edges(memory_root):
+    for edge in relations.iter_edges(memory_root):
         etype = edge.get("type")
         frm = str(edge.get("from", ""))
         to = str(edge.get("to", ""))
@@ -59,7 +59,7 @@ def materialize_links(memory_root: Path) -> tuple[dict[str, int], list[str]]:
     weights: dict[str, int] = {}
     for sid, path in files.items():
         try:
-            fm, body = fio.read(path.read_text(encoding="utf-8"))
+            fm = fm_cache.get(path) or fio.read(path.read_text(encoding="utf-8"))[0]
             links: list[str] = []
             for node in sorted(related.get(sid, set())):
                 if node.startswith("slice:"):
@@ -75,7 +75,9 @@ def materialize_links(memory_root: Path) -> tuple[dict[str, int], list[str]]:
             # overwrite proposal title with a filename-derived generic stem.
             if not fm.get("title"):
                 updates["title"] = title
-            fio.update(path, updates)
+            # 內容已是目標值就不重寫：否則每輪會改寫並 fsync 全部筆記。
+            if any(key not in fm or fm[key] != value for key, value in updates.items()):
+                fio.update(path, updates)
         except Exception as exc:  # fail-soft: 單一壞 slice 不中止 linker
             warnings.append(f"{path.name}: linker skipped ({exc})")
             continue

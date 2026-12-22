@@ -14,7 +14,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 
 VALID_EDGE_TYPES = {
@@ -171,14 +171,19 @@ def append_edges(
 
 
 def read_edges(memory_root: Path) -> list[dict[str, Any]]:
+    """Read all edges from the relations ledger into a list (see iter_edges)."""
+    return list(iter_edges(memory_root))
+
+
+def iter_edges(memory_root: Path) -> Iterator[dict[str, Any]]:
     """
-    Read all edges from the relations ledger.
+    Stream edges from the relations ledger without holding them all in memory.
 
     Args:
         memory_root: Root directory for memory storage.
 
     Returns:
-        List of edge dictionaries.
+        Edge dictionaries in file order.
 
     Raises:
         RelationsLedgerError: If a line contains malformed JSON.
@@ -186,25 +191,27 @@ def read_edges(memory_root: Path) -> list[dict[str, Any]]:
     ledger_path = relations_path(memory_root)
 
     if not ledger_path.exists():
-        return []
+        return
 
     committed_publications: set[str] = set()
     publication_journal = memory_root / "runtime" / "ledger" / "publication.jsonl"
     if publication_journal.exists():
         try:
-            for line in publication_journal.read_text(encoding="utf-8").splitlines():
-                try:
-                    event = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                if event.get("event") == "publish_commit" and isinstance(event.get("publication_id"), str):
-                    committed_publications.add(event["publication_id"])
+            with publication_journal.open(encoding="utf-8") as journal:
+                for line in journal:
+                    if "publish_commit" not in line:
+                        continue
+                    try:
+                        event = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if event.get("event") == "publish_commit" and isinstance(event.get("publication_id"), str):
+                        committed_publications.add(event["publication_id"])
         except (OSError, UnicodeError):
             # A missing/unreadable publication journal must not expose a
             # transaction-bound edge to MOC/index consumers.
             committed_publications = set()
 
-    edges = []
     with open(ledger_path, "r") as f:
         fcntl.flock(f.fileno(), fcntl.LOCK_SH)
         try:
@@ -212,21 +219,18 @@ def read_edges(memory_root: Path) -> list[dict[str, Any]]:
                 line = line.strip()
                 if not line:
                     continue
-
                 try:
                     edge = json.loads(line)
-                    publication_id = edge.get("publication_id")
-                    if publication_id and publication_id not in committed_publications:
-                        continue
-                    edges.append(edge)
                 except json.JSONDecodeError as e:
                     raise RelationsLedgerError(
                         f"malformed JSON at line {line_num}: {e}"
                     )
+                publication_id = edge.get("publication_id")
+                if publication_id and publication_id not in committed_publications:
+                    continue
+                yield edge
         finally:
             fcntl.flock(f.fileno(), fcntl.LOCK_UN)
-
-    return edges
 
 
 def neighbors(memory_root: Path, node: str) -> list[dict[str, Any]]:

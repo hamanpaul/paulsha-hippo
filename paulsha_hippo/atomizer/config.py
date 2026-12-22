@@ -304,19 +304,6 @@ def resolve_agent_exec_settings() -> tuple[tuple[str, ...], str]:
     return command, model
 
 
-def build_agent_exec_env(
-    *,
-    max_output_tokens: int | None = None,
-) -> dict[str, str]:
-    # Kept as a compatibility helper for callers that construct a launcher env.
-    # Hippo never resolves or forwards provider URLs; only the fixed output cap
-    # is a non-secret value that may cross the child-process boundary.
-    env: dict[str, str] = {}
-    if max_output_tokens is not None:
-        env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = str(max_output_tokens)
-    return env
-
-
 def load_config(
     default_dir: str | Path | None = None,
     override_path: str | Path | None | object = _DEFAULT_SENTINEL

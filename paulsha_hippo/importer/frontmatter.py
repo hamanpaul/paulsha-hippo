@@ -22,11 +22,6 @@ def _value(value: object) -> str:
     return str(value).replace("\n", " ")
 
 
-def _required_value(value: object, default: str = "_unknown") -> str:
-    rendered = _value(value)
-    return rendered if rendered else default
-
-
 # YAML plain scalars may not start with an indicator char (flow markers, block
 # markers, etc.); a leading '[' or '{' otherwise opens an unterminated flow
 # collection. See #139.
