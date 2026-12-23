@@ -41,3 +41,19 @@ def test_unexpected_distiller_content_is_still_fully_parsed(parsed, line):
     except Exception:  # get() 會把它當成非正規檔案，交回各呼叫端的 parser
         pass
     assert line in parsed[-1]
+
+
+def test_block_written_by_the_real_dumper_is_skipped(parsed):
+    # render() 寫出的單行 JSON 會在同一輪由 linker 經 frontmatter_io.dump 改寫成這個格式
+    fm = {
+        "slice_id": "sl-1", "title": "t",
+        "distiller": {
+            "profile_id": "claude", "tier": 1, "observed_model": None, "stderr": "",
+            "attempts": [{"attempt_index": 1, "elapsed_seconds": 1.5, "stderr": "agent timed out after 9s"}],
+            "chunk_provenance": [{"chunk_index": 0, "profile_id": "claude"}],
+        },
+        "aliases": ["甲"],
+    }
+    result = fm_cache._project(fm_cache.frontmatter_io.dump(fm, "body\n"))
+    assert "distiller" not in parsed[-1]
+    assert result["aliases"] == ["甲"]
