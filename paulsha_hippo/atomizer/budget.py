@@ -16,6 +16,9 @@ INPUT_SAFETY_MARGIN = 0.10
 SAFE_INPUT_TOKENS = int(MAX_INPUT_TOKENS * (1.0 - INPUT_SAFETY_MARGIN))
 MAX_OUTPUT_TOKENS = 2_048
 MAX_PROMPT_ARGV_BYTES = 48 * 1024
+# 附上其他批對照時的範圍，等於實測過品質的範圍：4 批以上會大量漏寫。
+MAX_SESSION_CONTEXT_CHUNKS = 3
+MAX_SESSION_CONTEXT_BYTES = 96 * 1024
 
 
 class ContextBudgetExceeded(ValueError):
@@ -258,3 +261,29 @@ def pack_prompt_chunks(
             )
         )
     return chunks
+
+
+def session_context_prompts(chunks: list[PromptChunk]) -> tuple[str, ...] | None:
+    """每批 prompt 加上其他批的內容；不適用時回 ``None``，照原 prompt 執行。
+
+    各批自己的 fragments 仍受 ``pack_prompt_chunks`` 的兩道上限約束，這裡只加
+    唯讀對照，讓前面的批次看得到後面的撤回與更正。
+    """
+    from .prompt import with_session_context
+
+    if not 1 < len(chunks) <= MAX_SESSION_CONTEXT_CHUNKS:
+        return None
+    owned = [{part.original_fragment_index for part in chunk.parts} for chunk in chunks]
+    if sum(map(len, owned)) != len(set().union(*owned)):
+        # 同一 fragment 跨批時，輸出的 index 分不出 part，無法判斷 finding 屬於哪一批。
+        return None
+    prompts = tuple(
+        with_session_context(
+            chunk.prompt,
+            [part.as_fragment() for other in chunks if other is not chunk for part in other.parts],
+        )
+        for chunk in chunks
+    )
+    if any(len(prompt.encode("utf-8")) > MAX_SESSION_CONTEXT_BYTES for prompt in prompts):
+        return None
+    return prompts

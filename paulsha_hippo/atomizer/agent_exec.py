@@ -338,6 +338,7 @@ class CachingAgentClient(AgentClient):
         prompts: Sequence[str],
         *,
         cache_keys: Sequence[str] | None = None,
+        context_prompts: Sequence[str] | None = None,
         response_validator: Callable[[str], object] | None = None,
         response_schema: str | None = None,
     ) -> tuple[str, ...]:
@@ -436,6 +437,7 @@ class CachingAgentClient(AgentClient):
             outputs = tuple(
                 self._inner.run_session(
                     frozen_prompts,
+                    context_prompts=context_prompts,
                     response_validator=response_validator,
                     on_chunk_validated=_land_validated_chunk,
                 )
