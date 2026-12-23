@@ -5,6 +5,7 @@ stdlib-only、自足（#228 對抗審查 F3）。"""
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -113,6 +114,23 @@ def _copilot_event_payload(event: dict[str, Any]) -> tuple[str | None, str]:
 
 
 
+# codex 把 AGENTS.md 全文與環境資訊當成 user 訊息注入每個 session；它不是使用者說的話，
+# 留著會讓同一份專案說明在每個 session 被重新蒸餾一次。只認 codex 的完整外框，
+# 行首可帶 inbox 的清單編號（``1. ``）；缺結尾標記時原樣保留。
+_INJECTED_CONTEXT = re.compile(
+    r"^(?:\d+\. )?(?:"
+    r"# AGENTS\.md instructions for [^\n]*\n\s*<INSTRUCTIONS>\n.*?\n</INSTRUCTIONS>"
+    r"|<environment_context>\n.*?\n</environment_context>"
+    r")[ \t]*(?:\n|\Z)",
+    re.MULTILINE | re.DOTALL,
+)
+
+
+def strip_injected_context(text: str) -> str:
+    """移除 codex 注入的 AGENTS.md 與 environment_context 區塊，其餘文字原樣保留。"""
+    return _INJECTED_CONTEXT.sub("", text)
+
+
 def read_codex_rollout(path: str | Path) -> dict[str, Any]:
     """Best-effort: extract user message text from a codex rollout .jsonl.
     Codex stores turns as 'response_item' records; user turns carry role=='user'
@@ -143,7 +161,7 @@ def read_codex_rollout(path: str | Path) -> dict[str, Any]:
                 if isinstance(block, dict) and isinstance(block.get("text"), str) and block["text"].strip():
                     texts.append(block["text"])
         if payload.get("role") == "user":
-            prompts.extend(texts)
+            prompts.extend(kept for text in texts if (kept := strip_injected_context(text)).strip())
         elif texts:
             assistant_messages.append("\n".join(texts))
     return {
