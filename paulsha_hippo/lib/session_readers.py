@@ -116,11 +116,12 @@ def _copilot_event_payload(event: dict[str, Any]) -> tuple[str | None, str]:
 
 # codex 把 AGENTS.md 全文與環境資訊當成 user 訊息注入每個 session；它不是使用者說的話，
 # 留著會讓同一份專案說明在每個 session 被重新蒸餾一次。只認 codex 的完整外框，
-# 行首可帶 inbox 的清單編號（``1. ``）；缺結尾標記時原樣保留。
+# 行首可帶 inbox 的清單編號（``1. ``）；缺結尾標記時原樣保留，也不跨進下一則注入訊息。
 _INJECTED_CONTEXT = re.compile(
     r"^(?:\d+\. )?(?:"
-    r"# AGENTS\.md instructions for [^\n]*\n\s*<INSTRUCTIONS>\n.*?\n</INSTRUCTIONS>"
-    r"|<environment_context>\n.*?\n</environment_context>"
+    r"# AGENTS\.md instructions for [^\n]*\n\s*<INSTRUCTIONS>\n"
+    r"(?:(?!^\d+\. (?:# AGENTS\.md instructions for |<environment_context>)).)*?\n</INSTRUCTIONS>"
+    r"|<environment_context>\n(?:(?!^\d+\. ).)*?\n</environment_context>"
     r")[ \t]*(?:\n|\Z)",
     re.MULTILINE | re.DOTALL,
 )

@@ -48,3 +48,17 @@ def test_lookalikes_are_untouched(text):
 
 def test_text_after_the_block_is_kept():
     assert strip_injected_context(f"{AGENTS}\n接著請修這個 bug") == "接著請修這個 bug"
+
+
+def test_unclosed_block_does_not_swallow_following_prompts():
+    unclosed = AGENTS.removesuffix("\n</INSTRUCTIONS>")
+    text = f"1. {unclosed}\n2. {ENV}\n3. 結尾標記長這樣：\n</INSTRUCTIONS>\n請說明\n"
+    out = strip_injected_context(text)
+    assert "分支政策" in out and "請說明" in out and "結尾標記長這樣" in out
+    env = f"1. <environment_context>\n  <cwd>/x</cwd>\n2. 請看：\n</environment_context>\n"
+    assert strip_injected_context(env) == env
+
+
+def test_numbered_lists_inside_instructions_do_not_end_the_block():
+    block = AGENTS.replace("- 不得直推 main", "1. 先開分支\n2. 再開 PR")
+    assert strip_injected_context(f"1. {block}\n2. 修 bug") == "2. 修 bug"
