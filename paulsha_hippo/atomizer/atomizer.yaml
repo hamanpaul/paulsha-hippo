@@ -39,9 +39,6 @@ external_agents:
       enabled: true
       tier: 1
       priority: 10
-      # 達 131072 才會在切成 2–3 批的 session 附上其他批的內容供對照。只有實測過的
-      # profile 才宣告；省略即 32768，維持原本的 prompt。
-      provider_context: 200000
       # issue #89: 1800s deadline cap (#85) / 240s per chunk ~= 7.5 chunks;
       # keep 7-chunk sessions on tier-1 instead of falling to tier-2 cg.
       max_session_chunks: 7

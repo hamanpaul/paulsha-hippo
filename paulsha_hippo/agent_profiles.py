@@ -22,8 +22,6 @@ from typing import Any, Callable, ClassVar, Mapping, Protocol, Sequence
 ROUTER_CONTRACT_VERSION = "1"
 RESPONSE_SCHEMA_VERSION = "1"
 MIN_PROVIDER_CONTEXT = 32_768
-# 宣告的 provider_context 達到此值，才會收到附有其他批內容的 prompt（上限 96 KiB）。
-SESSION_CONTEXT_MIN_PROVIDER = 131_072
 # Bound for a *single* agent call; hang protection. Raised 300 -> 600 by issue
 # #119. 300s was calibrated from the same measurements as
 # FIXED_PER_CHUNK_DEADLINE_SECONDS below (per-chunk completion of roughly
@@ -560,7 +558,6 @@ def default_profiles() -> tuple[AgentProfile, ...]:
         model=model, effort=effort, supported_efforts=efforts, argv=argv,
         supported_models=(model,), enabled=profile_id not in disabled,
         max_session_chunks=max_session_chunks,
-        provider_context=200_000 if profile_id == "claude" else MIN_PROVIDER_CONTEXT,
     ) for profile_id, tier, priority, traits, tasks, model, effort, efforts, argv, max_session_chunks in rows)
 
 
@@ -780,7 +777,6 @@ class ExternalAgentRouter:
                     "model": profile.model,
                     "effort": profile.effort,
                     "max_session_chunks": profile.max_session_chunks,
-                    "provider_context": profile.provider_context,
                     "command_fingerprint": profile.command_fingerprint(),
                     "fallback_on": profile.fallback_on,
                 }
@@ -978,7 +974,6 @@ class ExternalAgentRouter:
         self,
         prompts: Sequence[str],
         *,
-        context_prompts: Sequence[str] | None = None,
         response_validator: ResponseValidator | None = None,
         on_chunk_validated: Callable[[int, str, AgentRunResult], None] | None = None,
     ) -> tuple[str, ...]:
@@ -1001,19 +996,11 @@ class ExternalAgentRouter:
         ``CachingAgentClient``) persist a validated chunk immediately instead
         of waiting for the whole session to succeed, so a later exhaustion on
         a subsequent chunk cannot erase already-validated work.
-
-        ``context_prompts`` is an optional variant of the same session whose
-        prompts also carry the other batches as reference. Each profile gets
-        the variant its declared ``provider_context`` can hold, so a small
-        fallback model still receives the bounded prompt.
         """
         frozen_prompts = tuple(str(prompt) for prompt in prompts)
         if not frozen_prompts:
             return ()
         total_chunks = len(frozen_prompts)
-        frozen_context = tuple(context_prompts) if context_prompts is not None else frozen_prompts
-        if len(frozen_context) != total_chunks:
-            raise ValueError("context_prompts must match the frozen prompt session")
         session_deadline = session_deadline_seconds(total_chunks)
         # The call budget scales with chunk count the same way the time
         # budget does (issue #89), but only when this router was constructed
@@ -1120,17 +1107,12 @@ class ExternalAgentRouter:
             attempt_index = len(attempts) + 1
             attempt_started = time.monotonic()
             outputs_this_attempt: list[str] = []
-            profile_prompts = (
-                frozen_context
-                if profile.provider_context >= SESSION_CONTEXT_MIN_PROVIDER
-                else frozen_prompts
-            )
             # Resume from the first chunk with no validated output rather than
             # restarting the whole frozen sequence.
             resume_from = next(index for index in range(total_chunks) if index not in validated)
             try:
                 for index in range(resume_from, total_chunks):
-                    prompt = profile_prompts[index]
+                    prompt = frozen_prompts[index]
                     chunk_started = time.monotonic()
                     remaining_seconds = session_deadline - (chunk_started - started)
                     if remaining_seconds <= 0:
