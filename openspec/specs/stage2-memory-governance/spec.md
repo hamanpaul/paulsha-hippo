@@ -1165,11 +1165,11 @@ atomizer SHALL 在發布前對 slice body 以 `atomizer/slice_frontmatter.CITE_R
 
 ### Requirement: 跨 session supersedes 連結（即時）
 
-atomizer 的 `_attach_unambiguous_supersedes` SHALL 放寬為跨 session：同 project（或同 family）、canonical title 或 aliases 完全相等、`captured_at` 不早於（`recency_key(old) <= recency_key(new)`——同 session 重蒸餾共用時間戳者亦可連結）、checksum 不同的既存 active slice SHALL 被新 slice `supersedes`；即時路徑不區分 session（等時戳的跨 session 配對若同時滿足上述條件且唯一，亦會連結），並 `relations.append_edge(type="supersedes")`。
+atomizer 的 `_attach_unambiguous_supersedes` SHALL 放寬為跨 session：同 project、canonical title 或 aliases 完全相等、`captured_at` 不早於（`recency_key(old) <= recency_key(new)`——同 session 重蒸餾共用時間戳者亦可連結）、checksum 不同的既存 slice，唯一符合時 SHALL 被新 slice `supersedes`（比對不讀 lifecycle 狀態）；即時路徑不區分 session（等時戳的跨 session 配對若同時滿足上述條件且唯一，亦會連結），並 `relations.append_edge(type="supersedes")`。
 
 #### Scenario: 重跑與後續生命週期
 - **WHEN** 系統檢查新舊切片的取代關係
-- **THEN** 舊筆已 decayed 者 SHALL 跳過。下游 SHALL 沿用既有 janitor `decay_superseded` → lifecycle `decayed` → `search(include_decayed=False)` 路徑，MUST NOT 新增第二套 decay。沒有 family 設定時，不同 project 的 slice MUST NOT 被連結。
+- **THEN** 舊筆已 decayed 時，連結 MUST NOT 使 janitor 對它再產生 decay 事件。下游 SHALL 沿用既有 janitor `decay_superseded` → lifecycle `decayed` → `search(include_decayed=False)` 路徑，MUST NOT 新增第二套 decay。不同 project 的 slice MUST NOT 被連結，不論是否設定 `families:`。
 
 #### Scenario: 跨 session 同標題即時 supersedes
 - **WHEN** 新 session 蒸餾出與既存 active slice 同 project、canonical title 相同、checksum 不同且較新的 slice
@@ -1179,8 +1179,8 @@ atomizer 的 `_attach_unambiguous_supersedes` SHALL 放寬為跨 session：同 p
 - **WHEN** 一筆新 slice 對應 2 筆同標題舊筆，或兩筆標題僅 Jaccard 0.7 相似
 - **THEN** 即時路徑 MUST NOT 寫入任一 `supersedes`
 
-#### Scenario: 跨 project 且無 family 不連結
-- **WHEN** `ot-ti-mirror` 的「Flash Layout and Image Artifacts」與 `MCU-Octopus` 的「雙目標 Flash Layout」且 `projects.yaml` 無 `families:`
+#### Scenario: 跨 project 不連結
+- **WHEN** `ot-ti-mirror` 的「Flash Layout and Image Artifacts」與 `MCU-Octopus` 的「雙目標 Flash Layout」
 - **THEN** MUST NOT 連結該對
 
 ### Requirement: session 狀態內容降為 episodic 層

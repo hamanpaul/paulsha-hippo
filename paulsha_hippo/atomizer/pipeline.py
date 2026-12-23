@@ -682,8 +682,7 @@ def _attach_unambiguous_supersedes(
     ``+08:00`` 與 fragment YAML round-trip 後的 ``2026-05-31 00:00:00+00:00``，
     字串序會把 ``07:00:00+08:00`` 判成晚於 ``00:00:00Z``，合法前身因此漏連。
 
-    專案仍要求嚴格相等：跨專案配對只透過 ``projects.yaml`` 的 ``families:``
-    開通，而 publish 這條路徑不讀 projects.yaml，所以它一律不跨專案。
+    專案要求嚴格相等；``projects.yaml`` 的 ``families:`` 不影響這裡。
     """
     def slice_title(frontmatter: Mapping[str, Any]) -> str:
         key = "atom_title" if frontmatter.get("atom_title") else "session_title"
