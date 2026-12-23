@@ -27,7 +27,8 @@ A model following this skill scored low on these cases (input / expected / got /
 {failures}
 
 Propose exactly ONE bounded edit (add, replace, or delete a small section) that should
-improve performance on such cases. Keep the skill's structure and frontmatter intact.
+improve performance on such cases. Never relax the rules that exclude agent instructions,
+system-prompt or tool-usage boilerplate, and session status: returning no findings for them is correct. Keep the skill's structure and frontmatter intact.
 Return ONLY the complete edited SKILL.md, with no commentary and no code fences.
 """
 

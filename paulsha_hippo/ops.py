@@ -1066,6 +1066,9 @@ def run_install_service(*, enable: bool, home_dir: str | None = None, skillopt_w
     if not _systemd_user_available():
         print("systemd --user 不可用。fallback：以任一 supervisor 執行前景模式：")
         print("  hippo dream supervise   # interval + require-idle，等價 systemd timer 語意")
+        if skillopt_weekly:
+            print("FAIL: 每週 skillopt 需要 systemd --user，未安裝；請自行排程 hippo skillopt run", file=sys.stderr)
+            return 1
         return 0
     unit_dir.mkdir(parents=True, exist_ok=True)
     written = []

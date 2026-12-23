@@ -859,6 +859,10 @@ Stage 2 SHALL provide a `paulshaclaw/memory/skillopt/` code module that refines 
 - **WHEN** the train or validation set exceeds the configured sample size
 - **THEN** the run MUST use at most `train_sample`／`val_sample` items, spread across projects and chosen deterministically from the ISO week of the supplied `now`, and MUST pass at most `reference_sample` reference exemplars to the judge
 
+#### Scenario: Correct silence is not penalized
+- **WHEN** a fragment holds only agent instructions, system-prompt or tool-usage boilerplate, or session status
+- **THEN** the judge MUST receive the source fragment, an empty result MUST be scored by the judge alone, and train items without a judge MUST NOT be reported to the optimizer as failures merely for being empty
+
 #### Scenario: Tuned skill is stored outside the package
 - **WHEN** a candidate is accepted and `skill_path` is package-relative
 - **THEN** the tuned skill and its backup MUST be written under the hippo config root and the packaged skill MUST remain unchanged; the atomizer MUST use the tuned skill only while the packaged skill it was derived from is unchanged

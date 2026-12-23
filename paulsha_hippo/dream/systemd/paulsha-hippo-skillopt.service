@@ -7,4 +7,5 @@ CPUWeight=20
 MemoryHigh=20%
 MemoryMax=30%
 TasksMax=256
-ExecStart=/usr/bin/env python3 -m paulsha_hippo.cli skillopt run --memory-root %h/.agents/memory
+# 不帶 --memory-root：沿用 CLI 的路徑解析（config.yaml 的 memory_root）。
+ExecStart=/usr/bin/env python3 -m paulsha_hippo.cli skillopt run

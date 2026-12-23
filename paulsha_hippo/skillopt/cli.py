@@ -37,6 +37,7 @@ DEFAULT_REFERENCE_SAMPLE = 3
 # judge 評分有波動；小於此幅度視為雜訊，不改寫 skill。
 DEFAULT_MIN_GAIN = 0.05
 _SAMPLE_BODY_CHARS = (400, 12_000)
+_SOURCE_CHARS = 12_000
 
 
 @dataclass(frozen=True)
@@ -163,6 +164,9 @@ def _prepare_dataset(
     for item in items:
         gold = item.get("gold")
         gold_dict = dict(gold) if isinstance(gold, dict) else {"value": gold}
+        source = "\n\n".join(f.body for f in item.get("input") or [])[:_SOURCE_CHARS]
+        if source:
+            gold_dict["source"] = source
         prepared.append(
             {
                 **item,
@@ -260,11 +264,13 @@ def run_optimize(
     target = atomizer_cli.effective_skill_path(packaged, tuned_path)
     seeded = tuned_path is not None and target != tuned_path and not dry_run
     if seeded:
-        # 尚無有效改寫版：複製出貨版來最佳化。沒有 base 標記的副本不會被 atomizer 採用。
+        # 尚無有效改寫版：先放一份與出貨版相同的副本和 base 標記（此時採用哪份都一樣），
+        # 之後改寫只剩 optimize_skill 內的單一原子替換，與 ledger 一起成功或一起回滾。
         marker = atomizer_cli.skill_base_marker(tuned_path)
         base_bytes = packaged.read_bytes()
-        marker.unlink(missing_ok=True)
         tuned_path.parent.mkdir(parents=True, exist_ok=True)
+        tuned_path.unlink(missing_ok=True)
+        marker.write_text(hashlib.sha256(base_bytes).hexdigest() + "\n", encoding="utf-8")
         tuned_path.write_bytes(base_bytes)
         target = tuned_path
 
@@ -281,15 +287,14 @@ def run_optimize(
             record_path=Path(record_path),
             accept_threshold=resolved_skillopt.min_gain,
         )
-        if seeded and result.get("accepted"):
-            marker.write_text(hashlib.sha256(base_bytes).hexdigest() + "\n", encoding="utf-8")
     except SkillOptError as exc:
         print(f"skillopt: cannot optimize: {exc}")
         return 2
 
     finally:
-        if seeded and not marker.exists():
-            tuned_path.unlink(missing_ok=True)
+        if seeded and tuned_path.is_file() and tuned_path.read_bytes() == base_bytes:
+            tuned_path.unlink()
+            marker.unlink(missing_ok=True)
 
     payload = dict(result)
     errored = payload.get("reason") == "error"

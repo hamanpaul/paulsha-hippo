@@ -9,6 +9,7 @@
 - **Fail-closed**：rollout、optimizer、judge 任一模型失敗都不會留下半套結果；skill 維持原樣。
 - **不接 dream**：由獨立的每週 timer 或人工執行。
 - **有界成本**：每輪只抽 `val_sample`＋`train_sample` 筆（各 project 輪流、每週換一批），呼叫數約 `val×4 + train + 1`，預設 57 次；單次失敗重試一次。
+- **不獎勵多寫**：評審看得到原文；沒有可重用知識時，不產生 slice 才是滿分，把樣板或 agent 指令寫成筆記要扣分。
 - **雜訊門檻**：平均分數要進步超過 `min_gain` 才改寫。
 - **改寫位置**：結果寫到 `~/.config/paulsha-hippo/skills/`，出貨版不動；舊版備份在同處的 `skillopt-history/`。出貨版更新後，改寫版自動失效，等下次重新最佳化。要手動還原，刪掉該目錄下的 `atomize-knowledge-slice.md` 即可。
 - **Judge scope**：LLM judge 只評原子化品質（顆粒度、概念邊界、one-concept-per-slice、relations），**不**負責 project 判定；project 仍由 importer / `project_resolver` 決定。

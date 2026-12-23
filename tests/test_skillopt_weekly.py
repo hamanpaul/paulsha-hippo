@@ -134,3 +134,76 @@ def test_new_settings_are_validated(tmp_path, key, value):
     path.write_text(f"{key}: {value}\n", encoding="utf-8")
     with pytest.raises(so.SkillOptConfigError):
         so.load_skillopt_config(atomizer_cfg=None, config_path=path)
+
+
+def test_ledger_and_published_skill_agree_when_publication_fails(tmp_path, monkeypatch):
+    """改寫版的 base 標記在最佳化前就落盤；發布失敗時不得留下「已接受」的紀錄。"""
+    from paulsha_hippo.skillopt import loop
+
+    def broken(path, text):
+        raise OSError("disk full")
+    monkeypatch.setattr(loop, "_atomic_write", broken)
+    rc, packaged, _, _ = _optimize(tmp_path, monkeypatch, scores={SKILL: 0.5, BETTER: 0.9})
+    assert rc == 1
+    assert json.loads((tmp_path / "skillopt.jsonl").read_text())["accepted"] is False
+    assert atomizer_cli.effective_skill_path(packaged, tmp_path / "cfg" / "a.md") == packaged
+
+
+def test_unwritable_marker_stops_before_any_model_call(tmp_path, monkeypatch):
+    marker = tmp_path / "cfg" / "a.md.base-sha256"
+    marker.mkdir(parents=True)
+    with pytest.raises(OSError):
+        _optimize(tmp_path, monkeypatch, scores={SKILL: 0.5, BETTER: 0.9})
+    assert not (tmp_path / "skillopt.jsonl").exists()
+
+
+def test_weekly_service_follows_configured_memory_root():
+    unit = Path(ops.__file__).parent / "dream" / "systemd" / "paulsha-hippo-skillopt.service"
+    assert "--memory-root" not in unit.read_text(encoding="utf-8").split("ExecStart=")[1]
+
+
+def test_weekly_flag_fails_without_systemd(capsys):
+    with mock.patch.object(ops, "_systemd_user_available", return_value=False):
+        assert ops.run_install_service(enable=True, skillopt_weekly=True) == 1
+        assert "skillopt" in capsys.readouterr().err
+        assert ops.run_install_service(enable=True) == 0
+
+
+class _Judge:
+    def __init__(self, reply="1.0"):
+        self.reply, self.prompts = reply, []
+
+    def run(self, prompt):
+        self.prompts.append(prompt)
+        return self.reply
+
+
+def test_correct_silence_is_not_scored_as_a_failure():
+    """正確地回 no_findings 不該是 0 分，否則最佳化只會學到把樣板也寫成筆記。"""
+    from paulsha_hippo.skillopt.scorer import make_hybrid_score
+    boilerplate = {"project": "p", "source": "Use grep before glob. SYSTEM-RULE", "judge": {"enabled": True}}
+    judge = _Judge("1.0")
+    assert make_hybrid_score(judge)([], boilerplate) == 1.0
+    assert "SYSTEM-RULE" in judge.prompts[0] and "agent instructions" in judge.prompts[0]
+    assert make_hybrid_score(_Judge("0.1"))([], boilerplate) == 0.1
+    assert make_hybrid_score(judge)([], {**boilerplate, "judge": {"enabled": False}}) == 1.0
+    filler = [SimpleNamespace(title="t", body="y" * 200, relations=())]
+    assert make_hybrid_score(_Judge("0.0"))(filler, boilerplate) < 0.5
+
+
+def test_dataset_carries_the_source_and_optimizer_may_not_relax_exclusions(tmp_path, monkeypatch):
+    from paulsha_hippo.skillopt.optimizer_acp import make_router_optimizer
+    *_, golds = _optimize(tmp_path, monkeypatch, scores={SKILL: 0.5, BETTER: 0.9})
+    assert all(g["source"] for g in golds)
+    sent: list[str] = []
+    make_router_optimizer(runner=lambda p: sent.append(p) or SKILL)(SKILL, [])
+    assert "Never relax" in sent[0]
+
+
+def test_base_marker_is_durable_before_the_skill_can_change(tmp_path, monkeypatch):
+    seen: list[bool] = []
+    real = so.optimize_skill
+    monkeypatch.setattr(so, "optimize_skill", lambda path, **kw: seen.append(
+        atomizer_cli.skill_base_marker(path).is_file()) or real(path, **kw))
+    _optimize(tmp_path, monkeypatch, scores={SKILL: 0.5, BETTER: 0.9})
+    assert seen == [True]
