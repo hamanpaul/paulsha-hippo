@@ -169,6 +169,22 @@ class ProjectResolverTest(unittest.TestCase):
 
         self.assertEqual(project, "obs-auto-moc")
 
+    def test_projects_config_accepts_any_valid_yaml_and_ignores_broken_file(self):
+        flow = load_projects_config(self.write_projects_config(
+            """
+            version: 1
+            projects:
+              app:   # 行尾註解
+                roots: [/srv/app, "/srv/a, b"]
+                aliases:
+                  - a1
+            """
+        ))
+        self.assertEqual(flow.projects, (ProjectConfig(slug="app", roots=("/srv/app", "/srv/a, b"), aliases=("a1",)),))
+        self.assertEqual(flow.aliases, {"a1": "app"})
+        for broken in ("projects: [unclosed\n", "- just\n- a list\n", "projects:\n"):
+            self.assertEqual(load_projects_config(self.write_projects_config(broken)), ProjectsConfig())
+
     def test_resolve_project_maps_fallback_git_remote_to_slug(self):
         # payload carries no remote_url; the git fallback discovers the repo's
         # remote and MUST map it through projects.yaml to a slug, not return raw.

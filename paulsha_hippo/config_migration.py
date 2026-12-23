@@ -80,7 +80,7 @@ def _nonempty(value: object) -> bool:
     return value not in (None, "", [], {}, ())
 
 
-def _prohibited_fields(value: object, path: str = "") -> list[str]:
+def prohibited_fields(value: object, path: str = "") -> list[str]:
     found: list[str] = []
     if isinstance(value, Mapping):
         for key, child in value.items():
@@ -88,10 +88,10 @@ def _prohibited_fields(value: object, path: str = "") -> list[str]:
             child_path = f"{path}.{key_text}" if path else key_text
             if key_text.lower() in PROHIBITED_KEYS and _nonempty(child):
                 found.append(child_path)
-            found.extend(_prohibited_fields(child, child_path))
+            found.extend(prohibited_fields(child, child_path))
     elif isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
         for index, child in enumerate(value):
-            found.extend(_prohibited_fields(child, f"{path}[{index}]"))
+            found.extend(prohibited_fields(child, f"{path}[{index}]"))
     return sorted(set(found))
 
 
@@ -99,11 +99,11 @@ def _semantic(value: Mapping[str, Any]) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
-def _merge(left: Mapping[str, Any], right: Mapping[str, Any]) -> dict[str, Any]:
+def deep_merge(left: Mapping[str, Any], right: Mapping[str, Any]) -> dict[str, Any]:
     result = copy.deepcopy(dict(left))
     for key, value in right.items():
         if isinstance(value, Mapping) and isinstance(result.get(key), Mapping):
-            result[key] = _merge(result[key], value)
+            result[key] = deep_merge(result[key], value)
         else:
             result[key] = copy.deepcopy(value)
     return result
@@ -132,7 +132,7 @@ def _retire_provider_surface(value: Mapping[str, Any]) -> dict[str, Any]:
 def _canonical_target(source: Mapping[str, Any]) -> dict[str, Any]:
     template_path = Path(__file__).resolve().parent / "atomizer" / "atomizer.yaml"
     template, _ = _read_document(template_path)
-    return _merge(template, _retire_provider_surface(source))
+    return deep_merge(template, _retire_provider_surface(source))
 
 
 def _semantic_diff(left: Mapping[str, Any], right: Mapping[str, Any], path: str = "") -> list[str]:
@@ -196,7 +196,7 @@ def plan_migration(
     legacy = Path(legacy_path).expanduser() if legacy_path is not None else None
     canonical_data, canonical_hash = _read_document(canonical)
     legacy_data, legacy_hash = ({}, _hash_bytes(b"")) if legacy is None else _read_document(legacy)
-    prohibited = tuple(sorted(set(_prohibited_fields(canonical_data) + _prohibited_fields(legacy_data))))
+    prohibited = tuple(sorted(set(prohibited_fields(canonical_data) + prohibited_fields(legacy_data))))
     conflicts = tuple(_semantic_diff(canonical_data, legacy_data)) if canonical_data and legacy_data else ()
     if prohibited:
         return _with_hash(
@@ -299,7 +299,7 @@ def apply_migration(
     expected_hash = current.canonical_hash if source == "canonical" else current.legacy_hash
     if source_hash != expected_hash:
         raise MigrationError("migration source drift")
-    if _prohibited_fields(source_data):
+    if prohibited_fields(source_data):
         raise MigrationError("operator-redaction-required")
     target_data = _canonical_target(source_data)
     target_semantic_hash = _hash_bytes(_semantic(target_data).encode("utf-8"))

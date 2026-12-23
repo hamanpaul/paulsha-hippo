@@ -3,12 +3,12 @@ Janitor configuration loader and hash.
 """
 import hashlib
 import json
-import copy
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from paulsha_hippo import paths
+from paulsha_hippo.config_migration import deep_merge as _deep_merge
 
 
 class JanitorConfigError(Exception):
@@ -30,17 +30,6 @@ class JanitorConfig:
 DEFAULT_CONFIG_DIR = Path(__file__).resolve().parent
 _SUPPORTED_SCHEMA_VERSION = "1"
 _DEFAULT_SENTINEL = object()
-
-
-def _deep_merge(base: dict, override: dict) -> dict:
-    """Deep merge override into base, returning new dict."""
-    result = copy.deepcopy(base)
-    for key, value in override.items():
-        if key in result and isinstance(result[key], dict) and isinstance(value, dict):
-            result[key] = _deep_merge(result[key], value)
-        else:
-            result[key] = value
-    return result
 
 
 def _load_yaml(path: Path) -> dict:
@@ -70,64 +59,33 @@ def _compute_hash(config_dict: dict) -> str:
     return hashlib.sha256(canonical.encode('utf-8')).hexdigest()
 
 
+def _typed(mapping: dict, key: str, kind: type, label: str | None = None) -> Any:
+    """取出 ``key`` 並檢查型別；整數另外必須為正，且不接受 bool。"""
+    value = mapping.get(key)
+    label = label or key
+    if not isinstance(value, kind) or (kind is int and isinstance(value, bool)):
+        raise JanitorConfigError(f"{label} must be a{'n' if kind is int else ''} {kind.__name__}")
+    if kind is int and value <= 0:
+        raise JanitorConfigError(f"{label} must be positive")
+    return value
+
+
 def _parse_config(merged: dict) -> JanitorConfig:
     """Parse merged config dict into JanitorConfig."""
-    try:
-        schema_version = str(merged.get("schema_version", ""))
-        
-        ttl = merged.get("ttl")
-        if not isinstance(ttl, dict):
-            raise JanitorConfigError("ttl must be a dict")
-        
-        default_decay_age_days = ttl.get("default_decay_age_days")
-        if isinstance(default_decay_age_days, bool) or not isinstance(default_decay_age_days, int):
-            raise JanitorConfigError("default_decay_age_days must be an int")
-        if default_decay_age_days <= 0:
-            raise JanitorConfigError("default_decay_age_days must be positive")
-        
-        by_artifact_kind = ttl.get("by_artifact_kind", {})
-        if not isinstance(by_artifact_kind, dict):
-            raise JanitorConfigError("by_artifact_kind must be a dict")
-        for artifact_kind, days in by_artifact_kind.items():
-            if isinstance(days, bool) or not isinstance(days, int):
-                raise JanitorConfigError(
-                    f"by_artifact_kind[{artifact_kind!r}] must be an int"
-                )
-            if days <= 0:
-                raise JanitorConfigError(
-                    f"by_artifact_kind[{artifact_kind!r}] must be positive"
-                )
-        
-        source_checks = merged.get("source_checks")
-        if not isinstance(source_checks, dict):
-            raise JanitorConfigError("source_checks must be a dict")
-        
-        check_provenance_path = source_checks.get("check_provenance_path")
-        if not isinstance(check_provenance_path, bool):
-            raise JanitorConfigError("check_provenance_path must be a bool")
-        
-        check_provenance_commit = source_checks.get("check_provenance_commit")
-        if not isinstance(check_provenance_commit, bool):
-            raise JanitorConfigError("check_provenance_commit must be a bool")
-        
-        supersede = merged.get("supersede")
-        if not isinstance(supersede, dict):
-            raise JanitorConfigError("supersede must be a dict")
-        
-        decay_superseded = supersede.get("decay_superseded")
-        if not isinstance(decay_superseded, bool):
-            raise JanitorConfigError("decay_superseded must be a bool")
-        
-        return JanitorConfig(
-            schema_version=schema_version,
-            default_decay_age_days=default_decay_age_days,
-            by_artifact_kind=by_artifact_kind,
-            check_provenance_path=check_provenance_path,
-            check_provenance_commit=check_provenance_commit,
-            decay_superseded=decay_superseded,
-        )
-    except (KeyError, TypeError, AttributeError) as e:
-        raise JanitorConfigError(f"Invalid config structure: {e}")
+    ttl = _typed(merged, "ttl", dict)
+    default_decay_age_days = _typed(ttl, "default_decay_age_days", int)
+    by_artifact_kind = _typed({"by_artifact_kind": {}, **ttl}, "by_artifact_kind", dict)
+    for kind in by_artifact_kind:
+        _typed(by_artifact_kind, kind, int, f"by_artifact_kind[{kind!r}]")
+    source_checks = _typed(merged, "source_checks", dict)
+    return JanitorConfig(
+        schema_version=str(merged.get("schema_version", "")),
+        default_decay_age_days=default_decay_age_days,
+        by_artifact_kind=by_artifact_kind,
+        check_provenance_path=_typed(source_checks, "check_provenance_path", bool),
+        check_provenance_commit=_typed(source_checks, "check_provenance_commit", bool),
+        decay_superseded=_typed(_typed(merged, "supersede", dict), "decay_superseded", bool),
+    )
 
 
 def load_config(
