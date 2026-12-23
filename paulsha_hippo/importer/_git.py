@@ -38,11 +38,15 @@ def worktree_owner(path: str | Path | None) -> Optional[str]:
 
 
 def _local_path(url: str | None, base: str) -> Optional[str]:
-    """origin 若是本機路徑（含相對於 repo 的 `../x`）回傳絕對路徑；URL／scp 形回 None。"""
+    """origin 若是本機路徑（含相對於 repo 者）回傳絕對路徑；URL／scp 形回 None。
+
+    `a/b` 也可能是 GitHub 簡寫（見 `normalize_remote`），該目錄確實存在才視為本機。
+    """
     path = (url or "").removeprefix("file://")
-    if path.startswith(("./", "../")):
-        path = os.path.normpath(os.path.join(base, path))
-    return path if os.path.isabs(path) else None
+    if not path or os.path.isabs(path):
+        return path or None
+    joined = os.path.normpath(os.path.join(base, path))
+    return joined if path.startswith(("./", "../")) or os.path.isdir(joined) else None
 
 
 def git_remote(toplevel: str | Path | None) -> Optional[str]:

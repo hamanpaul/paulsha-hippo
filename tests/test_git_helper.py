@@ -34,6 +34,11 @@ class GitHelperTests(unittest.TestCase):
             third = Path(tmp) / "app-worktrees" / "c"
             _init_repo(third, "../b")
             self.assertEqual(_git.git_remote(third), url)
+            nested = Path(tmp) / "nested"
+            _init_repo(nested, "vendor/src")
+            self.assertEqual(_git.git_remote(nested), "vendor/src")  # 無此目錄：GitHub 簡寫
+            _init_repo(nested / "vendor" / "src", url)
+            self.assertEqual(_git.git_remote(nested), url)
 
     def test_remote_keeps_local_origin_when_no_real_remote(self) -> None:
         with TemporaryDirectory() as tmp:
