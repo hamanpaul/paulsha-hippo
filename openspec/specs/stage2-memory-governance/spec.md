@@ -673,6 +673,11 @@ Stage 2 SHALL ship a systemd user unit/timer template and an idle-check wrapper 
 - **WHEN** `dream run --require-idle` runs and the idle probe reports busy
 - **THEN** the run MUST be skipped, exit zero, and write no `dream.jsonl` record
 
+#### Scenario: Busy threshold scales with cores
+
+- **WHEN** `dream run --require-idle` runs with `--max-load-per-core F` on a host with N cores
+- **THEN** the busy threshold MUST be `max(--max-load, F × N)`; without the flag it MUST be `--max-load` alone. The shipped systemd service MUST pass `--max-load-per-core 0.75`, and `dream supervise` MUST do so unless the operator sets `--max-load`
+
 #### Scenario: Indeterminate idleness proceeds
 
 - **WHEN** the idle probe cannot determine load
