@@ -40,8 +40,11 @@ def _indexed_path(memory_root: Path, slice_id: str) -> Path | None:
 def resolve_ref(memory_root: Path, ref: str) -> Path:
     """``ref`` 是既存路徑則直接用；否則視為 slice_id，於 knowledge 目錄下唯一比對檔名。"""
     candidate = Path(ref)
-    if candidate.is_file():
-        return candidate
+    return candidate if candidate.is_file() else _resolve_id(memory_root, ref)
+
+
+def _resolve_id(memory_root: Path, ref: str) -> Path:
+    """只在目前 root 的 knowledge 內找，不把 ref 當路徑。"""
     indexed = _indexed_path(memory_root, ref)
     if indexed is not None:
         return indexed
@@ -98,7 +101,7 @@ def related_view(memory_root: Path, fm: dict) -> str:
     lines = []
     for sid, title in rows:
         try:
-            path = resolve_ref(memory_root, sid)  # 索引路徑可能指向搬移前的舊 root
+            path = _resolve_id(memory_root, sid)  # 索引路徑可能指向搬移前的舊 root
         except ShowError:
             continue
         lines.append(f"- [{title}] — {_summary(str(path), title)} — {sid}")

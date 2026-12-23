@@ -286,3 +286,11 @@ def test_related_wikilink_alias_is_supported(tmp_path):
     note = _related_store(tmp_path)
     note.write_text(note.read_text().replace("sl-bbbbbbbbbbbbbbbb]]", "sl-bbbbbbbbbbbbbbbb|UART 鎖]]"), encoding="utf-8")
     assert "- [UART lock]" in _run(["show", "sl-aaaaaaaaaaaaaaaa", "--memory-root", str(tmp_path), "--agent"])[1]
+
+
+def test_related_note_ignores_a_same_named_file_in_cwd(tmp_path, monkeypatch):
+    _related_store(tmp_path / "root")
+    monkeypatch.chdir(tmp_path)
+    Path("sl-bbbbbbbbbbbbbbbb").write_text("外部檔案的內容。", encoding="utf-8")
+    out = _run(["show", "sl-aaaaaaaaaaaaaaaa", "--memory-root", str(tmp_path / "root"), "--agent"])[1]
+    assert "持有 UART 時不可再開 tty。" in out and "外部檔案的內容" not in out
