@@ -7,7 +7,12 @@
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-24
+
 ### Changed
+- 版號 `1.0.0` → `1.0.1`（PATCH，repo owner 於 2026-12-24 核可）：同步 `VERSION`、`pyproject.toml`、兩處 `__version__`、`scripts/build_release_artifact.py` 的 manifest 預設值與斷言真實版號的測試。
+- **不相容變更**：本版移除 `hippo syncback` 與 7 個一次性 `hippo knowledge` 指令（見 Removed）。仍需要時可從 commit `f1aac0d` 取回。
+- 1.0.1 的 16 個 release gate 從 pending 起算；tag 標示 candidate，不代表已通過 gate。
 - 切段蒸餾恢復為每批只看自己的 fragments：附上其他批對照雖然減少遺漏與誤導，但盲評中的小錯、一次性內容與未解釋代號增加，不符合「評測不得退步」，因此退回。
 - 蒸餾規則與 skillopt 評分標準恢復為先前版本：以原評分器在 skillopt 驗證集抽 36 件比較，平均分由 0.810 降為 0.748，超過 0.05 的雜訊範圍，不符合「評測不得退步」，因此退回。
 - 設定檔載入改用欄位表與共用工具，移除永遠執行不到的重複檢查；`projects.yaml` 改以標準 YAML 解析，接受行尾註解與行內清單，壞檔記警告後略過。

@@ -7,6 +7,22 @@ commit or wheel hash, until the main agent runs the artifact-bound and live
 checks. See below for the currently bound candidate; the 0.1.1 section further
 down is kept as historical record of that release's readiness process.
 
+## 1.0.1 release candidate readiness
+
+**Current state (2026-12-24) — `v1.0.1` marks the merge commit of the 1.0.1
+version-bump PR; gate evidence is still pending (0/16).** The repo owner
+approved the PATCH bump on 2026-12-24. As with 1.0.0, the tag is cut at the
+candidate because `policy_check` R-07 requires `VERSION` to match the latest
+tag. `reports/verify/release-readiness-matrix.json` still binds the 0.1.2
+candidate, so none of its `passed` entries count as 1.0.1 evidence.
+
+This release removes CLI commands: `hippo syncback` and seven one-off
+`hippo knowledge` migrations. See the `[1.0.1]` section of `CHANGELOG.md`.
+
+Remaining work after tagging is the same as for 1.0.0 below: soak the deployed
+build, rebind the matrix, attest each gate, and publish the GitHub release only
+when all 16 gates pass.
+
 ## 1.0.0 release candidate readiness
 
 **Current state (2026-09-27) — `v1.0.0` is tagged at the candidate commit; gate evidence is still pending.**
