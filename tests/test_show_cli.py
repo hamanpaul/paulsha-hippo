@@ -280,3 +280,9 @@ def test_related_notes_are_read_from_the_current_root(tmp_path):
     stale.write_text(stale.read_text().replace("持有 UART 時不可再開 tty。", "舊 root 的內容。"), encoding="utf-8")
     out = _run(["show", "sl-aaaaaaaaaaaaaaaa", "--memory-root", str(new), "--agent"])[1]
     assert "持有 UART 時不可再開 tty。" in out and "舊 root 的內容。" not in out
+
+
+def test_related_wikilink_alias_is_supported(tmp_path):
+    note = _related_store(tmp_path)
+    note.write_text(note.read_text().replace("sl-bbbbbbbbbbbbbbbb]]", "sl-bbbbbbbbbbbbbbbb|UART 鎖]]"), encoding="utf-8")
+    assert "- [UART lock]" in _run(["show", "sl-aaaaaaaaaaaaaaaa", "--memory-root", str(tmp_path), "--agent"])[1]

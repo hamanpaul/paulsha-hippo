@@ -73,7 +73,7 @@ def redact_for_agent(text: str, *, project: str, session_ref: str) -> str:
 
 
 RELATED_MAX = 3
-_RELATED_RE = re.compile(r"--(sl-[0-9a-f]+)\]\]$")
+_RELATED_RE = re.compile(r"--(sl-[0-9a-f]+)(?:[|#][^\]]*)?\]\]$")
 
 
 def related_view(memory_root: Path, fm: dict) -> str:
