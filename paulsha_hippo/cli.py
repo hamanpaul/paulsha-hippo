@@ -460,14 +460,6 @@ def _build_parser() -> argparse.ArgumentParser:
     wakeup_p.add_argument("--now", default=None)
     wakeup_p.set_defaults(func=_wakeup)
 
-    syncback = memory_subparsers.add_parser("syncback")
-    syncback_subparsers = syncback.add_subparsers(dest="syncback_command", required=True)
-    syncback_check = syncback_subparsers.add_parser("check")
-    syncback_check.add_argument("--repo-root", default=".")
-    syncback_check.add_argument("--no-run-tests", action="store_true")
-    syncback_check.add_argument("--json", action="store_true")
-    syncback_check.add_argument("--now", default=None)
-    syncback_check.set_defaults(func=_syncback)
 
     knowledge = memory_subparsers.add_parser("knowledge")
     knowledge_subparsers = knowledge.add_subparsers(dest="knowledge_command", required=True)
@@ -490,47 +482,6 @@ def _build_parser() -> argparse.ArgumentParser:
     group.add_argument("--apply", action="store_true")
     prune.set_defaults(func=_prune_noise)
 
-    retitle = knowledge_subparsers.add_parser("retitle-untitled")
-    retitle.add_argument("--memory-root", required=True)
-    retitle.add_argument("--now", default=None)
-    retitle.add_argument(
-        "--instruction-root", action="append", default=None,
-        help="agent-instruction doc root/file; builds the doc-fragment guard corpus so "
-             "instruction fragments are skipped (left for prune-noise) instead of retitled.")
-    retitle.add_argument(
-        "--project", action="append", default=None,
-        help="restrict retitling to these project(s). Repeatable; omit to scan all projects.")
-    rgroup = retitle.add_mutually_exclusive_group()
-    rgroup.add_argument("--dry-run", action="store_true")
-    rgroup.add_argument("--apply", action="store_true")
-    retitle.set_defaults(func=_retitle_untitled)
-
-    rekey_p = knowledge_subparsers.add_parser("rekey")
-    rekey_p.add_argument("--memory-root", required=True)
-    rekey_p.add_argument("--from", dest="from_key", required=True,
-                         help="舊 project key（可含 '/'，嚴格相等比對）。")
-    rekey_p.add_argument("--to", dest="to_slug", required=True,
-                         help="新短 slug（path-safe，不得含 '/'）。")
-    rekey_p.add_argument("--now", default=None)
-    kgroup = rekey_p.add_mutually_exclusive_group()
-    kgroup.add_argument("--dry-run", action="store_true")
-    kgroup.add_argument("--apply", action="store_true")
-    rekey_p.set_defaults(func=_rekey)
-
-    bucket_report_p = knowledge_subparsers.add_parser(
-        "bucket-report",
-        help="唯讀 impact report（#117）：以 union registry（預設疊加 registry backfill-remotes "
-             "的補登計畫）重新推導各 knowledge note 的目標 slug，列出哪些 bucket 會併到哪個 "
-             "slug、各幾筆與 _unknown 成因分類；不搬檔、不寫任何檔案。")
-    bucket_report_p.add_argument("--memory-root", required=True)
-    bucket_report_p.add_argument(
-        "--registry", default=None, help="generated registry 路徑（覆寫預設 project-hippo.yaml）。")
-    bucket_report_p.add_argument(
-        "--projects", default=None, help="legacy manual projects.yaml 路徑。")
-    bucket_report_p.add_argument(
-        "--no-backfill-overlay", action="store_true",
-        help="只用現況 registry 推導，不疊加 backfill-remotes 的補登計畫。")
-    bucket_report_p.set_defaults(func=_knowledge_bucket_report)
 
     entity_hubs_p = knowledge_subparsers.add_parser(
         "entity-hubs",
@@ -543,69 +494,6 @@ def _build_parser() -> argparse.ArgumentParser:
     egroup.add_argument("--apply", action="store_true")
     entity_hubs_p.set_defaults(func=_entity_hubs)
 
-    normalize_tags_p = knowledge_subparsers.add_parser(
-        "normalize-tags",
-        help="一次性正規化 knowledge slice frontmatter 中的非字串 tags (#109)",
-    )
-    normalize_tags_p.add_argument("--memory-root", required=True)
-    ngroup = normalize_tags_p.add_mutually_exclusive_group()
-    ngroup.add_argument("--dry-run", action="store_true")
-    ngroup.add_argument("--apply", action="store_true")
-    normalize_tags_p.set_defaults(func=_normalize_tags)
-
-    backfill_provenance_p = knowledge_subparsers.add_parser(
-        "backfill-provenance",
-        help="一次性回填 provenance.commit（近似）與 cites，fix 1b/1c migration (#136)",
-    )
-    backfill_provenance_p.add_argument("--memory-root", required=True)
-    backfill_provenance_p.add_argument(
-        "--project", default=None,
-        help="restrict backfill to this project slug; omit to scan all projects.")
-    bgroup = backfill_provenance_p.add_mutually_exclusive_group()
-    bgroup.add_argument("--dry-run", action="store_true")
-    bgroup.add_argument("--apply", action="store_true")
-    backfill_provenance_p.set_defaults(func=_backfill_provenance)
-
-    mark_episodic_p = knowledge_subparsers.add_parser(
-        "mark-episodic",
-        help="一次性把既存 session 狀態 knowledge note 降層 episodic（可 --revert），fix 4 migration (#136)",
-    )
-    mark_episodic_p.add_argument("--memory-root", required=True)
-    mark_episodic_p.add_argument("--now", default=None)
-    mark_episodic_p.add_argument(
-        "--project", default=None,
-        help="restrict mark-episodic to this project slug; omit to scan all projects.")
-    mark_episodic_p.add_argument(
-        "--revert", default=None, metavar="SLICE_ID",
-        help=(
-            "還原單一 slice：episodic -> knowledge，移除 episodic_reason 與 "
-            "episodic_demoted_by。只還原本指令 --apply 降層過的 note；找不到"
-            "該 slice，或該 slice 是 episodic 但沒有 mark-episodic 標記"
-            "（例如 pipeline 直接降的層）時皆 exit 1。"
-        ))
-    mgroup = mark_episodic_p.add_mutually_exclusive_group()
-    mgroup.add_argument("--dry-run", action="store_true")
-    mgroup.add_argument("--apply", action="store_true")
-    mark_episodic_p.set_defaults(func=_mark_episodic)
-
-    link_supersedes_p = knowledge_subparsers.add_parser(
-        "link-supersedes",
-        help="一次性回填跨 session 同主題 supersedes（auto/review 分層），fix 2b migration (#136)",
-    )
-    link_supersedes_p.add_argument("--memory-root", required=True)
-    link_supersedes_p.add_argument("--now", default=None)
-    link_supersedes_p.add_argument(
-        "--tier", choices=("auto", "review"), default="auto",
-        help="--apply 要寫入哪一層。只有 auto（預設，雙向唯一的同名配對）可以 "
-             "--apply；--apply --tier review 一律拒絕（exit 2）——review 層是「要人"
-             "決定」的模糊配對，勾選報表後改用 --accept 套用。")
-    lgroup = link_supersedes_p.add_mutually_exclusive_group()
-    lgroup.add_argument("--dry-run", action="store_true")
-    lgroup.add_argument("--apply", action="store_true")
-    lgroup.add_argument(
-        "--accept", default=None, metavar="REPORT.jsonl",
-        help="套用報表中 accept 為 true 的那幾行（與 --apply 互斥）。")
-    link_supersedes_p.set_defaults(func=_link_supersedes)
 
     usage_p = memory_subparsers.add_parser("usage")
     # Let argparse accept `hippo usage mark-applied --memory-root ...`; the report path
@@ -1041,28 +929,6 @@ def _registry_backfill_remotes(args: argparse.Namespace) -> int:
     return exit_code
 
 
-def _knowledge_bucket_report(args: argparse.Namespace) -> int:
-    """`hippo knowledge bucket-report`：bucket 合併 dry-run impact report（#117，唯讀）。"""
-    from . import bucket_report
-    from .importer import remote_backfill
-    from .importer.registry import load_union_projects_config
-
-    registry_path, projects_path = _registry_paths(args)
-    projects = load_union_projects_config(projects_path, registry_path)
-    planned: list[dict] = []
-    if not args.no_backfill_overlay:
-        additions = remote_backfill.planned_additions(remote_backfill.plan_remote_backfill(projects))
-        planned = [{"slug": entry.slug, "remotes": list(entry.remotes)} for entry in additions]
-        projects = remote_backfill.overlay_additions(projects, additions)
-    report = bucket_report.build_bucket_report(
-        Path(args.memory_root), projects, planned_remote_backfill=planned
-    )
-    report["registry"] = str(registry_path)
-    report["projects"] = str(projects_path)
-    print(json.dumps(report, ensure_ascii=False, indent=2))
-    return 0
-
-
 def _index_verify(args: argparse.Namespace) -> int:
     from .moc.cli import run_index_verify
 
@@ -1073,12 +939,6 @@ def _wakeup(args: argparse.Namespace) -> int:
     from .wakeup import cli as wakeup_cli
 
     return wakeup_cli.run(args)
-
-
-def _syncback(args: argparse.Namespace) -> int:
-    from .syncback import cli as syncback_cli
-
-    return syncback_cli.run(args)
 
 
 def _write_manifest(manifest: Path, rows: list[dict]) -> None:
@@ -1265,55 +1125,6 @@ def _prune_listed(root: Path, paths_file: Path, *, now: str, apply: bool) -> int
     return 0
 
 
-def _retitle_untitled(args: argparse.Namespace) -> int:
-    from . import retitle as retitle_mod
-    from .importer.title import generate_atom_title
-
-    from .instruction_corpus import corpus_for_roots
-
-    root = Path(args.memory_root)
-    now = (args.now or datetime.now(timezone.utc).isoformat()).replace("+00:00", "Z")
-    apply = bool(getattr(args, "apply", False))
-    corpus = corpus_for_roots(getattr(args, "instruction_root", None))
-
-    def distill(body: str):
-        title, _source = generate_atom_title(body, memory_root=root)
-        return title
-
-    summary = retitle_mod.retitle_untitled(
-        root, now=now, apply=apply, distill=distill, doc_corpus=corpus,
-        projects=getattr(args, "project", None))
-    print(json.dumps(summary, ensure_ascii=False))
-    return 0
-
-
-def _rekey(args: argparse.Namespace) -> int:
-    from . import rekey as rekey_mod
-
-    root = Path(args.memory_root)
-    now = (args.now or datetime.now(timezone.utc).isoformat()).replace("+00:00", "Z")
-    apply = bool(getattr(args, "apply", False))
-    try:
-        summary = rekey_mod.rekey_project(
-            root,
-            old_key=args.from_key,
-            new_slug=args.to_slug,
-            now=now,
-            apply=apply,
-        )
-    except rekey_mod.RekeyError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 2
-    for warning in summary.get("warnings", []):
-        print(f"warning: {warning}", file=sys.stderr)
-    print(json.dumps(summary, ensure_ascii=False))
-    if summary.get("errors", 0):
-        return 1
-    if summary.get("indexed") is False:
-        return 1
-    return 0
-
-
 def _entity_hubs(args: argparse.Namespace) -> int:
     """`hippo knowledge entity-hubs`：同步（或 dry-run 檢查）entity hub 層。
 
@@ -1340,129 +1151,6 @@ def _entity_hubs(args: argparse.Namespace) -> int:
         return 1
     if not apply and actions:
         return 1
-    return 0
-
-
-def _normalize_tags(args: argparse.Namespace) -> int:
-    from . import tags_migration
-
-    root = Path(args.memory_root)
-    apply = bool(getattr(args, "apply", False))
-    summary, warnings = tags_migration.normalize_tags_migration(root, apply=apply)
-    for warning in warnings:
-        print(f"warning: {warning}", file=sys.stderr)
-    print(json.dumps(summary, ensure_ascii=False))
-    if warnings:
-        return 1
-    return 0
-
-
-def _backfill_provenance(args: argparse.Namespace) -> int:
-    from . import provenance_backfill
-
-    root = Path(args.memory_root)
-    apply = bool(getattr(args, "apply", False))
-    project = getattr(args, "project", None)
-    summary, warnings = provenance_backfill.run(root, apply=apply, project=project)
-    for warning in warnings:
-        print(f"warning: {warning}", file=sys.stderr)
-    print(json.dumps(summary, ensure_ascii=False))
-    if warnings:
-        return 1
-    return 0
-
-
-def _mark_episodic(args: argparse.Namespace) -> int:
-    from . import episodic_migration
-
-    root = Path(args.memory_root)
-    now = (args.now or datetime.now(timezone.utc).isoformat()).replace("+00:00", "Z")
-    revert_id = getattr(args, "revert", None)
-    if revert_id:
-        found, message = episodic_migration.revert(root, revert_id, now=now)
-        payload: dict[str, object] = {"reverted": found, "slice_id": revert_id}
-        if message:
-            payload["message"] = message
-        print(json.dumps(payload, ensure_ascii=False))
-        return 0 if found else 1
-    apply = bool(getattr(args, "apply", False))
-    project = getattr(args, "project", None)
-    summary, warnings = episodic_migration.run(root, apply=apply, now=now, project=project)
-    for warning in warnings:
-        print(f"warning: {warning}", file=sys.stderr)
-    print(json.dumps(summary, ensure_ascii=False))
-    if warnings:
-        return 1
-    return 0
-
-
-def _link_supersedes(args: argparse.Namespace) -> int:
-    """`hippo knowledge link-supersedes` 的接線；配對邏輯全在 supersedes_link。
-
-    dry-run（預設）只掃描並把 review 候選寫成報表（`runtime/reports/`，不碰任何
-    knowledge note、不寫 ledger），印 `{"auto": n, "review": m, "report": path}`
-    （沒有 review 候選時不寫報表，`report` 為 `null`）；
-    `--apply` 額外寫入 auto 層；`--accept` 只套報表中標成 true 的行。
-
-    `--apply --tier review` 一律拒絕（exit 2）：review 層收的就是「機器判斷不了、
-    要人決定」的模糊配對（Jaccard／tags 交集／related 互指／等時戳），一次全寫等於
-    把那個判斷丟掉，而 supersedes 會讓舊筆被 janitor decay、退出檢索池——批次寫錯
-    的代價是靜默失去知識。報表照寫，人勾選後走 `--accept`。
-    """
-    from . import supersedes_link
-    from .importer import config as importer_config
-
-    root = Path(args.memory_root)
-    now = (args.now or datetime.now(timezone.utc).isoformat()).replace("+00:00", "Z")
-    accept = getattr(args, "accept", None)
-    if accept:
-        report = Path(accept)
-        if not report.is_file():
-            print(f"error: accept report not found: {report}", file=sys.stderr)
-            return 1
-        applied, skipped = supersedes_link.apply_accepted(root, report, now=now)
-        payload: dict[str, object] = {"applied": applied, "report": str(report)}
-        if skipped:
-            payload["skipped"] = skipped
-        print(json.dumps(payload, ensure_ascii=False))
-        return 0
-    # families 是跨專案配對的唯一開關（opt-in）；讀不到 projects.yaml 就退回
-    # 「不跨專案」，比照 hooks/_shortlist_common._families 的 best-effort 語意。
-    # 靜悄悄退回會讓報表莫名變短（跨專案候選全部消失），所以比照 `_dead` 的 ledger
-    # 失敗處理，在 stderr 講一聲。
-    projects_path = importer_config.default_projects_path(root)
-    try:
-        families = tuple(importer_config.load_projects_config(projects_path).families)
-    except Exception as exc:
-        print(f"warning: link-supersedes: 讀不到 projects 設定（{projects_path}）：{exc}；"
-              "本次掃描視為沒有 families（不跨專案配對）", file=sys.stderr)
-        families = ()
-    result = supersedes_link.scan(root, families=families)
-    # 沒有 review 候選就不寫報表：乾淨的記憶庫上跑 dry-run 應該什麼都不留下，
-    # 而不是每跑一次就在 runtime/reports/ 多一個零筆的空檔。
-    report = supersedes_link.write_report(root, result["review"], now=now) if result["review"] else None
-    payload = {
-        "auto": len(result["auto"]),
-        "review": len(result["review"]),
-        "report": str(report) if report is not None else None,
-    }
-    if getattr(args, "apply", False):
-        if args.tier == "review":
-            print(json.dumps(payload, ensure_ascii=False))
-            print("error: link-supersedes: --apply --tier review 會一次寫入全部模糊配對，"
-                  "而 review 層存在的理由就是這些配對要由人決定（寫錯會讓舊筆被 janitor "
-                  "decay、退出檢索池）。"
-                  + (f"報表已產出：{report}；" if report is not None else "本次沒有 review 候選；")
-                  + "把要套用的行改成 `\"accept\": true` 後改跑 "
-                    "`hippo knowledge link-supersedes --memory-root <root> --accept <報表>.jsonl`。",
-                  file=sys.stderr)
-            return 2
-        applied, skipped = supersedes_link.apply_pairs(root, result[args.tier], now=now)
-        payload["applied"] = applied
-        payload["tier"] = args.tier
-        if skipped:
-            payload["skipped"] = skipped
-    print(json.dumps(payload, ensure_ascii=False))
     return 0
 
 

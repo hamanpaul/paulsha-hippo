@@ -77,7 +77,7 @@ def _project_roots(memory_root: Path) -> dict[str, tuple[str, ...]]:
 def _index_write_lock(memory_root: Path) -> "Iterator[None]":
     """阻塞式 flock：序列化所有 build_index writer。
 
-    global dream lock（PR-A 契約 #3，dream run 入口）擋不住 rekey / retitle
+    global dream lock（PR-A 契約 #3，dream run 入口）擋不住 prune-noise 等
     在 dream 入口外直接呼叫 run_moc 的重建路徑；互斥必須落在所有 writer
     共用的最低層——本函式由 build_index 全程持有（掃描→temp DB（含
     coverage 表）→單次 atomic replace 為單一 critical section，索引與
@@ -214,7 +214,7 @@ def build_index(
     warning），單一毒 slice 不得中止整批、其餘健康 slices 照常發布。
 
     並發安全：全程持 ``index_lock_path()`` 阻塞式 flock 序列化所有 writer
-    （dream／rekey／retitle 任意呼叫路徑），temp DB 與 coverage 皆用
+    （dream 與其他任意呼叫路徑），temp DB 與 coverage 皆用
     per-invocation 唯一暫存路徑 + atomic replace——讀者（search()）永遠
     只看到完整舊版或完整新版索引。
     """

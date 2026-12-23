@@ -34,6 +34,9 @@
 - `scripts/h2_sample_tasks.py`：以固定 seed 與配額抽出 44 題 public issue task。
 - `docs/h2-offline-baseline.md`：規則、格式、私有資料放置，以及 task 抽樣與 hidden 組成規則。
 
+### Removed
+- 退役 `hippo syncback` 與 7 個一次性 `hippo knowledge` 指令：`rekey`、`bucket-report`、`retitle-untitled`、`normalize-tags`、`backfill-provenance`、`mark-episodic`、`link-supersedes`。既有筆記不受影響。
+
 ## [1.0.0] - 2026-09-27
 
 ### Changed
