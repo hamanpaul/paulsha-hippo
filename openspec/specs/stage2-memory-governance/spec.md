@@ -416,6 +416,15 @@ Stage 2 SHALL ship a seed atomization skill document at `paulshaclaw/memory/atom
 - **WHEN** a reviewer reads the seed skill document
 - **THEN** it MUST describe the required JSON output schema the agent must emit, including `artifact_kind`, `project`, `tags`, `body`, `source_fragment_indices`, and `relations`
 
+#### Scenario: Slices are readable without the session
+
+- **WHEN** the agent distills a session that contains internal work codes or one-off task content
+- **THEN** the skill MUST require a title that names the component and the point, and a first body sentence that states when the slice applies
+- **THEN** the skill MUST require work codes to be explained from the source or left out, and MUST forbid guessing their meaning
+- **THEN** the skill MUST exclude content valid only for one task (scope, assignments, delivery format, test counts) while keeping any reusable fact found inside it, including standing repository constraints and invariants confirmed by a review
+- **THEN** the skill MUST exclude restated agent instruction files and working rules, which every session already loads
+- **THEN** the skill MUST require preconditions to be kept, MUST forbid turning a one-time authorization into a standing rule, and MUST forbid presenting withdrawn or superseded conclusions as current
+
 ### Requirement: Atomizer prompt forbids execution and prose
 
 Stage 2 SHALL require the atomize-knowledge-slice prompt, including the final rendered runtime prompt, to instruct the model to return only an inline JSON array, and to NOT perform file create/write actions and NOT return prose, narration, summaries, markdown fences, or any text before/after the JSON array.
@@ -824,7 +833,7 @@ Stage 2 SHALL provide a `paulshaclaw/memory/skillopt/` code module that refines 
 - **THEN** it MUST exit 2 without calling a model or changing the skill, its marker, or the ledger
 
 #### Scenario: Correct silence is not penalized
-- **WHEN** a fragment holds only agent instructions, system-prompt or tool-usage boilerplate, or session status
+- **WHEN** a fragment holds only agent instructions, system-prompt or tool-usage boilerplate, session status, or the scope and results of a one-off task
 - **THEN** the judge MUST receive the source fragment, an empty result MUST be scored by the judge alone, and train items without a judge MUST NOT be reported to the optimizer as failures merely for being empty
 
 #### Scenario: Tuned skill is stored outside the package

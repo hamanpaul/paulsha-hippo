@@ -19,6 +19,9 @@ Consider:
 - concept boundaries: each slice should focus on one clear idea
 - one-concept-per-slice: avoid mixing unrelated topics together
 - relation soundness: relations should be present when helpful and not form isolated islands
+- readable without the session: another agent who never saw the session can tell from the title and the first
+  sentence when the slice applies; internal work codes are explained, never guessed
+- reusable: penalize slices that only record a one-off task (its scope, assignments, delivery format, test counts)
 
 Reference examples of good atomization for this domain:
 {reference}
@@ -39,8 +42,8 @@ SOURCE
 
 Judge the candidate against this source:
 - If the source holds no durable project knowledge (agent instructions, system-prompt or tool-usage
-  boilerplate, greetings, session status), producing no slices is the correct result: score "(none)" near 1
-  and score any slices made from such content near 0.
+  boilerplate, greetings, session status, or only the scope and results of a one-off task), producing no
+  slices is the correct result: score "(none)" near 1 and score any slices made from such content near 0.
 - If the source does hold durable knowledge, score "(none)" near 0.
 - Slices must be supported by the source; penalize invented content.
 

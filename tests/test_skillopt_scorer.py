@@ -85,6 +85,9 @@ class TestHybridScore(unittest.TestCase):
         self.assertIn("project assignment", judge.prompt)
         self.assertIn("rubric examples only", judge.prompt)
         self.assertIn("Do not treat them as target outputs", judge.prompt)
+        # 評審要看「沒看過 session 的人讀不讀得懂」，否則最佳化會把這項要求改掉。
+        self.assertIn("readable without the session", judge.prompt)
+        self.assertIn("one-off task", judge.prompt)
 
     def test_make_hybrid_score_rejects_alpha_outside_0_to_1(self):
         class FakeJudge:
