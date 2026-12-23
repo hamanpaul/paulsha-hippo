@@ -8,6 +8,7 @@
 ## [Unreleased]
 
 ### Changed
+- skillopt 可定期安全執行：每輪抽樣有上限（預設約 57 次外部呼叫）、進步超過 `min_gain` 才改寫、結果存到設定目錄不再被重裝蓋掉；`hippo install service --skillopt-weekly` 啟用每週排程。
 - 排程 dream 的忙碌門檻改依核心數縮放（每核心 0.75，至少 4.0），多核主機不再因固定 4.0 常被整輪跳過；`hi`、`test`、`resume` 這類無內容 prompt 不再自動注入 shortlist。
 - dream 維護 pass 不再每輪重複掃描整庫：同條件量測整輪 CPU 10,256 s → 32–95 s（依主機負載）、峰值記憶體 838 MB → 228 MB，筆記與索引輸出不變。修正同標題筆記第三版起不再接上取代鏈的問題。機器協定 prompt 不再自動注入 shortlist；`hippo show --agent` 尾端附 `mark-applied` 命令。量測與未達成項目見 `docs/dream-performance.md`。
 - #185 公開 `paulsha-cortex` 的合格 task-memory 請求預設採用 JEV System One R75，保留 `off`、`shadow`、`ab` 及失敗回退。正式收據標記 `mode=r75`。修正 `fetch` 無法取得重排前第 4 至 12 名中已交付的切片。
