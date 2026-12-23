@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import re
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -39,8 +40,11 @@ def _indexed_path(memory_root: Path, slice_id: str) -> Path | None:
 def resolve_ref(memory_root: Path, ref: str) -> Path:
     """``ref`` 是既存路徑則直接用；否則視為 slice_id，於 knowledge 目錄下唯一比對檔名。"""
     candidate = Path(ref)
-    if candidate.is_file():
-        return candidate
+    return candidate if candidate.is_file() else _resolve_id(memory_root, ref)
+
+
+def _resolve_id(memory_root: Path, ref: str) -> Path:
+    """只在目前 root 的 knowledge 內找，不把 ref 當路徑。"""
     indexed = _indexed_path(memory_root, ref)
     if indexed is not None:
         return indexed
@@ -69,6 +73,41 @@ def redact_for_agent(text: str, *, project: str, session_ref: str) -> str:
     return policy.check_boundary(
         "external_to_raw", text, project_slug=project or "_unknown", session_ref=session_ref,
     ).text
+
+
+RELATED_MAX = 3
+_RELATED_RE = re.compile(r"--(sl-[0-9a-f]+)(?:[|#][^\]]*)?\]\]$")
+
+
+def related_view(memory_root: Path, fm: dict) -> str:
+    """相關筆記清單（仍可推薦者，同專案、較新者優先）；沒有或索引不可用時回空字串。"""
+    raw = fm.get("related") if isinstance(fm.get("related"), list) else []
+    ids = [m.group(1) for item in raw if (m := _RELATED_RE.search(str(item)))]
+    db = memory_root / "runtime" / "indexes" / "retrieval.db"
+    if not ids or not db.is_file():
+        return ""
+    try:
+        with closing(sqlite3.connect(db)) as conn:
+            rows = conn.execute(
+                "SELECT m.slice_id, f.title FROM slice_meta m JOIN slices_fts f ON f.slice_id = m.slice_id "
+                f"WHERE m.active = 1 AND m.slice_id IN ({','.join('?' * len(ids))}) "
+                "ORDER BY m.project = ? DESC, m.captured_at DESC, m.slice_id LIMIT ?",
+                (*ids, str(fm.get("project") or ""), RELATED_MAX),
+            ).fetchall()
+    except sqlite3.Error:
+        return ""
+    from paulsha_hippo.hooks._shortlist_common import _summary
+
+    lines = []
+    for sid, title in rows:
+        try:
+            path = _resolve_id(memory_root, sid)  # 索引路徑可能指向搬移前的舊 root
+        except ShowError:
+            continue
+        lines.append(f"- [{title}] — {_summary(str(path), title)} — {sid}")
+    if not lines:
+        return ""
+    return "\n".join(["---", "相關筆記（背景不足時，用同一個 show 指令換成下列 slice_id 續讀）：", *lines]) + "\n"
 
 
 def _cites(fm: dict) -> str:

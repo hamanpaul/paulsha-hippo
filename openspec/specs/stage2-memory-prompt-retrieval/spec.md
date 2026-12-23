@@ -96,12 +96,17 @@ prompt-retrieval hook SHALL 於注入前讀回 per-session offered 映射（`run
 
 ### Requirement: 短清單摘要行資訊量（跳過標題重複行）
 
-短清單摘要 SHALL 取 slice body 中第一個「有資訊」行：跳過 YAML frontmatter、空白行，以及正規化後與該 slice `title` 相同之行（正規化 SHALL 忽略大小寫、空白、標點與底線差異，例如 `# Overview` ≈ `overview`、`Review Summary` ≈ `review-summary`）。全部行皆為標題重複（或 body 無可用行）時，摘要 SHALL 為空字串——注入列仍含標題與絕對路徑，MUST NOT 以標題重複行充當摘要。
+短清單摘要 SHALL 取 slice body 中第一句有內容的內文：跳過 YAML frontmatter、空白行、Markdown 標題、程式碼區塊、表格列，以及正規化後與該 slice `title` 相同之行（正規化 SHALL 忽略大小寫、空白、標點與底線差異，例如 `# Overview` ≈ `overview`、`Review Summary` ≈ `review-summary`）。以冒號結尾的引導句 SHALL 與下一句相接。沒有內文時 SHALL 退回第一個不重複 title 的小標題。摘要 SHALL 去除清單與粗體標記，且不超過 160 字元。全部行皆為標題重複（或 body 無可用行）時，摘要 SHALL 為空字串——注入列仍含標題與絕對路徑，MUST NOT 以標題重複行充當摘要。
 
 #### Scenario: 首行為標題重複時取下一個有資訊行
 
 - **WHEN** 某 slice `title` 為 `overview`，body 首行為 `# Overview`、次行為具體技術結論
 - **THEN** 注入摘要 SHALL 為該具體技術結論行，MUST NOT 為 `Overview`
+
+#### Scenario: 首行為小標題時取其下的內文
+
+- **WHEN** 某 slice body 以 `## 適用範圍` 開頭，其下為具體內容
+- **THEN** 摘要 SHALL 為該具體內容，MUST NOT 為 `適用範圍`
 
 #### Scenario: 全部為標題重複時摘要為空
 
