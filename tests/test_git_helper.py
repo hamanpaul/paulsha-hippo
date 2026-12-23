@@ -21,6 +21,26 @@ class GitHelperTests(unittest.TestCase):
             self.assertEqual(Path(top).resolve(), repo.resolve())
             self.assertEqual(_git.git_remote(top), "git@github.com:owner/myrepo.git")
 
+    def test_remote_follows_local_clone_chain(self) -> None:
+        with TemporaryDirectory() as tmp:
+            url = "git@github.com:owner/app.git"
+            main, gone = Path(tmp) / "app", Path(tmp) / "app-worktrees" / "gone"
+            first, second = Path(tmp) / "app-worktrees" / "a", Path(tmp) / "app-worktrees" / "b"
+            _init_repo(main, url)
+            _init_repo(first, str(gone))  # 來源 worktree 已刪除，退回 app
+            _init_repo(second, f"file://{first}")
+            self.assertEqual(_git.git_remote(first), url)
+            self.assertEqual(_git.git_remote(second), url)
+
+    def test_remote_keeps_local_origin_when_no_real_remote(self) -> None:
+        with TemporaryDirectory() as tmp:
+            a, b = Path(tmp) / "a", Path(tmp) / "b"
+            _init_repo(a, str(b))
+            _init_repo(b, str(a))  # 互指也不得卡住
+            self.assertEqual(_git.git_remote(a), str(b))
+            subprocess.run(["git", "-C", str(b), "remote", "remove", "origin"], check=True)
+            self.assertEqual(_git.git_remote(a), str(b))
+
     def test_non_repo_returns_none(self) -> None:
         with TemporaryDirectory() as tmp:
             self.assertIsNone(_git.git_toplevel(tmp))

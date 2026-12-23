@@ -574,6 +574,19 @@ class WorktreeConvergenceTests(unittest.TestCase):
         self.assertEqual(expected, "widget")
         self.assert_converges((sibling, nested), _EMPTY, expected)
 
+    def test_standalone_clone_and_deleted_worktree_converge_to_owner(self):
+        # `<repo>-worktrees/` 下另外 clone 的 repo（origin 是本機路徑，或根本沒有 remote），
+        # 以及匯入時已刪除的 worktree，都屬於 `<repo>`，不得以路徑或目錄名另開 bucket。
+        main, sibling, _nested = _make_repo_with_worktrees(self.base, remote=self.REMOTE)
+        clone, bare = sibling.parent / "clone", sibling.parent / "no-remote"
+        _init_repo(clone, str(sibling))
+        _init_repo(bare)
+
+        self.assert_converges((clone, bare, sibling.parent / "deleted" / "src"), _EMPTY, "github.com/acme/widget")
+
+    def test_worktrees_folder_without_owner_repo_keeps_folder_name(self):
+        self.assertEqual(resolve_project(cwd=str(self.base / "x-worktrees" / "solo"), projects=_EMPTY), "solo")
+
     def test_registered_root_match_still_wins_over_remote_mapping(self):
         # root 登記（較具體的本機事實）優先於 remote 對應，與既有步驟 1/2 的優先序一致。
         main, sibling, _nested = _make_repo_with_worktrees(self.base, remote=self.REMOTE)
