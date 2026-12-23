@@ -111,7 +111,7 @@ class TestHybridScore(unittest.TestCase):
             with self.subTest(rule=rule):
                 self.assertIn(rule, prompts[0])
 
-    def test_judge_sees_the_whole_body_of_a_normal_slice(self):
+    def test_judge_sees_the_whole_body(self):
         prompts: list[str] = []
 
         class FakeJudge:
@@ -119,7 +119,7 @@ class TestHybridScore(unittest.TestCase):
                 prompts.append(prompt)
                 return "0.8"
 
-        body = "x" * 1200 + "只在 Windows 成立"
+        body = "x" * 5000 + "只在 Windows 成立"
         make_hybrid_score(FakeJudge(), alpha=0.4)([_slice("a", body)], {**GOLD, "judge": {"enabled": True}})
 
         self.assertIn("只在 Windows 成立", prompts[0])

@@ -146,13 +146,10 @@ def structural_score(output: list[Any], gold: dict[str, Any]) -> float:
     return sum(_WEIGHTS[name] * parts[name] for name in _WEIGHTS)
 
 
-# 評審要判斷前提與遺漏，不能只看開頭；一般 slice 約 500 字，此上限只擋異常長文。
-_CANDIDATE_BODY_CHARS = 2_000
-
-
 def _format_slices(output: list[Any]) -> str:
+    # 評審要判斷前提與遺漏，候選內文不截斷；長度受抽樣的來源片段大小限制。
     return "\n".join(
-        f"- {getattr(slice_, 'title', None) or '(untitled)'}: {(getattr(slice_, 'body', '') or '')[:_CANDIDATE_BODY_CHARS]}"
+        f"- {getattr(slice_, 'title', None) or '(untitled)'}: {getattr(slice_, 'body', '') or ''}"
         for slice_ in output
     ) or "(none)"
 
