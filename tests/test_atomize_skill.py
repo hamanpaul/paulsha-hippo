@@ -146,5 +146,21 @@ def test_skill_excludes_session_state_statements():
     assert "尚未 commit" in text and "session 結束" in text and "handoff" in text
 
 
+def test_skill_asks_for_notes_readable_without_the_session():
+    text = SKILL.read_text(encoding="utf-8")
+    # 只對單次任務有效的內容不留，但其中可重用的事實要抽出來。
+    assert "排除只對單次任務有效的內容" in text and "只抽出那個事實" in text
+    # 代號要說明；來源沒寫的不得猜。
+    assert "來源沒有說明的代號不得自行猜測含義" in text
+    # 寫得清楚不等於寫得肯定：前提要留，單次授權不得寫成長期規定，作廢的不當現行做法。
+    assert "不得改寫成長期規定" in text and "已撤回、作廢或被取代的內容" in text
+    # agent 指令檔每個 session 都會載入，蒸餾只會每次再產生一批重複筆記。
+    assert "agent 指令檔與工作守則" in text
+    # 工作單與審查報告裡長期成立的限制、不變量不是一次性內容。
+    assert "長期成立的 repo 限制" in text and "確認成立的不變量" in text
+    # 推薦清單只顯示 body 第一句。
+    assert "`body` 第一句是推薦清單上唯一會顯示的說明" in text
+
+
 if __name__ == "__main__":
     unittest.main()

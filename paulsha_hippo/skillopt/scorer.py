@@ -19,6 +19,9 @@ Consider:
 - concept boundaries: each slice should focus on one clear idea
 - one-concept-per-slice: avoid mixing unrelated topics together
 - relation soundness: relations should be present when helpful and not form isolated islands
+- readable without the session: another agent who never saw the session can tell from the title and the first
+  sentence when the slice applies; internal work codes are explained, never guessed
+- reusable: penalize slices that only record a one-off task (its scope, assignments, delivery format, test counts)
 
 Reference examples of good atomization for this domain:
 {reference}
@@ -39,10 +42,15 @@ SOURCE
 
 Judge the candidate against this source:
 - If the source holds no durable project knowledge (agent instructions, system-prompt or tool-usage
-  boilerplate, greetings, session status), producing no slices is the correct result: score "(none)" near 1
-  and score any slices made from such content near 0.
+  boilerplate, greetings, session status, or only the scope and results of a one-off task), producing no
+  slices is the correct result: score "(none)" near 1 and score any slices made from such content near 0.
 - If the source does hold durable knowledge, score "(none)" near 0.
-- Slices must be supported by the source; penalize invented content.
+- Slices must be supported by the source. Penalize invented content, dropped preconditions, the guessed meaning of
+  a work code, an observation or one-time authorization rewritten as a standing rule, and withdrawn or superseded
+  conclusions presented as current. Clear wording does not make up for an unfaithful claim.
+- Penalize leaving out root causes, standing repository constraints, or confirmed invariants that the source
+  states, even when they appear inside a one-off task brief or review report.
+- Penalize slices made of restated agent instruction files (CLAUDE.md, AGENTS.md) or generic working rules.
 
 Return ONLY a single float between 0 and 1.
 """
@@ -139,8 +147,9 @@ def structural_score(output: list[Any], gold: dict[str, Any]) -> float:
 
 
 def _format_slices(output: list[Any]) -> str:
+    # 評審要判斷前提與遺漏，候選內文不截斷；長度受抽樣的來源片段大小限制。
     return "\n".join(
-        f"- {getattr(slice_, 'title', None) or '(untitled)'}: {(getattr(slice_, 'body', '') or '')[:300]}"
+        f"- {getattr(slice_, 'title', None) or '(untitled)'}: {getattr(slice_, 'body', '') or ''}"
         for slice_ in output
     ) or "(none)"
 

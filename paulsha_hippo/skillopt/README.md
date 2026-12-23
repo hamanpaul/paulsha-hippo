@@ -12,7 +12,7 @@
 - **不獎勵多寫**：評審看得到原文；沒有可重用知識時，不產生 slice 才是滿分，把樣板或 agent 指令寫成筆記要扣分。
 - **雜訊門檻**：平均分數要進步超過 `min_gain` 才改寫。
 - **改寫位置**：結果寫到 `~/.config/paulsha-hippo/skills/`，出貨版不動；舊版備份在同處的 `skillopt-history/`。出貨版更新後，改寫版自動失效，等下次重新最佳化。要手動還原，刪掉該目錄下的 `atomize-knowledge-slice.md` 即可。
-- **Judge scope**：LLM judge 只評原子化品質（顆粒度、概念邊界、one-concept-per-slice、relations），**不**負責 project 判定；project 仍由 importer / `project_resolver` 決定。
+- **Judge scope**：LLM judge 只評原子化品質（顆粒度、概念邊界、one-concept-per-slice、relations、沒看過 session 能否讀懂、是否可重用、是否忠於來源且沒漏掉可重用知識），**不**負責 project 判定；project 仍由 importer / `project_resolver` 決定。
 - **Reference-only notes**：`~/notes` 只作 judge rubric，唯讀、不是 gold，也不會被寫入；`PersonalVault` 會被排除。
 
 ## Model roles
