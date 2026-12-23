@@ -886,3 +886,5 @@ def test_summary_falls_back_to_heading_and_is_bounded(tmp_path):
     assert _summary_of(tmp_path, "## 驗收命令\n\n```\nmake\n```\n") == "驗收命令"
     long = _summary_of(tmp_path, "長" * 500 + "\n")
     assert len(long) == SC.SUMMARY_MAX_CHARS and long.endswith("…")
+    heading_only = _summary_of(tmp_path, "## " + "題" * 300 + "\n")
+    assert len(heading_only) == SC.SUMMARY_MAX_CHARS and heading_only.endswith("…")

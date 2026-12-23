@@ -54,6 +54,10 @@ SUMMARY_MAX_CHARS = 160
 _LIST_MARK_RE = re.compile(r"^(?:[-*+>]|\d+[.)])\s+")
 
 
+def _clip(text: str) -> str:
+    return text if len(text) <= SUMMARY_MAX_CHARS else text[: SUMMARY_MAX_CHARS - 1].rstrip() + "…"
+
+
 def _summary(path: str, title: str = "") -> str:
     """推薦列的一句話說明：第一句有內容的內文；整則只有標題時才退回第一個標題。
 
@@ -89,9 +93,8 @@ def _summary(path: str, title: str = "") -> str:
         if not label and s.endswith((":", "：")):
             label = s  # 「規則：」這種引導句要接下一句才有意義
             continue
-        s = label + s
-        return s if len(s) <= SUMMARY_MAX_CHARS else s[: SUMMARY_MAX_CHARS - 1].rstrip() + "…"
-    return label or heading
+        return _clip(label + s)
+    return _clip(label or heading)
 
 
 def _redact(root: Path, tool: str, project: str, session_ref: str, text: str) -> str:

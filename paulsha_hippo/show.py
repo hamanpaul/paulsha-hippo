@@ -86,18 +86,24 @@ def related_view(memory_root: Path, fm: dict) -> str:
     try:
         with closing(sqlite3.connect(db)) as conn:
             rows = conn.execute(
-                "SELECT m.slice_id, f.title, m.path FROM slice_meta m JOIN slices_fts f ON f.slice_id = m.slice_id "
+                "SELECT m.slice_id, f.title FROM slice_meta m JOIN slices_fts f ON f.slice_id = m.slice_id "
                 f"WHERE m.active = 1 AND m.slice_id IN ({','.join('?' * len(ids))}) "
                 "ORDER BY m.project = ? DESC, m.captured_at DESC, m.slice_id LIMIT ?",
                 (*ids, str(fm.get("project") or ""), RELATED_MAX),
             ).fetchall()
     except sqlite3.Error:
         return ""
-    if not rows:
-        return ""
     from paulsha_hippo.hooks._shortlist_common import _summary
 
-    lines = [f"- [{title}] — {_summary(path, title)} — {sid}" for sid, title, path in rows]
+    lines = []
+    for sid, title in rows:
+        try:
+            path = resolve_ref(memory_root, sid)  # 索引路徑可能指向搬移前的舊 root
+        except ShowError:
+            continue
+        lines.append(f"- [{title}] — {_summary(str(path), title)} — {sid}")
+    if not lines:
+        return ""
     return "\n".join(["---", "相關筆記（背景不足時，用同一個 show 指令換成下列 slice_id 續讀）：", *lines]) + "\n"
 
 

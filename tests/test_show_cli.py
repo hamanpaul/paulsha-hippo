@@ -267,3 +267,16 @@ def test_agent_view_omits_retired_related_notes(tmp_path):
     _related_store(tmp_path, active=0)
     rc, out = _run(["show", "sl-aaaaaaaaaaaaaaaa", "--memory-root", str(tmp_path), "--agent"])
     assert rc == 0 and "相關筆記" not in out
+
+
+def test_related_notes_are_read_from_the_current_root(tmp_path):
+    import shutil
+
+    old = tmp_path / "old"
+    _related_store(old)
+    new = tmp_path / "new"
+    shutil.copytree(old, new)  # 索引仍記著 old 的絕對路徑
+    stale = old / "knowledge" / "proj" / "uart-lock--sl-bbbbbbbbbbbbbbbb.md"
+    stale.write_text(stale.read_text().replace("持有 UART 時不可再開 tty。", "舊 root 的內容。"), encoding="utf-8")
+    out = _run(["show", "sl-aaaaaaaaaaaaaaaa", "--memory-root", str(new), "--agent"])[1]
+    assert "持有 UART 時不可再開 tty。" in out and "舊 root 的內容。" not in out
