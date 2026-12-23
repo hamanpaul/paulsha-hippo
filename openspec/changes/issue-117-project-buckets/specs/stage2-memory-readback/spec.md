@@ -2,7 +2,7 @@
 
 ### Requirement: Hybrid project resolution
 
-`resolve_project` SHALL 依下列優先序由 session 工作目錄決定 project slug：(1) cwd 或顯式 git toplevel 命中 configured project root（最長前綴）時回傳該 slug；(2) 顯式 payload remote 命中 configured `remotes` 時回傳該 slug；(3) 工作目錄位於 linked worktree 時，SHALL 先歸併為主 repo root（`git rev-parse --git-common-dir`）再比對 roots；(4) 位於有 `origin` remote 的 git repository 內時，remote 命中 configured `remotes` 則回傳該 slug，否則回傳正規化的 `owner/repo` 形；(5) 位於無 remote 的 git repository 內時，回傳**主 repo root** 的目錄名；(6) 不在 repository 內時回傳工作目錄名。
+`resolve_project` SHALL 依下列優先序由 session 工作目錄決定 project slug：(1) cwd 或顯式 git toplevel 命中 configured project root（最長前綴）時回傳該 slug；(2) 顯式 payload remote 命中 configured `remotes` 時回傳該 slug；(3) 工作目錄位於 linked worktree 時，SHALL 先歸併為主 repo root（`git rev-parse --git-common-dir`）再比對 roots；(4) 位於有 `origin` remote 的 git repository 內時，remote 命中 configured `remotes` 則回傳該 slug，否則回傳正規化的 `owner/repo` 形；(5) 位於無 remote 的 git repository 內時，回傳**主 repo root** 的目錄名；(6) 不在 repository 內時回傳工作目錄名。步驟 (4) 的 `origin` 為本機路徑時，SHALL 沿該路徑續查到非本機的 remote。步驟 (5)(6) 的路徑符合 `<repo>-worktrees/<x>` 且 `<repo>` 為現存 repository 時（含 `<x>` 已刪除），SHALL 改回傳 `<repo>` 的解析結果。
 
 #### Scenario: 暫存目錄的 fallback
 - **WHEN** 解析器考慮使用目錄名
@@ -35,6 +35,14 @@
 #### Scenario: Remoteless worktree converges to the main repo directory name
 - **WHEN** 無 remote、未登記的 repo 以 linked worktree 作為工作目錄
 - **THEN** slug SHALL 等於主 repo root 的解析結果，MUST NOT 使用 worktree 目錄名
+
+#### Scenario: Clone of a local worktree converges to the real remote
+- **WHEN** 工作目錄是由本機 worktree clone 出來的 repo，`origin` 為本機路徑
+- **THEN** slug SHALL 等於來源 repo 的解析結果，MUST NOT 以本機路徑作為 project
+
+#### Scenario: Deleted worktree converges to the owner repo
+- **WHEN** 工作目錄 `<repo>-worktrees/<x>` 已刪除，而 `<repo>` 仍為 repository
+- **THEN** slug SHALL 等於 `<repo>` 的解析結果，MUST NOT 使用 `<x>`
 
 #### Scenario: Ephemeral checkout without remote is unresolved
 - **WHEN** 工作目錄位於暫存根之下（如 planning sandbox 的 `checkout` 複本），無 remote 且未命中任何登記 root

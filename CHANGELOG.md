@@ -42,6 +42,7 @@
 - 退役 `hippo syncback` 與 7 個一次性 `hippo knowledge` 指令：`rekey`、`bucket-report`、`retitle-untitled`、`normalize-tags`、`backfill-provenance`、`mark-episodic`、`link-supersedes`。既有筆記不受影響。
 
 ### Fixed
+- 從本機 worktree 再 clone 的 repo、以及無 remote 或已刪除的 `<repo>-worktrees/<x>`，改歸回所屬專案，不再以本機路徑或目錄名另開專案。
 - 不再把 codex 注入每個 session 的 `AGENTS.md` 全文與環境資訊拿去蒸餾。同一份專案說明先前在每個 session 都會重新產生一批筆記，是重複筆記的主要來源；已在佇列中的 session 也會在切分時濾掉。
 
 ## [1.0.0] - 2026-09-27
