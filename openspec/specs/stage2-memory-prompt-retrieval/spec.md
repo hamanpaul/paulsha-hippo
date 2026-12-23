@@ -32,6 +32,10 @@ memory prompt-retrieval hook SHALL 於 UserPromptSubmit 解析 session 的 proje
 - **WHEN** prompt 開頭符合固定的機器協定樣板（`retrieval.is_machine_prompt`：workflow card 執行指令、`Respond with OK` 類健康檢查、只准回傳指定 JSON、固定句數輸出）
 - **THEN** 自動 hook MUST NOT 注入短清單，也 MUST NOT 寫 offered 事件；`hippo recall` 等顯式檢索 SHALL 不受影響；一般 prompt 內文引用這些字句時 SHALL 照常注入
 
+#### Scenario: 無內容 prompt 不自動注入
+- **WHEN** 整句 prompt 只有招呼、連線測試或「繼續」（`retrieval.is_contentless_prompt`，如 `hi`、`test`、`resume`、`繼續`）
+- **THEN** 自動 hook MUST NOT 注入短清單，也 MUST NOT 寫 offered 事件；顯式檢索與含有其他內容的 prompt SHALL 不受影響
+
 #### Scenario: 未知 project 或 index 缺失不注入
 - **WHEN** cwd 解析為 `_unknown`，或 `retrieval.db` 不存在
 - **THEN** hook MUST NOT 注入，且 exit 0

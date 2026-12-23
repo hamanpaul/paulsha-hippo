@@ -23,6 +23,15 @@ def is_idle(max_load: float = 1.0, probe: Callable[[], Tuple[float, ...]] = os.g
         return True
 
 
+def load_limit(
+    floor: float, per_core: Optional[float], cpu_count: Callable[[], Optional[int]] | None = None
+) -> float:
+    """忙碌門檻：固定下限與「每核心係數 × 核心數」取大者；係數未給時就是下限。"""
+    if per_core is None:
+        return floor
+    return max(floor, per_core * ((cpu_count or os.cpu_count)() or 0))
+
+
 def read_load1(probe: Callable[[], Tuple[float, ...]] = os.getloadavg) -> Optional[float]:
     """Best-effort 1-minute load average, for diagnostics (e.g. busy-skip JSON).
 

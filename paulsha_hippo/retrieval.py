@@ -36,6 +36,15 @@ def is_machine_prompt(prompt: str) -> bool:
     return _MACHINE_PROMPT.match(prompt) is not None
 
 
+# 整句只有招呼、連線測試或「繼續」：沒有主題可供檢索，字面命中的筆記必然無關。
+_CONTENTLESS_PROMPT = re.compile(
+    r"\s*(?:hi|hello|hey|ping|test|testing|resume|continue|你好|嗨|測試|繼續)[\s.!?。！？]*", re.IGNORECASE)
+
+
+def is_contentless_prompt(prompt: str) -> bool:
+    return _CONTENTLESS_PROMPT.fullmatch(prompt) is not None
+
+
 _SHORTLIST_HINT = "> 與當前任務相關的記憶（相關項用 Read 開啟下列絕對路徑取全文）："
 _SHORTLIST_HINT_SHOW = ("> 與當前任務相關的記憶（相關項執行 `{cmd} <slice_id>` 取精簡全文，"
                         "比 Read 省約 70% token）：")

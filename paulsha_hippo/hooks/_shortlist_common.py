@@ -15,7 +15,8 @@ from paulsha_hippo import push_shadow
 from paulsha_hippo.importer.config import default_projects_path, load_projects_config
 from paulsha_hippo.importer.project_resolver import resolve_project
 from paulsha_hippo.moc import search as search_mod
-from paulsha_hippo.retrieval import format_shortlist, is_machine_prompt, shortlist_header, shortlist_row, to_fts_query
+from paulsha_hippo.retrieval import (
+    format_shortlist, is_contentless_prompt, is_machine_prompt, shortlist_header, shortlist_row, to_fts_query)
 from paulsha_hippo.runtime_flags import load_flags
 from paulsha_hippo.topic import collapse_same_topic
 from paulsha_hippo.hooks._wakeup_common import (
@@ -460,7 +461,7 @@ def build_shortlist_and_record(root: Path, tool: str, session_id: str,
         validate_tool(tool)
         if not prompt or prompt.lstrip().startswith("/"):
             return ""
-        if not bypass_early_stop and is_machine_prompt(prompt):
+        if not bypass_early_stop and (is_machine_prompt(prompt) or is_contentless_prompt(prompt)):
             return ""  # 只擋自動注入；顯式 recall 照常
         project = resolve_project(cwd=cwd, memory_root=str(root))
         if project in ("_unknown", ""):

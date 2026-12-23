@@ -36,6 +36,13 @@ def _pct_arg(s):
     return v
 
 
+def _positive_float_arg(s: str) -> float:
+    v = float(s)
+    if not math.isfinite(v) or v <= 0:
+        raise argparse.ArgumentTypeError("must be a finite number > 0")
+    return v
+
+
 def _retention_days_arg(s: str) -> float:
     try:
         v = float(s)
@@ -260,6 +267,10 @@ def _build_parser() -> argparse.ArgumentParser:
              "29%% 有新進料的時段因此被誤判為忙碌而整輪跳過，閘門專打有工作"
              "發生的時段，與服務目的相反；cgroup CPUWeight/MemoryHigh 已是"
              "第二層資源保護。")
+    dream_run.add_argument(
+        "--max-load-per-core", type=_positive_float_arg, default=None,
+        help="忙碌門檻改取 max(--max-load, 此係數 × 核心數)；未給則只看 --max-load。"
+             "排程單元與 supervise 預設帶 0.75，另有 CPUWeight 讓出 CPU。")
     dream_run.add_argument("--min-avail-mem-pct", type=_pct_arg, default=20.0)
     dream_run.add_argument("--promoter", choices=["identity", "llm"], default=None)
     dream_run.add_argument(
@@ -276,7 +287,7 @@ def _build_parser() -> argparse.ArgumentParser:
     dream_supervise.add_argument("--once", action="store_true",
                                  help="只跑一輪就結束（無 systemd 主機的單輪驗收，#10）")
     dream_supervise.add_argument("--max-load", type=float, default=None,
-                                 help="透傳 dream run --max-load（覆蓋內建 4.0）")
+                                 help="透傳 dream run --max-load；未給則依核心數縮放（每核心 0.75，至少 4.0）")
     dream_supervise.add_argument("--promoter", choices=["identity", "llm"], default=None,
                                  help="透傳 dream run --promoter（覆蓋內建 llm）")
     dream_supervise.set_defaults(func=_dream_supervise)
@@ -2853,6 +2864,8 @@ def _dream_supervise(args) -> int:
     extra = ["--memory-root", args.memory_root] if args.memory_root else []
     if args.max_load is not None:
         extra += ["--max-load", str(args.max_load)]
+    else:
+        extra += ["--max-load-per-core", "0.75"]
     if args.promoter:
         extra += ["--promoter", args.promoter]
     # dream run 的 argparse 對重複旗標 last-wins：extra 的 --promoter/--max-load
