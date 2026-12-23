@@ -36,6 +36,8 @@ read 歸因對齊 SHALL 以絕對路徑（realpath）為主鍵比對 offered 映
 
 系統 SHALL 提供 `hippo show <slice_id|path> [--memory-root <root>] [--agent] [--tool <tool> --session-id <sid>]`。`--agent` 輸出 SHALL 只含 ≤ 8 行 header（title、slice_id、project、captured_at、artifact_kind、supersedes、`commit (commit_source)`、cites）與 slice body，MUST NOT 含 `distiller`、`checksum`、`publication_id`、attempts 或其他 provenance 機器欄位；輸出 bytes SHALL ≤ body 長度 + 400。唯一例外：`--agent` 同時給定 `--tool` 與 `--session-id` 時，body 之後 SHALL 另附一段 applied 回報指引（分隔線＋一行已填好歸因參數與 `slice_id` 的 `hippo usage mark-applied` 命令），此段不計入上述上限。
 
+`--agent` 輸出 SHALL 在 body 之後列出該筆記 `related` 中仍可推薦（active）的相關筆記，同專案、較新者優先，至多 3 則，每則含標題、一行摘要與 `slice_id`；此段同樣不計入上限，且 SHALL 與本文一起通過 boundary 遮蔽。沒有相關筆記或索引不可用時 MUST NOT 輸出此段，亦 MUST NOT 失敗。
+
 #### Scenario: 精簡輸出的閱讀事件
 - **WHEN** 代理使用 show 讀取切片
 - **THEN** 同時給定 `--tool` 與 `--session-id` 時，`show` SHALL 以與 PostToolUse Read hook 相同的 schema append 一筆 read 事件至 `runtime/ledger/memory_usage.jsonl`（`ts`、`session_id`、`tool`、`project`、`sl_id`、`path`、`source:"read"`、`offered`），`offered` 依該 session 的 offered 映射 `by_id` 判定；未給定兩參數時 MUST NOT 寫事件。歸因失敗（映射缺失、ledger 不可寫等）MUST NOT 影響輸出且 exit 0。經 `show` 記錄的 read SHALL 與 Read hook 的 read 同等計入 KPI 看過率（以 unique note 計，同一 slice 兩種來源不重複計數）。
@@ -43,6 +45,10 @@ read 歸因對齊 SHALL 以絕對路徑（realpath）為主鍵比對 offered 映
 #### Scenario: agent 輸出精簡且不含機器欄位
 - **WHEN** 對一筆含完整 `distiller:` 區塊的 slice 執行 `hippo show <slice_id> --agent`
 - **THEN** stdout MUST NOT 含 `distiller`／`checksum`／`publication_id`，且 bytes ≤ body + 400
+
+#### Scenario: 列出可續讀的相關筆記
+- **WHEN** 對一筆 `related` 含 active 與已退場筆記的 slice 執行 `hippo show <slice_id> --agent`
+- **THEN** 輸出 SHALL 列出 active 的相關筆記及其 `slice_id`，MUST NOT 列出已退場者
 
 #### Scenario: 帶 tool 與 session 時記 read 事件
 - **WHEN** 以 `--tool claude-code --session-id S` 執行，且該 slice 在 session S 的 offered 映射中

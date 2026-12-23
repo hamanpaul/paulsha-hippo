@@ -1943,7 +1943,11 @@ def _show(args: argparse.Namespace) -> int:
     try:
         raw = path.read_text(encoding="utf-8")
         fm, _ = _fio.read(raw)
-        text = show_mod.render_agent_view(path) if args.agent else raw
+        text = raw
+        if args.agent:
+            text = show_mod.render_agent_view(path)
+            related = show_mod.related_view(root, fm)
+            text += related and ("" if text.endswith("\n") else "\n") + related
     except Exception as exc:
         print(f"warning: show: 讀取或解析 note 失敗：{exc}", file=sys.stderr)
         return 1

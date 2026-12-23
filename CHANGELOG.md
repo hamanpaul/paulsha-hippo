@@ -8,6 +8,8 @@
 ## [Unreleased]
 
 ### Changed
+- 推薦清單的一行說明改取第一句有內容的內文，不再停在「適用範圍」「事實」這類小標題，並限制在 160 字內。
+- `hippo show --agent` 在內文後列出至多 3 則相關筆記，讓 agent 能順著往下讀。
 - 效能文件補上新舊版在同一份資料的冷跑對照：整輪 CPU 約 108 倍、峰值記憶體少 66%。
 - 建立 frontmatter 快取時略過用不到的 `distiller` 區塊，第一輪 dream 的解析時間約少一半；格式不符時仍完整解析。
 - skillopt 可定期安全執行：每輪抽樣有上限（預設約 57 次外部呼叫）、進步超過 `min_gain` 才改寫、結果存到設定目錄不再被重裝蓋掉；`hippo install service --skillopt-weekly` 啟用每週排程。

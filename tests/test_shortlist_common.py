@@ -861,3 +861,28 @@ def test_applied_hint_failure_then_retry_delivers_slice_no_permanent_loss(tmp_pa
     assert len(events) == 1
     assert [i["sl_id"] for i in events[0]["offered"]] == ["sl-aaaaaaaaaaaaaaaa"]
     assert "sl-aaaaaaaaaaaaaaaa" in SC._load_offered_ids(tmp_path, "claude-code", "sidAR")
+
+
+def _summary_of(tmp_path, body, title="x"):
+    p = tmp_path / "n.md"
+    p.write_text(f"---\ntitle: {title}\n---\n{body}", encoding="utf-8")
+    return SC._summary(str(p), title)
+
+
+def test_summary_prefers_prose_over_section_heading(tmp_path):
+    assert _summary_of(tmp_path, "## 適用範圍\n\n- **daemon** 持有 UART 時不可再開 tty。\n") == "daemon 持有 UART 時不可再開 tty。"
+
+
+def test_summary_joins_lead_in_label_with_next_line(tmp_path):
+    assert _summary_of(tmp_path, "規則：\n\n1. 先備份再套用。\n") == "規則：先備份再套用。"
+
+
+def test_summary_skips_code_tables_and_related_titles(tmp_path):
+    body = "```bash\nrm x\n```\n| a | b |\n|---|---|\n相關標題：甲；乙\n結論在這裡。\n"
+    assert _summary_of(tmp_path, body) == "結論在這裡。"
+
+
+def test_summary_falls_back_to_heading_and_is_bounded(tmp_path):
+    assert _summary_of(tmp_path, "## 驗收命令\n\n```\nmake\n```\n") == "驗收命令"
+    long = _summary_of(tmp_path, "長" * 500 + "\n")
+    assert len(long) == SC.SUMMARY_MAX_CHARS and long.endswith("…")
