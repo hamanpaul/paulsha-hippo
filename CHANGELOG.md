@@ -8,6 +8,7 @@
 ## [Unreleased]
 
 ### Changed
+- 效能文件補上新舊版在同一份資料的冷跑對照：整輪 CPU 約 108 倍、峰值記憶體少 66%。
 - 建立 frontmatter 快取時略過用不到的 `distiller` 區塊，第一輪 dream 的解析時間約少一半；格式不符時仍完整解析。
 - skillopt 可定期安全執行：每輪抽樣有上限（預設約 57 次外部呼叫）、進步超過 `min_gain` 才改寫、結果存到設定目錄不再被重裝蓋掉；`hippo install service --skillopt-weekly` 啟用每週排程。
 - 排程 dream 的忙碌門檻改依核心數縮放（每核心 0.75，至少 4.0），多核主機不再因固定 4.0 常被整輪跳過；`hi`、`test`、`resume` 這類無內容 prompt 不再自動注入 shortlist。
