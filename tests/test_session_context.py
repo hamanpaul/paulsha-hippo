@@ -96,6 +96,13 @@ def test_context_is_limited_to_the_evaluated_range(count, size):
     assert budget.session_context_prompts(chunks) is None
 
 
+def test_no_context_when_one_fragment_spans_batches():
+    """輸出只有 fragment index，分不出 part，無法判斷 finding 屬於哪一批。"""
+    chunks = _chunks(1, 60_000)
+    assert len(chunks) == 2
+    assert budget.session_context_prompts(chunks) is None
+
+
 @pytest.mark.parametrize("provider_context", [None, WIDE - 1])
 def test_profiles_without_a_large_declared_context_get_the_bounded_prompt(provider_context):
     seen = []

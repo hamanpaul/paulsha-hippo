@@ -273,6 +273,10 @@ def session_context_prompts(chunks: list[PromptChunk]) -> tuple[str, ...] | None
 
     if not 1 < len(chunks) <= MAX_SESSION_CONTEXT_CHUNKS:
         return None
+    owned = [{part.original_fragment_index for part in chunk.parts} for chunk in chunks]
+    if sum(map(len, owned)) != len(set().union(*owned)):
+        # 同一 fragment 跨批時，輸出的 index 分不出 part，無法判斷 finding 屬於哪一批。
+        return None
     prompts = tuple(
         with_session_context(
             chunk.prompt,

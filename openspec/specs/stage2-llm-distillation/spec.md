@@ -257,7 +257,7 @@ Every eligible Dream external-agent profile SHALL declare a provider context of 
 - **THEN** the system SHALL drop those indices locally, and SHALL drop a finding that cites only other chunks' fragments, without consuming a retry or triggering fallback; a chunk left without findings SHALL count as `no_findings`, and if that would empty the whole session the unfiltered responses SHALL be kept
 
 #### Scenario: Session context falls back to the bounded prompt
-- **WHEN** a session packs into one chunk or more than three chunks, any prompt with reference would exceed 96 KiB, or the executing profile declares a smaller context
+- **WHEN** a session packs into one chunk or more than three chunks, one fragment is split across chunks, any prompt with reference would exceed 96 KiB, or the executing profile declares a smaller context
 - **THEN** that profile SHALL receive the packed chunk prompt without reference content, including when it resumes a session another profile started with reference
 
 ### Requirement: Explicit canonical LLM disposition
