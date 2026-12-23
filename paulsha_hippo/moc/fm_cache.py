@@ -31,7 +31,7 @@ FIELDS = frozenset({
 BODY_OK = "_checksum_ok"
 # distiller 佔 frontmatter 一半以上，但沒有 pass 會用到。每行都是產生器寫得出的單純
 # 純量時才整段略過；只要有一行不符就完整解析，讓毀損照舊被發現。
-_SCALAR = r'(?!\d{4}-\d)(?:[A-Za-z0-9][A-Za-z0-9_.+/-]*(?: [A-Za-z0-9_.+/()-]+)*|"[^"\\\n]*")'
+_SCALAR = r'(?!\d{4}-\d)(?:[A-Za-z0-9][A-Za-z0-9_.+/-]*(?: [A-Za-z0-9_.+/()-]+)*|"[ !#-\[\]-~\u00a0-\u2027\u202a-\ud7ff\ue000-\ufefe\uff00-\ufffd\U00010000-\U0010ffff]*")'
 _DISTILLER = re.compile(
     rf"^distiller:\n(?:  \w+: {_SCALAR}\n|  \w+:\n(?:    -\n(?:      \w+: {_SCALAR}\n)+)+)+(?=\w|\Z)",
     re.MULTILINE,

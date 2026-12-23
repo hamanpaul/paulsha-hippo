@@ -32,6 +32,7 @@ def test_generated_distiller_block_is_skipped_without_changing_the_result(parsed
 @pytest.mark.parametrize("line", [
     "  stderr: a: b", "  stderr: [", "  stderr: \"a\\qb\"", "  when: 2026-99-99", "  x: &a 1", "  x: *a", "  x: a # b",
     "\tx: 1", "   x: 1",
+    '  stderr: "bad\x00value"', '  stderr: "bad\x7fvalue"', '  stderr: "bad\x9bvalue"', '  stderr: "bad\ufffevalue"',
 ])
 def test_unexpected_distiller_content_is_still_fully_parsed(parsed, line):
     text = HEAD + DISTILLER + line + "\n" + TAIL
