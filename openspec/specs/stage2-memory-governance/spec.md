@@ -229,6 +229,12 @@ Stage 2 SHALL provide native hook integrations for Claude Code (`SessionEnd`), C
 - **THEN** the payload MUST include `capture_scope: "session_end"`
 - **THEN** `~/.agents/memory/log/hooks.log` MUST NOT contain an ERROR entry for that session
 
+#### Scenario: Codex injected instructions are not session knowledge
+
+- **WHEN** a Codex session carries the injected `# AGENTS.md instructions for …` / `<environment_context>` messages
+- **THEN** capture MUST drop those complete blocks from `user_prompts` and keep every other user message
+- **THEN** the splitter MUST drop them from sessions captured before this rule; a block without its closing marker MUST be kept unchanged
+
 #### Scenario: Codex Stop is treated as turn snapshot
 
 - **WHEN** Codex CLI fires `Stop` mid-session

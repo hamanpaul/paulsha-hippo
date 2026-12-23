@@ -37,6 +37,9 @@
 ### Removed
 - 退役 `hippo syncback` 與 7 個一次性 `hippo knowledge` 指令：`rekey`、`bucket-report`、`retitle-untitled`、`normalize-tags`、`backfill-provenance`、`mark-episodic`、`link-supersedes`。既有筆記不受影響。
 
+### Fixed
+- 不再把 codex 注入每個 session 的 `AGENTS.md` 全文與環境資訊拿去蒸餾。同一份專案說明先前在每個 session 都會重新產生一批筆記，是重複筆記的主要來源；已在佇列中的 session 也會在切分時濾掉。
+
 ## [1.0.0] - 2026-09-27
 
 ### Changed
