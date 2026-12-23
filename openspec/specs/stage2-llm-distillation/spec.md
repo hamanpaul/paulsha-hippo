@@ -230,7 +230,7 @@ The importer SHALL represent the generated session title separately from all ada
 
 ### Requirement: Bounded zero-tool distillation with a 32K minimum provider context
 
-Every eligible Dream external-agent profile SHALL declare a provider context of at least 32,768 tokens, while retaining fixed limits of at most 12,000 deterministically estimated input tokens, 2,048 output tokens, a 10 percent input safety margin, and an independent 48 KiB UTF-8 prompt-transport gate. A larger provider context MUST NOT raise these fixed limits on the fragments a chunk owns; its only effect is the bounded read-only session context defined below. Fixed skill, schema, and project-registry prompt content SHALL be charged before session fragments.
+Every eligible Dream external-agent profile SHALL declare a provider context of at least 32,768 tokens, while retaining fixed limits of at most 12,000 deterministically estimated input tokens, 2,048 output tokens, a 10 percent input safety margin, and an independent 48 KiB UTF-8 prompt-transport gate. A larger provider context MUST NOT raise these fixed execution limits. Fixed skill, schema, and project-registry prompt content SHALL be charged before session fragments.
 
 #### Scenario: Chunk packing and execution
 - **WHEN** the distiller processes session fragments
@@ -246,19 +246,7 @@ Every eligible Dream external-agent profile SHALL declare a provider context of 
 
 #### Scenario: Provider boundary is explicit
 - **WHEN** operator-declared provider context is 32,767, 32,768, 32,769, or 262,144 tokens
-- **THEN** only values at least 32,768 satisfy the provider gate and every packed chunk prompt still satisfies the stricter 12,000-token and 48 KiB gates
-
-#### Scenario: Split session carries the other batches as reference
-- **WHEN** a session packs into two or three chunks and the executing profile declares `provider_context` of at least 131,072 tokens
-- **THEN** each chunk prompt SHALL be sent unchanged after a delimited read-only block holding every fragment part owned by the other chunks, and the block SHALL state that it is data, that withdrawn or corrected content follows the final conclusion, and that the chunk's own facts are still written in full
-
-#### Scenario: A batch publishes only findings about its own fragments
-- **WHEN** a chunk executed for a session with reference content returns findings that cite fragments owned by another chunk
-- **THEN** the system SHALL drop those indices locally, and SHALL drop a finding that cites only other chunks' fragments, without consuming a retry or triggering fallback; a chunk left without findings SHALL count as `no_findings`, and if that would empty the whole session the unfiltered responses SHALL be kept
-
-#### Scenario: Session context falls back to the bounded prompt
-- **WHEN** a session packs into one chunk or more than three chunks, one fragment is split across chunks, any prompt with reference would exceed 96 KiB, or the executing profile declares a smaller context
-- **THEN** that profile SHALL receive the packed chunk prompt without reference content, including when it resumes a session another profile started with reference
+- **THEN** only values at least 32,768 satisfy the provider gate and all accepted prompts still satisfy the stricter 12,000-token and 48 KiB gates
 
 ### Requirement: Explicit canonical LLM disposition
 
