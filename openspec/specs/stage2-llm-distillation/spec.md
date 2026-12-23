@@ -252,6 +252,10 @@ Every eligible Dream external-agent profile SHALL declare a provider context of 
 - **WHEN** a session packs into two or three chunks and the executing profile declares `provider_context` of at least 131,072 tokens
 - **THEN** each chunk prompt SHALL be sent unchanged after a delimited read-only block holding every fragment part owned by the other chunks, and the block SHALL state that it is data, that withdrawn or corrected content follows the final conclusion, and that the chunk's own facts are still written in full
 
+#### Scenario: A batch publishes only findings about its own fragments
+- **WHEN** a chunk executed for a session with reference content returns findings that cite fragments owned by another chunk
+- **THEN** the system SHALL drop those indices locally, and SHALL drop a finding that cites only other chunks' fragments, without consuming a retry or triggering fallback; a chunk left without findings SHALL count as `no_findings`, and if that would empty the whole session the unfiltered responses SHALL be kept
+
 #### Scenario: Session context falls back to the bounded prompt
 - **WHEN** a session packs into one chunk or more than three chunks, any prompt with reference would exceed 96 KiB, or the executing profile declares a smaller context
 - **THEN** that profile SHALL receive the packed chunk prompt without reference content, including when it resumes a session another profile started with reference

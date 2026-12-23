@@ -27,7 +27,7 @@ def _fragments(count: int, size: int = 30_000) -> list[Fragment]:
             project="paulsha-hippo", source_agent="codex", source_session="s1",
             source_artifact="session", captured_at="2026-12-24T00:00:00Z",
             provenance={"repo": "r", "commit": "c", "path": "p"},
-            fragment_index=index, body=f"marker-{index} " + "x" * size,
+            fragment_index=index, body=f"marker-{index} shared " + "x" * size,
         )
         for index in range(count)
     ]
@@ -50,14 +50,16 @@ def _profile(profile_id: str, tier: int, provider_context: int | None = None) ->
     return AgentProfile.from_mapping(raw)
 
 
-def _response(index: int) -> str:
+def _response(*cited: int | list[int], batch: int = 0) -> str:
+    """每個引數是一則 finding 引用的 fragment index。"""
+    rows = [[item] if isinstance(item, int) else item for item in cited]
     return json.dumps({
         "schema_version": 1, "disposition": "findings", "reason": None,
         "findings": [{
-            "title": f"specific finding {index}", "artifact_kind": "report",
-            "project": "paulsha-hippo", "tags": [], "body": f"marker-{index} rule",
-            "source_fragment_indices": [index], "relations": [],
-        }],
+            "title": f"batch {batch} finding {row}", "artifact_kind": "report",
+            "project": "paulsha-hippo", "tags": [], "body": f"marker-{row[0]} shared rule",
+            "source_fragment_indices": row, "relations": [],
+        } for row in rows],
     })
 
 
@@ -144,6 +146,41 @@ def test_promoter_sends_context_and_binds_it_to_the_cache(tmp_path, cached):
     seen.clear()
     promoter(_profile("p", 1)).promote(fragments, CFG)
     assert len(seen) == 2 and not any("<other_batches>" in prompt for prompt in seen)
+
+
+def _promoted(*cited_per_batch):
+    """第 0 批擁有 fragment 0，第 1 批擁有 fragment 1；回傳各 slice 的 (標題, 引用)。"""
+    outputs = iter(_response(*cited, batch=batch) for batch, cited in enumerate(cited_per_batch))
+    router = ExternalAgentRouter((_profile("p", 1, WIDE),), executor=lambda *args: (next(outputs), "", 0))
+    promoter = llm_promoter.LLMPromoter(router, skill_text="SKILL", known_projects=["paulsha-hippo"])
+    slices = promoter.promote(_fragments(2), CFG)
+    assert len(router.attempts) == 1, "過濾不得耗用重試或觸發備援"
+    return [(item.frontmatter["title"], item.frontmatter["source_fragments"]) for item in slices]
+
+
+def test_finding_that_only_cites_another_batch_is_left_to_its_owner():
+    assert _promoted([0, 1], [1]) == [("batch 0 finding [0]", [0]), ("batch 1 finding [1]", [1])]
+
+
+def test_other_batch_indices_are_dropped_from_a_mixed_citation():
+    assert _promoted([[0, 1]], [1]) == [("batch 0 finding [0, 1]", [0]), ("batch 1 finding [1]", [1])]
+
+
+def test_unknown_index_keeps_the_existing_lenient_attribution():
+    """index 不存在於 session 時，沿用既有規則歸給整個 session，不當成別批的 finding。"""
+    assert _promoted([0, 99], [1])[1] == ("batch 0 finding [99]", [0, 1])
+
+
+def test_batch_that_only_wrote_about_another_batch_has_no_findings():
+    """自己沒有值得記的內容、轉而替別批寫的那一批，視為沒有發現。"""
+    assert _promoted([1], [1]) == [("batch 1 finding [1]", [1])]
+    # 多帶一個不存在的 index 也一樣是別批的內容。
+    assert _promoted([[1, 99]], [1]) == [("batch 1 finding [1]", [1])]
+
+
+def test_session_is_never_emptied_by_ownership_filtering():
+    """每一批都只引用別批時 index 不可信，寧可全部保留。"""
+    assert _promoted([1], [0]) == [("batch 0 finding [1]", [1]), ("batch 1 finding [0]", [0])]
 
 
 def test_single_batch_session_prompt_is_unchanged():

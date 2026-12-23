@@ -491,6 +491,45 @@ class LLMPromoter(Promoter):
                 candidate = parsed[0].get("title", "")
         return re.sub(r"\s+", " ", str(candidate or "").strip())[:20]
 
+    @staticmethod
+    def _keep_owned_findings(
+        responses: list[llm_output.ParsedResponse], chunks: list[budget.PromptChunk]
+    ) -> list[llm_output.ParsedResponse]:
+        """附了其他批對照時，每批只發布引用自己 fragments 的 finding。
+
+        在本機過濾而不判為無效輸出：這種引用很少見，為它重跑或換備援模型會讓
+        整個 session 的品質變差。不存在於 session 的 index 不算別批，仍交給
+        ``promote`` 的既有寬鬆歸屬處理。
+        """
+        owned = [{part.original_fragment_index for part in chunk.parts} for chunk in chunks]
+        session = set().union(*owned)
+        filtered = []
+        for chunk, own, response in zip(chunks, owned, responses):
+            others = session - own
+            kept = tuple(
+                replace(
+                    proposal,
+                    source_fragment_indices=tuple(
+                        i for i in proposal.source_fragment_indices if i not in others
+                    ),
+                )
+                for proposal in response.findings
+                if own.intersection(proposal.source_fragment_indices)
+                or others.isdisjoint(proposal.source_fragment_indices)
+            )
+            if len(kept) < len(response.findings):
+                _LOG.info(
+                    "atomize: chunk %d/%d left %d finding(s) to the batch that owns their fragments",
+                    chunk.index, chunk.count, len(response.findings) - len(kept),
+                )
+            if response.findings and not kept:
+                response = replace(
+                    response, disposition="no_findings", reason="findings belong to other batches"
+                )
+            filtered.append(replace(response, findings=kept))
+        # 每一批都只引用別批，代表 index 不可信；保留原輸出，不讓整個 session 變空。
+        return filtered if any(response.findings for response in filtered) else responses
+
     def _run_session(
         self,
         chunks,
@@ -535,6 +574,8 @@ class LLMPromoter(Promoter):
             for raw in raw_outputs:
                 self.last_raw_output = raw
                 responses.append(validator(raw))
+            if context_prompts:
+                responses = self._keep_owned_findings(responses, chunks)
             router_result = self._router_result()
             if router_result is not None:
                 # A session can be completed by more than one profile (issue
