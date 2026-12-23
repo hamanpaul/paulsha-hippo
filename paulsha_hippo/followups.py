@@ -320,7 +320,7 @@ def _resolve(target: dict, project: str, roots_by_project: dict) -> tuple[Path |
     每個 unverifiable 成因要有獨立 reason，供 `hippo followups list` 顯示）。
 
     絕對路徑與相對路徑套用同一套 root 圍籬：都必須落在 `roots_by_project[project]` 其中
-    一個 root 之內（`is_relative_to`）才算數，比照 recovery.py／provenance_backfill.py 的
+    一個 root 之內（`is_relative_to`）才算數，比照 recovery.py 的
     archive 圍籬寫法（review round 1 finding 6：絕對路徑 cite 先前只檢查 `is_file()`，
     完全繞過這道圍籬，可讀出專案根之外任意存在的檔案）。project 沒有任何 configured root
     時一律 `"no-root"`——沒有 root 可比對，寧可 unverifiable 也不能放行。target 缺

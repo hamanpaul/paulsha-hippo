@@ -2,7 +2,7 @@
 
 此目錄是 `paulsha-memory` 的 repo 內 staging scaffold，用來對齊未來 sync-back 到 `hamanpaul/custom-skills` 的最小結構。
 
-## sync-back gate
+## sync-back 前提（人工核對；`hippo syncback check` 已退役）
 
 回寫 `custom-skills/paulsha-memory` 前，必須同時滿足：
 

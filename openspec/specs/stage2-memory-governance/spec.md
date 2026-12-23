@@ -50,55 +50,9 @@ Stage 2 SHALL treat `decayed` and `reactivation` as first-class ledger events, n
 - **WHEN** a reviewer reads `openspec/specs/stage2/scope.md` §3
 - **THEN** the document MUST contain the literal string `decayed/reactivation` and describe the trigger + action for each event
 
-### Requirement: Executable sync-back gate to custom-skills
-
-Stage 2 SHALL provide an executable sync-back gate in `paulshaclaw/memory/syncback/` that governs when the project-tuned `paulsha-memory` package may be synced back to `hamanpaul/custom-skills`.
-
-#### Scenario: Evaluating sync prerequisites
-- **WHEN** the operator requests a sync-back check
-- **THEN** The gate MUST evaluate all of: (a) importer / classifier / replay tests pass, (b) decayed/reactivation tests pass and evidence is present, (c) evidence files under `docs/superpowers/workstreams/stage2-paulsha-memory/evidence/` exist and are non-empty, (d) `review.md` contains a mergeable conclusion with no live blocking marker, (e) `lifecycle.schema.REQUIRED_FRONTMATTER_FIELDS` exactly matches the Stage 3 canonical required set `{phase, project, slice_id, artifact_kind, version, created_at, created_by, source_session, gate_required, supersedes, checksum}`.
-
-#### Scenario: Read-only verdict
-- **WHEN** the gate finishes evaluating its conditions
-- **THEN** The verdict MUST report each condition's pass/fail with non-sensitive detail and an overall `ok` that is true only when all conditions pass. The gate MUST be exposed as `psc memory syncback check`, return exit 0 on pass and non-zero otherwise, and remain read-only: it MUST NOT copy the package into `custom-skills/paulsha-memory/` nor push to `hamanpaul/custom-skills`.
-
-#### Scenario: All conditions pass yields exit zero and a sync manifest
-
-- **WHEN** all five conditions hold and an operator runs `psc memory syncback check`
-- **THEN** the verdict `ok` MUST be true and the command MUST exit zero
-- **THEN** a sync manifest listing the installable package paths MUST be reported for manual follow-up only
-
-#### Scenario: Any failing condition blocks the gate
-
-- **WHEN** any one of the five conditions fails
-- **THEN** the verdict `ok` MUST be false, the command MUST exit non-zero, and the sync manifest MUST be empty
-
-### Requirement: Sync-back gate is fail-closed and deterministic
-
-The sync-back gate MUST be fail-closed: a missing or unreadable file, an invalid UTF-8 review artifact, a test runner that raises, an all-skipped required suite, a disabled test run, or a `review.md` lacking a canonical `結論` / `Conclusion` section MUST cause the corresponding condition to fail and therefore the gate to fail — never a default pass.
-
-#### Scenario: Reproducible gate evaluation
-- **WHEN** the evaluator runs with supplied inputs
-- **THEN** The gate MUST be deterministic: the timestamp MUST be injected rather than read from the wall clock inside the evaluator, and the test runner MUST be injectable so the gate's own unit tests do not invoke the real suite. Condition details MUST NOT contain secrets or raw exception text.
-
-#### Scenario: Test runner failure fails closed
-
-- **WHEN** the injected test runner raises or reports failure
-- **THEN** the corresponding test condition MUST fail and the gate MUST fail
-
-#### Scenario: Skipping tests is not a pass
-
-- **WHEN** the gate is run with test execution disabled, or a required suite reports only skipped tests
-- **THEN** the affected test condition MUST be reported as failed
-
-#### Scenario: Missing review conclusion fails closed
-
-- **WHEN** `review.md` has no canonical `結論` / `Conclusion` section
-- **THEN** the review condition MUST fail
-
 ### Requirement: Stage 2 integration check
 
-Stage 2 SHALL ship `paulshaclaw/memory/tests/stage2_integration_check.sh` as a guard that fails fast under `set -euo pipefail` and validates seven surfaces via literal `grep -Fq` against specific phrases: scope routing phrase, memory routing inbox/knowledge, janitor systemd/reactivation, sync-back gate phrases, Stage 3 frontmatter field names (slice_id / artifact_kind / supersedes / checksum), evidence template sections, and review.md non-blocking conclusion.
+Stage 2 SHALL ship `paulshaclaw/memory/tests/stage2_integration_check.sh` as a guard that fails fast under `set -euo pipefail` and validates six surfaces via literal `grep -Fq` against specific phrases: scope routing phrase, memory routing inbox/knowledge, janitor systemd/reactivation, Stage 3 frontmatter field names (slice_id / artifact_kind / supersedes / checksum), evidence template sections, and review.md non-blocking conclusion.
 
 #### Scenario: Integration success marker
 - **WHEN** the integration script runs in a clean checkout
@@ -1121,43 +1075,6 @@ The repo-shipped schedule templates (`paulshaclaw/memory/dream/scripts/dream-idl
 - **WHEN** the (currently uninstalled) systemd timer/service pair is enabled without modification
 - **THEN** every scheduled dream run MUST use the LLM promoter
 
-### Requirement: Project key rekey migration
-
-Stage 2 SHALL 提供一次性 rekey 遷移工具：模組 `paulshaclaw.memory.rekey` 與 CLI `memory knowledge rekey --memory-root <root> --from <old-key> --to <slug>`。工具 MUST 僅選取 frontmatter `memory_layer: knowledge` 且 `project` 與 `<old-key>` 嚴格相等的 slice（略過 `-moc.md`）。`--to` MUST 為 path-safe slug（依 `atomizer/config.py::is_safe_path_component`，不得含 `/`），違反時 CLI MUST 以 exit code 2 拒絕且不產生任何副作用。
-
-#### Scenario: 試跑和套用 rekey
-- **WHEN** 工具選定待遷移的知識切片
-- **THEN** 預設（未帶 `--apply`）為 dry-run：MUST 產出審計 manifest `runtime/ledger/rekey-<now>.jsonl`（原子寫入）且 MUST NOT 改動任何 knowledge 檔案。`--apply` 時每筆候選 MUST 改寫 frontmatter `project` 為新 slug、將檔案搬移至 `knowledge/<sanitized-slug>/`（`sanitize_project_component`），並保留 `slice_id` 與 body；有任何成功筆數時 MUST 觸發 `moc/runner.py::run_moc` 重建 MOC 與 retrieval index。工具 MUST NOT 直接讀寫 `runtime/indexes/retrieval.db`。
-
-#### Scenario: dry-run 產 manifest 不動檔案
-
-- **WHEN** 對含 1 筆 `project: github.com/hamanpaul/testpilot` slice 的 memory root 執行 rekey（`--to testpilot`，未帶 `--apply`）
-- **THEN** `runtime/ledger/rekey-<now>.jsonl` MUST 存在且該筆 status 為 `dry-run`、含 `from`/`to`/`path`/`target` 欄位
-- **THEN** 原檔案 MUST 原地保留且 frontmatter `project` 不變
-
-#### Scenario: apply 搬檔、改 frontmatter、重建 MOC
-
-- **WHEN** 對同一 memory root 執行 rekey `--apply`
-- **THEN** 檔案 MUST 出現在 `knowledge/testpilot/` 下且原路徑消失
-- **THEN** frontmatter `project` MUST 等於 `testpilot`，`slice_id` 與 body MUST 逐字不變
-- **THEN** manifest 該筆 status MUST 為 `rekeyed`，且 `knowledge/testpilot-moc.md` MUST 存在（run_moc 已觸發）
-
-#### Scenario: 目標檔已存在時 conflict fail-safe
-
-- **WHEN** 目的地 `knowledge/<slug>/` 已存在同名檔案
-- **THEN** 該筆 MUST 記為 `conflict`，source 檔案（含 frontmatter）MUST 完全不動
-
-#### Scenario: 不安全 slug 被拒絕
-
-- **WHEN** `--to` 含 `/`（如 `a/b`）
-- **THEN** CLI MUST 回傳 exit code 2 且 MUST NOT 產生 manifest 或改動任何檔案
-
-#### Scenario: apply 收尾清空的舊 key 目錄與孤兒 moc
-
-- **WHEN** apply 成功搬走舊 key 目錄下全部檔案，且 `knowledge/<sanitized-old-key>-moc.md` 存在
-- **THEN** 清空的 `knowledge/<sanitized-old-key>/` 目錄 MUST 被移除
-- **THEN** 孤兒 `<sanitized-old-key>-moc.md` MUST 被移除
-
 ### Requirement: Fixed-list prune mode
 
 `memory knowledge prune-noise` SHALL 支援 `--paths <file>` 固定清單模式：清單檔每行一個絕對路徑，`#` 開頭與空白行忽略。此模式 MUST 與 `--instruction-root`、`--project` 互斥（同時給定 → exit code 2、零副作用）。刪除範圍 MUST 恰為清單內檔案——清單即權威，不需 `classify_noise` 同意，manifest reason MUST 為 `listed`。驗證 MUST fail-closed：任一清單路徑不存在、resolve 後不在 `<memory-root>/knowledge/` 之下、為 `-moc.md`、或 frontmatter 非 `memory_layer: knowledge` 時，MUST 以 exit code 2 中止且 MUST NOT 刪除任何檔案。清單全部有效時 MUST 在任何 unlink 之前先寫 manifest，apply 後更新各筆狀態並重建 MOC（`build_mocs`）。
@@ -1210,38 +1127,6 @@ continue returning `lint` fields `untitled` and `raw_remote_key`, with
 - **WHEN** a knowledge slice has `title: untitled` and a registry-valid remote-form project
 - **THEN** janitor SHALL emit exactly one `title-untitled` warning without modifying the slice or lifecycle ledger
 
-### Requirement: 既存非字串 tags 一次性 migration
-
-系統 SHALL 提供一次性 migration CLI `hippo knowledge normalize-tags --memory-root <root> [--dry-run|--apply]`，掃描 knowledge 層 slice frontmatter 的 `tags`，找出含至少一個非字串元素（如裸數字、`null`、嵌套 list）或值為非 list 的既存 slice；掃描 SHALL 無條件過濾 `memory_layer != "knowledge"` 的檔案（含 `<root>/knowledge` 不存在的 fallback 掃描情境），MUST NOT 改寫 inbox/episodic 或一般 markdown 文件。`--dry-run`（預設）SHALL 回報待修 slice 清單與各自以 `normalize_tags()` 正規化後的 tags 預覽，且 MUST NOT 修改任何檔案（bytes 逐位元不變）。
-
-#### Scenario: 標籤正規化的寫入範圍
-- **WHEN** 使用者套用標籤修復
-- **THEN** `--apply` SHALL 重用 `atomizer/slice_frontmatter.py::normalize_tags()` 做正規化（非 list scalar tags 依 #101 語意整體視為空 list，不另設第二套正規化規則）、`moc/frontmatter_io.py::update()` 落地改寫，語意契約為 **parse-equivalent**：body SHALL 逐位元不變；tags 以外的 frontmatter 欄位 parsed 值 SHALL 不變（`update()` 整份重 dump，YAML 表層形如引號樣式 MAY 正規化），僅允許兩個宣告的型別正規化——原生 datetime 標量正規化為等值 ISO8601 字串（stage3 schema 對 `created_at` 的契約即為字串）、null SHALL 維持 null（不得劣化為字串 `"None"`）；對已無非字串 tags 的 slice SHALL 為 no-op。
-
-#### Scenario: 重跑與再次寫入
-- **WHEN** 使用者再次執行 migration 或更新前置資料
-- **THEN** migration SHALL 為冪等：`--apply` 後重跑 `--dry-run` SHALL 回報 0 個待修 slice，再次 `--apply` SHALL 為 no-op 且 bytes 不變。migration 輸出經後續 `frontmatter_io.update()` 往返（如 retitle）後，tags SHALL 仍全為字串（繼承 #104 型別保真保護）。本 migration MUST NOT 修改 MOC index 的嚴格驗證邏輯，MUST NOT 動 dream/atomize/janitor 既有寫入熱路徑。
-
-#### Scenario: dry-run 精確回報且不動檔案
-- **WHEN** memory root 內有 tags 全為字串、tags 含裸 int、tags 含 null 與嵌套 list 的三個 slice，執行 `--dry-run`
-- **THEN** 回報恰好 2 個待修 slice 及各自正規化後 tags 預覽，且三個檔案 bytes 逐位元不變
-
-#### Scenario: apply 正規化且冪等（parse-equivalent）
-- **WHEN** 對同一 memory root 執行 `--apply`
-- **THEN** 待修 slice 的 tags 全為字串、body 逐位元不變、tags 以外欄位 parsed 值不變（僅宣告的 datetime→ISO8601 字串正規化；null 維持 null）；重跑 `--dry-run` 回報 0 個待修 slice；再次 `--apply` 為 no-op 且 bytes 不變
-
-#### Scenario: 打錯 memory-root 不改寫非 knowledge 文件
-- **WHEN** `--memory-root` 指向沒有 `knowledge/` 子目錄的目錄且其中有帶非字串 tags 的一般 markdown 或 inbox 層檔案，執行 `--apply`
-- **THEN** 僅 `memory_layer: knowledge` 的檔案被掃描與改寫，其餘檔案 bytes 逐位元不變
-
-#### Scenario: 非 list scalar tags 依 #101 語意抹為空 list
-- **WHEN** 既存 slice 的 frontmatter 為 `tags: hello`（非 list scalar），先 `--dry-run` 再 `--apply`
-- **THEN** dry-run 預覽顯示 `normalized_tags: []`（抹除在 apply 前可見），apply 後 tags 為 `[]`——沿用 `normalize_tags()` 單一真理來源，不為 migration 另設保留 scalar 的第二套規則
-
-#### Scenario: migration 輸出經 update() 往返不劣化
-- **WHEN** `--apply` 後對其中一個 slice 呼叫 `frontmatter_io.update()`（模擬 retitle 等下游呼叫）
-- **THEN** 重新解析後 tags 仍全為字串，純數字字串 tag 不被剝回 int
-
 ### Requirement: SessionEnd 擷取時填實 provenance commit 與 commit_source
 
 三支 SessionEnd 擷取 hook（claude／codex／copilot）SHALL 在寫 queue payload 前，對 `payload["cwd"]` best-effort 取得 `git rev-parse HEAD`、`git rev-parse --abbrev-ref HEAD`、`git status --porcelain` 並寫入 payload `commit`（40-hex）、`git_branch`、`git_dirty`（bool）；僅在 cwd 為 git repo 且 payload 原本沒有該鍵時寫入。探測 MUST 為 stdlib-only、inline 於各 hook（維持複製部署可獨立執行）、每個子程序 timeout ≤ 2 s；`git` 不存在、非 repo、timeout 或任何例外時 MUST NOT 寫入該鍵、MUST NOT 阻斷擷取，且 exit 0。
@@ -1278,45 +1163,25 @@ atomizer SHALL 在發布前對 slice body 以 `atomizer/slice_frontmatter.CITE_R
 - **WHEN** body 無任何 `path:line`，或既存 knowledge note 的 frontmatter 沒有 `cites`
 - **THEN** 新 note SHALL 不寫 `cites`（或寫空 list），既存 note 經 `validate()` SHALL 通過
 
-### Requirement: provenance 一次性回填 migration backfill-provenance
+### Requirement: 跨 session supersedes 連結（即時）
 
-系統 SHALL 提供 `hippo knowledge backfill-provenance --memory-root <root> [--dry-run|--apply] [--project <slug>]`：對 `memory_layer == "knowledge"` 且 `provenance.commit == "_unknown"` 的 slice，讀取 `provenance.path` 指向的 archive queue JSON 取 `cwd` 與 `ended_at`，以 `git -C <cwd> rev-list -1 --before=<ended_at> HEAD` 取得近似 commit 寫入並標 `commit_source: backfill-approx`；cwd 不存在或非 repo 時 SHALL 維持 `_unknown` 並在報表列出原因；同時對 body 跑 cites 抽取回填。
-
-#### Scenario: 回填的試跑與重跑
-- **WHEN** 使用者執行來源資料回填
-- **THEN** `--dry-run`（預設）SHALL 只輸出報表（可填數／不可填原因分佈／cites 命中數）且 MUST NOT 修改任何檔案；`--apply` SHALL 走 `frontmatter_io.update()`（parse-equivalent、body 逐位元不變）；migration SHALL 冪等：apply 後 dry-run 回報 0、再次 apply 為 no-op 且 bytes 不變。
-
-#### Scenario: dry-run 報表不動檔案
-- **WHEN** memory root 內有 3 筆 `_unknown` slice（其一 archive JSON 的 cwd 不存在）執行 `--dry-run`
-- **THEN** 報表 SHALL 列 2 筆可填、1 筆不可填及其原因，且所有檔案 bytes 逐位元不變
-
-#### Scenario: apply 標記近似來源並冪等
-- **WHEN** 對同一 root 執行 `--apply`
-- **THEN** 2 筆 slice 的 `provenance.commit` SHALL 為 40-hex 且 `commit_source: backfill-approx`，body 逐位元不變；重跑 `--dry-run` SHALL 回報 0，再次 `--apply` SHALL 為 no-op
-
-### Requirement: 跨 session supersedes 連結（即時與 link-supersedes 回填）
-
-atomizer 的 `_attach_unambiguous_supersedes` SHALL 放寬為跨 session：同 project（或同 family）、canonical title 或 aliases 完全相等、`captured_at` 不早於（`recency_key(old) <= recency_key(new)`——同 session 重蒸餾共用時間戳者亦可連結）、checksum 不同的既存 active slice SHALL 被新 slice `supersedes`；即時路徑不區分 session（等時戳的跨 session 配對若同時滿足上述條件且唯一，亦會連結）；未被即時路徑連結的跨 session 等時戳配對，由 `link-supersedes` 依 `distilled_from` 分流（同 session 跳過、不同 session 進 review tier 送人核可），並 `relations.append_edge(type="supersedes")`。
-
-#### Scenario: 舊資料的自動連結與人工覆核
-- **WHEN** 使用者執行跨 session 回填
-- **THEN** 系統 SHALL 提供 `hippo knowledge link-supersedes --memory-root <root> [--tier auto|review] [--dry-run|--apply] [--accept <report>]`：`auto` tier 以上述條件連結（同一時間戳或多對一 ≥ 2 舊筆 MUST 留在 review）；`review` tier 對 token Jaccard ≥ 0.6（token ≥ 4）或 tags 交集 ≥ 2 或 `related` 互指者只輸出報表 `runtime/reports/link-supersedes-<ts>.md`（新／舊 slice_id、標題、captured_at、共同 token），MUST NOT 自動寫入，使用者勾選後以 `--accept` 套用。
+atomizer 的 `_attach_unambiguous_supersedes` SHALL 放寬為跨 session：同 project（或同 family）、canonical title 或 aliases 完全相等、`captured_at` 不早於（`recency_key(old) <= recency_key(new)`——同 session 重蒸餾共用時間戳者亦可連結）、checksum 不同的既存 active slice SHALL 被新 slice `supersedes`；即時路徑不區分 session（等時戳的跨 session 配對若同時滿足上述條件且唯一，亦會連結），並 `relations.append_edge(type="supersedes")`。
 
 #### Scenario: 重跑與後續生命週期
 - **WHEN** 系統檢查新舊切片的取代關係
-- **THEN** migration SHALL 冪等：已 `supersedes` 指向同一舊筆 → no-op；舊筆已 decayed → 跳過。下游 SHALL 沿用既有 janitor `decay_superseded` → lifecycle `decayed` → `search(include_decayed=False)` 路徑，MUST NOT 新增第二套 decay。沒有 family 設定時，不同 project 的 slice MUST NOT 被連結。
+- **THEN** 舊筆已 decayed 者 SHALL 跳過。下游 SHALL 沿用既有 janitor `decay_superseded` → lifecycle `decayed` → `search(include_decayed=False)` 路徑，MUST NOT 新增第二套 decay。沒有 family 設定時，不同 project 的 slice MUST NOT 被連結。
 
 #### Scenario: 跨 session 同標題即時 supersedes
 - **WHEN** 新 session 蒸餾出與既存 active slice 同 project、canonical title 相同、checksum 不同且較新的 slice
 - **THEN** 新 slice frontmatter `supersedes` SHALL 含舊 slice_id，relations ledger SHALL 多一筆 `supersedes` edge，janitor 下一輪 SHALL 對舊筆產生 `superseded` decay 事件
 
-#### Scenario: 多對一與近似標題只進 review
+#### Scenario: 多對一與近似標題不連結
 - **WHEN** 一筆新 slice 對應 2 筆同標題舊筆，或兩筆標題僅 Jaccard 0.7 相似
-- **THEN** `--tier auto --apply` MUST NOT 寫入任一 `supersedes`，`--tier review` 報表 SHALL 列出該對候選
+- **THEN** 即時路徑 MUST NOT 寫入任一 `supersedes`
 
 #### Scenario: 跨 project 且無 family 不連結
 - **WHEN** `ot-ti-mirror` 的「Flash Layout and Image Artifacts」與 `MCU-Octopus` 的「雙目標 Flash Layout」且 `projects.yaml` 無 `families:`
-- **THEN** auto 與 review 皆 MUST NOT 連結或列出該對；設定同 family 後 review 報表 SHALL 列出供人核可
+- **THEN** MUST NOT 連結該對
 
 ### Requirement: session 狀態內容降為 episodic 層
 
@@ -1326,10 +1191,6 @@ atomizer 的 `_attach_unambiguous_supersedes` SHALL 放寬為跨 session：同 p
 - **WHEN** 蒸餾流程處理 session 狀態內容
 - **THEN** atomizer 在 `episodic_filter`（預設 true）開啟時 SHALL 於 supersedes 之後、validate 之前把命中的 slice `memory_layer` 改為 `episodic` 並寫 `episodic_reason`，照常發布到 `knowledge/<project>/`（檔案保留、可稽核）；`slice_frontmatter.validate` SHALL 接受 `memory_layer ∈ {knowledge, episodic}`；`build_index` 與 MOC builder SHALL 以既有 non-knowledge-layer 分支排除 episodic。atomize skill 的 CONCEPT_ANALYSIS SHALL 明文排除 session 進度／狀態陳述，整個候選只剩狀態陳述時不產生 slice。
 
-#### Scenario: 既存切片的降層與還原
-- **WHEN** 使用者管理已發布的切片
-- **THEN** 系統 SHALL 提供 `hippo knowledge mark-episodic --memory-root <root> [--dry-run|--apply|--revert <slice_id>]`：dry-run 列候選（title／命中行／比例）不動檔案；apply 以 `frontmatter_io.update()` 降層並 `lifecycle.append_event(event_type="archived", reason="episodic")`；已 episodic → no-op；`--revert` SHALL 還原 `memory_layer: knowledge` 並移除 `episodic_reason`。
-
 #### Scenario: 狀態句過半的 proposal 發布為 episodic
 - **WHEN** 蒸餾 proposal 的散文行 60% 為「尚未 commit／session 結束時」類句子
 - **THEN** 發布檔案 `memory_layer: episodic` 且含 `episodic_reason`，`validate()` 通過，`build_index` coverage 記 `pool_excluded[non-knowledge-layer:episodic]`，shortlist MUST NOT 撈到該筆
@@ -1337,10 +1198,6 @@ atomizer 的 `_attach_unambiguous_supersedes` SHALL 放寬為跨 session：同 p
 #### Scenario: 含實質步驟者不降層且 classify_noise 不變
 - **WHEN** body 狀態句僅 30% 且其餘為可重用步驟
 - **THEN** `episodic_reason` SHALL 回 None，slice 以 `memory_layer: knowledge` 發布；對同一 body `classify_noise().is_noise` SHALL 維持 False
-
-#### Scenario: mark-episodic dry-run／apply／revert／冪等
-- **WHEN** 對含 2 筆命中 note 的 root 依序執行 `--dry-run`、`--apply`、`--dry-run`、`--apply`、`--revert <id>`
-- **THEN** 第一次 dry-run 列 2 筆且 bytes 不變；apply 後 2 筆為 episodic 且 lifecycle 多 2 筆 `archived/episodic`；第二次 dry-run 回報 0、第二次 apply 為 no-op；revert 後該筆 `memory_layer: knowledge` 且無 `episodic_reason`
 
 ### Requirement: follow-up ledger 與唯讀驗證
 
