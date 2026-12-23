@@ -849,29 +849,37 @@ Stage 2 SHALL run the MOC materialization (rename, link, MOC build, faceout, ind
 
 ### Requirement: Gate-protected atomize-skill optimization
 
-Stage 2 SHALL provide a `paulshaclaw/memory/skillopt/` code module that refines the atomizer's `atomize-knowledge-slice.md` SKILL using a vendored copy of the `evolve` generic SkillOpt loop. The module MUST treat the SKILL as a trainable artifact and MUST only overwrite it when a candidate scores strictly higher than the baseline on the validation set and is a structurally valid skill; otherwise the original SKILL MUST remain unchanged.
+Stage 2 SHALL provide a `paulshaclaw/memory/skillopt/` code module that refines the atomizer's `atomize-knowledge-slice.md` SKILL using a vendored copy of the `evolve` generic SkillOpt loop. The module MUST treat the SKILL as a trainable artifact and MUST only overwrite it when a candidate scores higher than the baseline by more than the configured `min_gain` on the validation set and is a structurally valid skill; otherwise the original SKILL MUST remain unchanged.
 
 #### Scenario: Offline optimization safeguards
 - **WHEN** the operator runs the optimizer
-- **THEN** The vendored loop MUST preserve the upstream behavior (validation gate, fail-closed sanitized errors, pre-write backup to `skillopt-history/`, records limited to scores/counts/decision). The module MUST be a code module, not a skill, and MUST run as an offline CLI that is NOT wired into the dream loop in this change.
+- **THEN** The vendored loop MUST preserve the upstream behavior (validation gate, fail-closed sanitized errors, pre-write backup to `skillopt-history/`, records limited to scores/counts/decision). The module MUST be a code module, not a skill, and MUST run as an offline CLI that is NOT wired into the dream loop. An operator MAY opt in to a separate weekly systemd timer with `hippo install service --skillopt-weekly`; without that flag the timer MUST NOT be installed.
+
+#### Scenario: Bounded cost per run
+- **WHEN** the train or validation set exceeds the configured sample size
+- **THEN** the run MUST use at most `train_sample`／`val_sample` items, spread across projects and chosen deterministically from the ISO week of the supplied `now`, and MUST pass at most `reference_sample` reference exemplars to the judge
+
+#### Scenario: Tuned skill is stored outside the package
+- **WHEN** a candidate is accepted and `skill_path` is package-relative
+- **THEN** the tuned skill and its backup MUST be written under the hippo config root and the packaged skill MUST remain unchanged; the atomizer MUST use the tuned skill only while the packaged skill it was derived from is unchanged
 
 #### Scenario: Candidate that does not improve is rejected
 
-- **WHEN** `psc memory skillopt run` produces a candidate whose mean validation score is not strictly greater than the baseline
+- **WHEN** `psc memory skillopt run` produces a candidate whose mean validation score does not exceed the baseline by more than `min_gain`
 - **THEN** `atomize-knowledge-slice.md` MUST remain byte-identical to its pre-run content
 - **THEN** the run result reason MUST be `rejected: no improvement`
 
 #### Scenario: Improving candidate is accepted with backup
 
-- **WHEN** a candidate scores strictly higher than baseline on the validation set and is a valid skill
+- **WHEN** a candidate exceeds the baseline by more than `min_gain` on the validation set and is a valid skill
 - **THEN** the prior skill MUST be backed up under `skillopt-history/<skill_stem>/<ts>.md` before the overwrite
-- **THEN** `atomize-knowledge-slice.md` MUST be updated to the candidate
+- **THEN** the effective `atomize-knowledge-slice.md` MUST be updated to the candidate
 - **THEN** an append-only record limited to scores/counts/decision MUST be written to `runtime/ledger/skillopt.jsonl`
 
 #### Scenario: Model failure leaves the skill unchanged
 
 - **WHEN** the rollout (gemma4), optimizer (codex), or judge model times out or raises
-- **THEN** the run MUST fail closed with reason `error`, returning no partial scores
+- **THEN** the call MUST be retried once; if it fails again the run MUST fail closed with reason `error`, exit non-zero, and return only the failing stage and exception type, with no partial scores
 - **THEN** `atomize-knowledge-slice.md` MUST remain unchanged
 
 ### Requirement: Reuse importer and atomizer without duplication

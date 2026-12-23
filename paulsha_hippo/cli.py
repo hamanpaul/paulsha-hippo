@@ -129,6 +129,9 @@ def _build_parser() -> argparse.ArgumentParser:
     install_hooks.set_defaults(func=_ops_install_hooks)
     install_service = install_sub.add_parser("service", help="安裝 dream 常駐（systemd 偵測+fallback）")
     install_service.add_argument("--enable", action="store_true")
+    install_service.add_argument(
+        "--skillopt-weekly", action="store_true",
+        help="另裝並啟用每週一次的 skillopt（會呼叫外部模型，預設約 60 次）")
     install_service.set_defaults(func=_ops_install_service)
     install_all = install_sub.add_parser(
         "all", help="依 ownership manifest 安全更新 Hippo-owned release surfaces"
@@ -2560,7 +2563,7 @@ def _ops_install_hooks(args) -> int:
 def _ops_install_service(args) -> int:
     from paulsha_hippo import ops
 
-    return ops.run_install_service(enable=args.enable)
+    return ops.run_install_service(enable=args.enable, skillopt_weekly=args.skillopt_weekly)
 
 
 def _ops_install_all(args) -> int:

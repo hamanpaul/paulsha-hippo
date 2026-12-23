@@ -1,0 +1,10 @@
+[Unit]
+Description=PaulSha hippo weekly skillopt (atomize prompt tuning)
+
+[Service]
+Type=oneshot
+CPUWeight=20
+MemoryHigh=20%
+MemoryMax=30%
+TasksMax=256
+ExecStart=/usr/bin/env python3 -m paulsha_hippo.cli skillopt run --memory-root %h/.agents/memory

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import itertools
 import json
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -28,6 +30,13 @@ DEFAULT_ALPHA = 0.4
 DEFAULT_VAL_RATIO = 0.2
 DEFAULT_MIN_PROJECT_SAMPLE = 2
 DEFAULT_JUDGE_TIMEOUT = 600
+# 一輪呼叫數約為 val×4 + train + 1；inbox 有數萬個 fragment，不設上限會燒掉十多萬次。
+DEFAULT_VAL_SAMPLE = 12
+DEFAULT_TRAIN_SAMPLE = 8
+DEFAULT_REFERENCE_SAMPLE = 3
+# judge 評分有波動；小於此幅度視為雜訊，不改寫 skill。
+DEFAULT_MIN_GAIN = 0.05
+_SAMPLE_BODY_CHARS = (400, 12_000)
 
 
 @dataclass(frozen=True)
@@ -36,6 +45,10 @@ class SkillOptConfig:
     val_ratio: float = DEFAULT_VAL_RATIO
     min_project_sample: int = DEFAULT_MIN_PROJECT_SAMPLE
     judge_timeout: int = DEFAULT_JUDGE_TIMEOUT
+    val_sample: int = DEFAULT_VAL_SAMPLE
+    train_sample: int = DEFAULT_TRAIN_SAMPLE
+    reference_sample: int = DEFAULT_REFERENCE_SAMPLE
+    min_gain: float = DEFAULT_MIN_GAIN
 
 
 class SkillOptConfigError(ValueError):
@@ -126,6 +139,9 @@ def load_skillopt_config(
             field_name="judge_timeout",
             default=defaults.judge_timeout,
         ),
+        min_gain=_parse_ratio(payload.get("min_gain"), field_name="min_gain", default=defaults.min_gain),
+        **{name: _parse_positive_int(payload.get(name), field_name=name, default=getattr(defaults, name))
+           for name in ("val_sample", "train_sample", "reference_sample")},
     )
 
 
@@ -156,6 +172,39 @@ def _prepare_dataset(
     return prepared
 
 
+def _rank(seed: str, value: object) -> str:
+    return hashlib.sha256(f"{seed}|{value}".encode("utf-8")).hexdigest()
+
+
+def _sample(items: list[dict[str, Any]], limit: int, seed: str) -> list[dict[str, Any]]:
+    """取至多 limit 筆：各 project 輪流，順序由 seed 決定；過短或過長的 fragment 不具代表性。"""
+    if len(items) <= limit:
+        return items
+    low, high = _SAMPLE_BODY_CHARS
+    usable = [i for i in items if low <= sum(len(f.body) for f in i["input"]) <= high] or items
+    by_project: dict[str, list[dict[str, Any]]] = {}
+    for item in sorted(usable, key=lambda i: _rank(seed, i["id"])):
+        by_project.setdefault(str(item["gold"].get("project")), []).append(item)
+    queues = [by_project[name] for name in sorted(by_project, key=lambda n: _rank(seed, n))]
+    picked = [item for layer in itertools.zip_longest(*queues) for item in layer if item is not None]
+    return picked[:limit]
+
+
+def _attempted(stage: str, call: Callable[..., Any], failure: dict[str, str]) -> Callable[..., Any]:
+    """單次外部失敗重試一次；仍失敗才讓整輪 fail-closed，並只留下階段與例外型別供診斷。"""
+    def run_call(*args: Any) -> Any:
+        try:
+            return call(*args)
+        except Exception:
+            pass
+        try:
+            return call(*args)
+        except Exception as exc:
+            failure.update(error_stage=stage, error_type=type(exc).__name__)
+            raise
+    return run_call
+
+
 def _noop_optimizer(text: str, failures: list[dict[str, Any]]) -> str:
     del failures
     return text
@@ -175,6 +224,7 @@ def run_optimize(
     skillopt_config: SkillOptConfig | None = None,
     budget: int = 1,
     dry_run: bool = False,
+    tuned_path: Path | None = None,
 ) -> int:
     resolved_skillopt = skillopt_config or _default_skillopt_config(config)
     datasets = build_valset(
@@ -193,27 +243,58 @@ def run_optimize(
         )
         return 2
 
-    train_set = _prepare_dataset(datasets["train"], judge_enabled=False)
-    val_set = _prepare_dataset(datasets["val"], judge_enabled=True)
-    optimizer = _noop_optimizer if dry_run else make_optimizer()
+    # 每週換一批樣本，避免 skill 只貼合固定幾筆；同一個 now 的選擇固定。
+    year, week, _ = datetime.fromisoformat(now.replace("Z", "+00:00")).isocalendar()
+    seed = f"{year}-W{week:02d}"
+    train_set = _prepare_dataset(
+        _sample(datasets["train"], resolved_skillopt.train_sample, seed), judge_enabled=False)
+    val_set = _prepare_dataset(_sample(datasets["val"], resolved_skillopt.val_sample, seed), judge_enabled=True)
+    for item in val_set:
+        references = sorted(item["gold"].get("reference_slices") or [],
+                            key=lambda r: _rank(seed, (r.get("title"), r.get("body"))))
+        item["gold"]["reference_slices"] = references[:resolved_skillopt.reference_sample]
+    failure: dict[str, str] = {}
+    optimizer = _noop_optimizer if dry_run else _attempted("optimizer", make_optimizer(), failure)
+
+    packaged = Path(skill_path)
+    target = atomizer_cli.effective_skill_path(packaged, tuned_path)
+    seeded = tuned_path is not None and target != tuned_path and not dry_run
+    if seeded:
+        # 尚無有效改寫版：複製出貨版來最佳化。沒有 base 標記的副本不會被 atomizer 採用。
+        marker = atomizer_cli.skill_base_marker(tuned_path)
+        base_bytes = packaged.read_bytes()
+        marker.unlink(missing_ok=True)
+        tuned_path.parent.mkdir(parents=True, exist_ok=True)
+        tuned_path.write_bytes(base_bytes)
+        target = tuned_path
 
     try:
         result = optimize_skill(
-            Path(skill_path),
-            rollout=make_rollout(),
-            score=make_score(),
+            target,
+            rollout=_attempted("rollout", make_rollout(), failure),
+            score=_attempted("judge", make_score(), failure),
             train_set=train_set,
             val_set=val_set,
             optimizer=optimizer,
             budget=0 if dry_run else budget,
             now=now,
             record_path=Path(record_path),
+            accept_threshold=resolved_skillopt.min_gain,
         )
+        if seeded and result.get("accepted"):
+            marker.write_text(hashlib.sha256(base_bytes).hexdigest() + "\n", encoding="utf-8")
     except SkillOptError as exc:
         print(f"skillopt: cannot optimize: {exc}")
         return 2
 
+    finally:
+        if seeded and not marker.exists():
+            tuned_path.unlink(missing_ok=True)
+
     payload = dict(result)
+    errored = payload.get("reason") == "error"
+    if errored:
+        payload.update(failure)
     payload.update(
         {
             "dry_run": dry_run,
@@ -222,7 +303,7 @@ def run_optimize(
         }
     )
     print(json.dumps(payload, sort_keys=True))
-    return 0
+    return 1 if errored else 0
 
 
 def _default_memory_root() -> Path:
@@ -326,6 +407,7 @@ def run(args: argparse.Namespace) -> int:
         skillopt_config=skillopt_config,
         budget=args.budget,
         dry_run=args.dry_run,
+        tuned_path=None if args.skill_path else atomizer_cli.tuned_skill_path(config),
     )
 
 

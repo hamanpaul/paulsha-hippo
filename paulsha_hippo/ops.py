@@ -1053,7 +1053,10 @@ def _systemd_user_available() -> bool:
 _UNIT_DIR_NAME = ".config/systemd/user"
 
 
-def run_install_service(*, enable: bool, home_dir: str | None = None) -> int:
+_SKILLOPT_TIMER = "paulsha-hippo-skillopt.timer"
+
+
+def run_install_service(*, enable: bool, home_dir: str | None = None, skillopt_weekly: bool = False) -> int:
     from .build_info import build_identity
 
     home = Path(home_dir).expanduser() if home_dir else Path.home()
@@ -1066,10 +1069,14 @@ def run_install_service(*, enable: bool, home_dir: str | None = None) -> int:
         return 0
     unit_dir.mkdir(parents=True, exist_ok=True)
     written = []
-    for src_name, dst_name in (
+    units = [
         ("paulsha-memory-dream.service", "paulsha-hippo-dream.service"),
         ("paulsha-memory-dream.timer", "paulsha-hippo-dream.timer"),
-    ):
+    ]
+    # 每週 skillopt 會呼叫外部模型，須明確開啟；開啟過的主機重裝時一併更新。
+    if skillopt_weekly or (unit_dir / _SKILLOPT_TIMER).exists():
+        units += [(name, name) for name in ("paulsha-hippo-skillopt.service", _SKILLOPT_TIMER)]
+    for src_name, dst_name in units:
         src = src_dir / src_name
         text = src.read_text(encoding="utf-8").replace("paulsha-memory-dream", "paulsha-hippo-dream")
         # ExecStart 綁定當前 interpreter：pipx / venv 隔離安裝下，template 寫死的
@@ -1095,6 +1102,11 @@ def run_install_service(*, enable: bool, home_dir: str | None = None) -> int:
     ).stdout.strip()
     if linger != "Linger=yes":
         print("提醒：開機自起需 loginctl enable-linger $USER")
+    if skillopt_weekly:
+        completed = subprocess.run(["systemctl", "--user", "enable", "--now", _SKILLOPT_TIMER])
+        if completed.returncode != 0:
+            return completed.returncode
+        print(f"enabled: {_SKILLOPT_TIMER}")
     if enable:
         completed = subprocess.run(
             ["systemctl", "--user", "enable", "--now", "paulsha-hippo-dream.timer"]

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from collections.abc import Mapping
 from pathlib import Path
@@ -12,6 +13,7 @@ from . import config as atomizer_config
 from . import pipeline
 from .llm_promoter import LLMPromoter
 from .promoter import IdentityPromoter, Promoter
+from .. import paths
 from ..ledger import processing
 
 
@@ -63,6 +65,28 @@ def _resolve_skill_path(config: atomizer_config.AtomizerConfig) -> Path:
     return Path(__file__).resolve().parent / path
 
 
+def tuned_skill_path(config: atomizer_config.AtomizerConfig) -> Path | None:
+    """skillopt 改寫結果的位置；放在設定目錄，重裝套件不會蓋掉。絕對路徑設定不另存。"""
+    path = Path(config.skill_path).expanduser()
+    return None if path.is_absolute() else paths.hippo_config_root() / "skills" / path.name
+
+
+def skill_base_marker(tuned: Path) -> Path:
+    return tuned.with_name(tuned.name + ".base-sha256")
+
+
+def effective_skill_path(packaged: Path, tuned: Path | None) -> Path:
+    """改寫版只在它所根據的出貨版沒變時有效；出貨版更新後回到出貨版，等下次重新最佳化。"""
+    if tuned is not None and tuned.is_file() and packaged.is_file():
+        try:
+            base = skill_base_marker(tuned).read_text(encoding="utf-8").strip()
+        except OSError:
+            return packaged
+        if base == hashlib.sha256(packaged.read_bytes()).hexdigest():
+            return tuned
+    return packaged
+
+
 def _cache_dir(memory_root: Path) -> Path:
     return memory_root / "runtime" / "cache" / "atomize"
 
@@ -96,7 +120,7 @@ def _build_promoter(
         inner,
         _cache_dir(memory_root),
     )
-    skill_path = _resolve_skill_path(config)
+    skill_path = effective_skill_path(_resolve_skill_path(config), tuned_skill_path(config))
     skill_text = skill_path.read_text(encoding="utf-8") if skill_path.exists() else ""
     return LLMPromoter(
         cached_client,

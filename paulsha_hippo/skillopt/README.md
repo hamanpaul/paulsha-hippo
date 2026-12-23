@@ -7,7 +7,10 @@
 
 - **Gate-protected**：只有候選 skill 在 validation set 上嚴格優於 baseline 才會覆寫；最壞情況是 skill 保持不變。
 - **Fail-closed**：rollout、optimizer、judge 任一模型失敗都不會留下半套結果；skill 維持原樣。
-- **Offline only**：本 change 不接到 dream / self-evolve loop。
+- **不接 dream**：由獨立的每週 timer 或人工執行。
+- **有界成本**：每輪只抽 `val_sample`＋`train_sample` 筆（各 project 輪流、每週換一批），呼叫數約 `val×4 + train + 1`，預設 57 次；單次失敗重試一次。
+- **雜訊門檻**：平均分數要進步超過 `min_gain` 才改寫。
+- **改寫位置**：結果寫到 `~/.config/paulsha-hippo/skills/`，出貨版不動；舊版備份在同處的 `skillopt-history/`。出貨版更新後，改寫版自動失效，等下次重新最佳化。要手動還原，刪掉該目錄下的 `atomize-knowledge-slice.md` 即可。
 - **Judge scope**：LLM judge 只評原子化品質（顆粒度、概念邊界、one-concept-per-slice、relations），**不**負責 project 判定；project 仍由 importer / `project_resolver` 決定。
 - **Reference-only notes**：`~/notes` 只作 judge rubric，唯讀、不是 gold，也不會被寫入；`PersonalVault` 會被排除。
 
@@ -32,8 +35,9 @@
 ## CLI
 
 ```bash
-python3 -m paulshaclaw.memory.cli memory skillopt run --dry-run
-python3 -m paulshaclaw.memory.cli memory skillopt run --budget 1
+hippo skillopt run --dry-run
+hippo skillopt run --budget 1
+hippo install service --skillopt-weekly   # 每週日 04:30 自動執行
 ```
 
 可選設定檔：`~/.agents/config/skillopt.yaml`
@@ -43,6 +47,10 @@ alpha: 0.4
 val_ratio: 0.2
 min_project_sample: 2
 judge_timeout: 600
+val_sample: 12
+train_sample: 8
+reference_sample: 3
+min_gain: 0.05
 ```
 
 若目前沒有 validation items，CLI 會明確提醒先跑 importer；若 inbox 已存在，也會提示目前 split 設定可能讓資料全部留在 train。
