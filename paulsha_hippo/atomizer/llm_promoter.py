@@ -500,11 +500,12 @@ class LLMPromoter(Promoter):
         if router is None or not callable(getattr(router, "run_session", None)):
             return None
         prompts = tuple(chunk.prompt for chunk in chunks)
+        context_prompts = budget.session_context_prompts(chunks)
         base_keys = tuple(
             self._bound_cache_key_for_prompt(
-                [part.as_fragment() for part in chunk.parts], chunk.prompt
+                [part.as_fragment() for part in chunk.parts], bound_prompt
             )
-            for chunk in chunks
+            for chunk, bound_prompt in zip(chunks, context_prompts or prompts)
         )
         session_fragments = [
             part.as_fragment()
@@ -518,6 +519,7 @@ class LLMPromoter(Promoter):
                 raw_outputs = self._agent.run_session(
                     prompts,
                     cache_keys=base_keys,
+                    context_prompts=context_prompts,
                     response_validator=validator,
                     response_schema=self._response_schema,
                 )
@@ -525,6 +527,7 @@ class LLMPromoter(Promoter):
             else:
                 raw_outputs = router.run_session(
                     prompts,
+                    context_prompts=context_prompts,
                     response_validator=validator,
                 )
                 cache_keys = base_keys
