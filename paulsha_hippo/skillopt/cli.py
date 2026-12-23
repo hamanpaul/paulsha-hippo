@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import fcntl
 import hashlib
 import itertools
 import json
@@ -215,6 +216,24 @@ def _noop_optimizer(text: str, failures: list[dict[str, Any]]) -> str:
 
 
 def run_optimize(
+    *, skill_path: Path, dry_run: bool = False, tuned_path: Path | None = None, **options: Any
+) -> int:
+    """持有改寫目標的跨行程鎖執行一輪；每週 timer 與人工執行撞在一起時，後到者回傳 2。"""
+    options.update(skill_path=skill_path, dry_run=dry_run, tuned_path=tuned_path)
+    if dry_run:
+        return _run_optimize(**options)
+    lock_path = Path(tuned_path or skill_path).parent / ".skillopt.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("a+", encoding="utf-8") as handle:
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print(f"skillopt: another run holds {lock_path}; nothing was changed.")
+            return 2
+        return _run_optimize(**options)
+
+
+def _run_optimize(
     *,
     inbox_root: Path,
     reference_root: Path,
@@ -290,7 +309,6 @@ def run_optimize(
     except SkillOptError as exc:
         print(f"skillopt: cannot optimize: {exc}")
         return 2
-
     finally:
         if seeded and tuned_path.is_file() and tuned_path.read_bytes() == base_bytes:
             tuned_path.unlink()

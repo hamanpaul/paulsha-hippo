@@ -859,6 +859,10 @@ Stage 2 SHALL provide a `paulshaclaw/memory/skillopt/` code module that refines 
 - **WHEN** the train or validation set exceeds the configured sample size
 - **THEN** the run MUST use at most `train_sample`／`val_sample` items, spread across projects and chosen deterministically from the ISO week of the supplied `now`, and MUST pass at most `reference_sample` reference exemplars to the judge
 
+#### Scenario: Concurrent runs are exclusive
+- **WHEN** a run starts while another holds the lock for the same tuned skill
+- **THEN** it MUST exit 2 without calling a model or changing the skill, its marker, or the ledger
+
 #### Scenario: Correct silence is not penalized
 - **WHEN** a fragment holds only agent instructions, system-prompt or tool-usage boilerplate, or session status
 - **THEN** the judge MUST receive the source fragment, an empty result MUST be scored by the judge alone, and train items without a judge MUST NOT be reported to the optimizer as failures merely for being empty

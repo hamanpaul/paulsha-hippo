@@ -207,3 +207,26 @@ def test_base_marker_is_durable_before_the_skill_can_change(tmp_path, monkeypatc
         atomizer_cli.skill_base_marker(path).is_file()) or real(path, **kw))
     _optimize(tmp_path, monkeypatch, scores={SKILL: 0.5, BETTER: 0.9})
     assert seen == [True]
+
+
+def test_second_concurrent_run_fails_without_touching_the_first(tmp_path, monkeypatch, capsys):
+    nested: list[int] = []
+
+    def score(out, gold):
+        if not nested:
+            nested.append(0)
+            nested[0] = so.run_optimize(
+                inbox_root=tmp_path, reference_root=tmp_path, skill_path=tmp_path / "pkg" / "a.md",
+                record_path=tmp_path / "skillopt.jsonl", now="2026-12-23T00:00:00Z",
+                make_rollout=lambda: lambda s, f: s, make_score=lambda: lambda o, g: 0.0,
+                make_optimizer=lambda: lambda t, f: t, tuned_path=tmp_path / "cfg" / "a.md")
+        return 0.9 if out == BETTER else 0.5
+
+    class Scores(dict):
+        def __getitem__(self, out):
+            return score(out, None)
+    rc, *_ = _optimize(tmp_path, monkeypatch, scores=Scores())
+    assert nested == [2] and rc == 0
+    assert "another run" in capsys.readouterr().out
+    assert (tmp_path / "cfg" / "a.md").read_text(encoding="utf-8") == BETTER
+    assert len((tmp_path / "skillopt.jsonl").read_text().splitlines()) == 1
