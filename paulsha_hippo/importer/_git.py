@@ -37,12 +37,12 @@ def worktree_owner(path: str | Path | None) -> Optional[str]:
     return owner if mark and os.path.exists(os.path.join(owner, ".git")) else None
 
 
-def _local_origin(url: str | None) -> Optional[str]:
-    """origin 是本機路徑時回傳可續查的 repo 目錄，否則 None。"""
+def _local_path(url: str | None, base: str) -> Optional[str]:
+    """origin 若是本機路徑（含相對於 repo 的 `../x`）回傳絕對路徑；URL／scp 形回 None。"""
     path = (url or "").removeprefix("file://")
-    if not os.path.isabs(path):
-        return None
-    return path if os.path.isdir(path) else worktree_owner(path)
+    if path.startswith(("./", "../")):
+        path = os.path.normpath(os.path.join(base, path))
+    return path if os.path.isabs(path) else None
 
 
 def git_remote(toplevel: str | Path | None) -> Optional[str]:
@@ -58,9 +58,10 @@ def git_remote(toplevel: str | Path | None) -> Optional[str]:
         seen.add(current)
         url = _run_git(["remote", "get-url", "origin"], cwd=current)
         first = first or url
-        current = _local_origin(url)
-        if url and current is None and not os.path.isabs(url.removeprefix("file://")):
+        local = _local_path(url, current)
+        if url and not local:
             return url
+        current = local if local and os.path.isdir(local) else worktree_owner(local)
     return first
 
 

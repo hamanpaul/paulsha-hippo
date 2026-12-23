@@ -31,6 +31,9 @@ class GitHelperTests(unittest.TestCase):
             _init_repo(second, f"file://{first}")
             self.assertEqual(_git.git_remote(first), url)
             self.assertEqual(_git.git_remote(second), url)
+            third = Path(tmp) / "app-worktrees" / "c"
+            _init_repo(third, "../b")
+            self.assertEqual(_git.git_remote(third), url)
 
     def test_remote_keeps_local_origin_when_no_real_remote(self) -> None:
         with TemporaryDirectory() as tmp:
