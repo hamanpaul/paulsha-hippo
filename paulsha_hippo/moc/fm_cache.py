@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 import time
 from contextlib import contextmanager
@@ -28,6 +29,13 @@ FIELDS = frozenset({
     "source_session", "supersedes", "tags", "title",
 })
 BODY_OK = "_checksum_ok"
+# distiller 佔 frontmatter 一半以上，但沒有 pass 會用到。每行都是產生器寫得出的單純
+# 純量時才整段略過；只要有一行不符就完整解析，讓毀損照舊被發現。
+_SCALAR = r'(?!\d{4}-\d)(?:[A-Za-z0-9][A-Za-z0-9_.+/-]*(?: [A-Za-z0-9_.+/()-]+)*|"[^"\\\n]*")'
+_DISTILLER = re.compile(
+    rf"^distiller:\n(?:  \w+: {_SCALAR}\n|  \w+:\n(?:    -\n(?:      \w+: {_SCALAR}\n)+)+)+(?=\w|\Z)",
+    re.MULTILINE,
+)
 _SCHEMA = 1
 # 剛寫入的檔案可能在同一個時間刻度內再被改寫，暫不快取（同 git 的 racy index）。
 _RACY_NS = 1_000_000_000
@@ -91,7 +99,7 @@ def _project(text: str) -> dict[str, Any] | None:
     if any(ch in block for ch in _ODD_BREAKS) or any(
             line.strip() == "---" for line in block.split("\n")):
         return None
-    data = frontmatter_io.load_yaml(block)
+    data = frontmatter_io.load_yaml(_DISTILLER.sub("", block, count=1))
     if not isinstance(data, dict) or not data:
         return None
     kept = {key: value for key, value in data.items() if key in FIELDS}
