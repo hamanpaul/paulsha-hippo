@@ -18,7 +18,6 @@ from paulsha_hippo import paths
 from .config import (
     ProjectConfig,
     ProjectsConfig,
-    _trimmed_lines,
     load_projects_config,
 )
 
@@ -63,6 +62,15 @@ def default_registry_path(memory_root: str | Path | None = None) -> Path:
     return paths.project_registry_path(memory_root)
 
 
+def _trimmed_lines(text: str) -> list[tuple[int, str]]:
+    """去掉空行與註解行，回傳 (縮排, 行)。"""
+    return [
+        (len(raw) - len(raw.lstrip(" ")), raw.rstrip())
+        for raw in text.splitlines()
+        if raw.strip() and not raw.lstrip().startswith("#")
+    ]
+
+
 def _quote_scalar(value: str) -> str:
     """動態字串值一律輸出 YAML double-quoted scalar（契約 §4）。
 
@@ -98,8 +106,8 @@ def _unquote_scalar(value: str) -> str:
 def _parse_inline_list(value: str) -> tuple[str, ...]:
     """Quote-aware inline list（`["a, b", "x"]`）：引號內的 `,` 不切分、escape 依 scalar 規則。
 
-    config._inline_list 只做裸 split(",")，對 quoted 值會切錯——registry 檔自
-    quoting 契約後必須用本函式；legacy 裸值（`[a1, a2]`）行為與舊版一致。
+    legacy 裸值（`[a1, a2]`）也要能讀，且壞檔時須盡量保住其餘條目（讀出後會合併寫回），
+    故不改用嚴格的 YAML parser。
     """
     stripped = value.strip()
     if not stripped.startswith("[") or not stripped.endswith("]"):

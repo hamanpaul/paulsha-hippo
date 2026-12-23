@@ -1,5 +1,4 @@
 """Atomizer configuration loader with deterministic hashing."""
-import copy
 import hashlib
 import json
 import re
@@ -10,7 +9,7 @@ from types import MappingProxyType
 from typing import Any
 
 from paulsha_hippo import paths
-from paulsha_hippo.config_migration import PROHIBITED_KEYS
+from paulsha_hippo.config_migration import deep_merge as _deep_merge, prohibited_fields
 from paulsha_hippo.agent_profiles import (
     AgentProfile,
     FIXED_MAX_AGENT_CALLS,
@@ -121,44 +120,6 @@ def _read_mapping(path: Path) -> Mapping[str, Any]:
     return data
 
 
-def _deep_merge(base: dict[str, Any], override: Mapping[str, Any]) -> dict[str, Any]:
-    """Deep merge override into base, preserving base defaults.
-    
-    Args:
-        base: Base dictionary (will be copied, not modified)
-        override: Override mapping to merge in
-        
-    Returns:
-        New merged dictionary
-    """
-    result = copy.deepcopy(base)
-    
-    for key, value in override.items():
-        if key in result and isinstance(result[key], dict) and isinstance(value, Mapping):
-            # Recursively merge nested dicts
-            result[key] = _deep_merge(result[key], value)
-        else:
-            # Override scalar or new key
-            result[key] = value
-    
-    return result
-
-
-def _nested_prohibited_fields(value: object, path: str = "") -> list[str]:
-    found: list[str] = []
-    if isinstance(value, Mapping):
-        for raw_key, child in value.items():
-            key = str(raw_key)
-            child_path = f"{path}.{key}" if path else key
-            if key.casefold() in PROHIBITED_KEYS and child not in (None, "", [], {}, ()):
-                found.append(child_path)
-            found.extend(_nested_prohibited_fields(child, child_path))
-    elif isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
-        for index, child in enumerate(value):
-            found.extend(_nested_prohibited_fields(child, f"{path}[{index}]"))
-    return sorted(set(found))
-
-
 def _resolve_override(override_path):
     """Resolve override path from parameter.
     
@@ -209,6 +170,43 @@ def _parse_positive_int(value: object, field_name: str) -> int:
     if parsed <= 0:
         raise AtomizerConfigError(f"{field_name} must be positive, got {parsed}")
     return parsed
+
+
+# 可以寫在設定檔，但只接受這個值的欄位：(AtomizerConfig 欄位, 是否在 agent_exec 下, 鍵, 固定值)
+_FIXED_INTS = (
+    ("agent_exec_timeout", True, "timeout_seconds", DEFAULT_AGENT_EXEC_TIMEOUT),
+    ("agent_exec_max_output_tokens", True, "max_output_tokens", DEFAULT_AGENT_EXEC_MAX_OUTPUT_TOKENS),
+    ("max_input_tokens", False, "max_input_tokens", DEFAULT_MAX_INPUT_TOKENS),
+    ("max_prompt_argv_bytes", False, "max_prompt_argv_bytes", DEFAULT_MAX_PROMPT_ARGV_BYTES),
+    ("chunk_retries", False, "chunk_retries", DEFAULT_CHUNK_RETRIES),
+    ("parallelism", False, "parallelism", DEFAULT_PARALLELISM),
+)
+
+
+def _fixed_ints(config_data: Mapping[str, Any], agent_exec: Mapping[str, Any]) -> dict[str, int]:
+    values: dict[str, int] = {}
+    for attr, nested, key, expected in _FIXED_INTS:
+        label = f"agent_exec.{key}" if nested else key
+        actual = _parse_positive_int((agent_exec if nested else config_data).get(key, expected), label)
+        if actual != expected:
+            raise AtomizerConfigError(f"{label} is fixed at {expected}, got {actual}")
+        values[attr] = actual
+    return values
+
+
+def _section(config_data: Mapping[str, Any], name: str) -> Mapping[str, Any]:
+    value = config_data.get(name, {})
+    if not isinstance(value, Mapping):
+        raise AtomizerConfigError(f"{name} must be a mapping, got {type(value).__name__}")
+    return value
+
+
+def _parse_boundary_patterns(value: object) -> tuple[str, ...]:
+    if not isinstance(value, list):
+        raise AtomizerConfigError(f"boundary_patterns must be list, got {type(value).__name__}")
+    if not all(isinstance(pattern, str) for pattern in value):
+        raise AtomizerConfigError("boundary_patterns entries must be strings")
+    return tuple(value)
 
 
 def is_safe_path_component(value: str) -> bool:
@@ -353,99 +351,55 @@ def load_config(
         override_data = _read_mapping(resolved_override)
         config_data = _deep_merge(config_data, override_data)
 
-    nested_prohibited = _nested_prohibited_fields(config_data)
-    if nested_prohibited:
+    prohibited = prohibited_fields(config_data)
+    if config_data.get("distiller") not in (None, "", {}, []):
+        prohibited.append("distiller")
+    if prohibited:
         raise AtomizerConfigError(
             "operator-redaction-required: prohibited direct-provider fields: "
-            + ", ".join(nested_prohibited)
+            + ", ".join(sorted(prohibited))
         )
-    
-    # Validate schema version
+
     schema_version = str(config_data.get("schema_version", ""))
     if schema_version != _SUPPORTED_SCHEMA:
         raise AtomizerConfigError(
             f"Unsupported schema version: {schema_version}. "
             f"Expected: {_SUPPORTED_SCHEMA}"
         )
-    
-    # Extract split configuration
-    split_config = config_data.get("split", {})
-    if not isinstance(split_config, Mapping):
-        raise AtomizerConfigError(
-            f"split must be a mapping, got {type(split_config).__name__}"
-        )
 
-    raw_patterns = split_config.get("boundary_patterns", [])
-    if isinstance(raw_patterns, str) or not isinstance(raw_patterns, list):
-        raise AtomizerConfigError(
-            f"boundary_patterns must be list, got {type(raw_patterns).__name__}"
-        )
-    if not all(isinstance(pattern, str) for pattern in raw_patterns):
-        raise AtomizerConfigError("boundary_patterns entries must be strings")
-    boundary_patterns = tuple(raw_patterns)
-
-    raw_max_fragment_chars = split_config.get("max_fragment_chars", 8000)
-    if isinstance(raw_max_fragment_chars, bool):
-        raise AtomizerConfigError("max_fragment_chars must be int, got bool")
-    max_fragment_chars = int(raw_max_fragment_chars)
-    if max_fragment_chars <= 0:
-        raise AtomizerConfigError(
-            f"max_fragment_chars must be positive, got {max_fragment_chars}"
-        )
-    
-    # Extract maps
-    artifact_kind_map = MappingProxyType(dict(config_data.get("artifact_kind_map", {})))
-    phase_map = MappingProxyType(dict(config_data.get("phase_map", {})))
-    
-    # Extract defaults
-    default_artifact_kind = config_data.get("default_artifact_kind", "report")
-    default_phase = config_data.get("default_phase", "review")
+    split_config = _section(config_data, "split")
+    boundary_patterns = _parse_boundary_patterns(split_config.get("boundary_patterns", []))
+    max_fragment_chars = split_config.get("max_fragment_chars", 8000)
+    if isinstance(max_fragment_chars, float):
+        max_fragment_chars = int(max_fragment_chars)
+    max_fragment_chars = _parse_positive_int(max_fragment_chars, "max_fragment_chars")
 
     episodic_filter = config_data.get("episodic_filter", True)
     if not isinstance(episodic_filter, bool):
         raise AtomizerConfigError("episodic_filter must be a bool")
 
-    agent_exec_config = config_data.get("agent_exec", {})
-    if using_canonical_runtime_config and agent_exec_config not in (None, "", {}, []):
+    if using_canonical_runtime_config and config_data.get("agent_exec") not in (None, "", {}, []):
         raise AtomizerConfigError(
             "canonical runtime config must use external_agents.profiles; agent_exec is retired"
         )
-    if not isinstance(agent_exec_config, Mapping):
-        raise AtomizerConfigError(
-            f"agent_exec must be a mapping, got {type(agent_exec_config).__name__}"
-        )
+    agent_exec_config = _section(config_data, "agent_exec")
     agent_exec_command = _parse_agent_exec_command(
         agent_exec_config.get("command", list(DEFAULT_AGENT_EXEC_COMMAND))
     )
-    agent_exec_timeout = _parse_positive_int(
-        agent_exec_config.get("timeout_seconds", DEFAULT_AGENT_EXEC_TIMEOUT),
-        "agent_exec.timeout_seconds",
-    )
     agent_exec_model = _require_non_empty_string(
-        agent_exec_config.get("model", DEFAULT_AGENT_EXEC_MODEL),
-        "agent_exec.model",
+        agent_exec_config.get("model", DEFAULT_AGENT_EXEC_MODEL), "agent_exec.model"
     )
-    agent_exec_max_output_tokens = _parse_positive_int(
-        agent_exec_config.get(
-            "max_output_tokens",
-            DEFAULT_AGENT_EXEC_MAX_OUTPUT_TOKENS,
-        ),
-        "agent_exec.max_output_tokens",
-    )
-    default_promoter = _require_non_empty_string(
-        config_data.get("promoter", "identity"),
-        "promoter",
-    )
+    strings = {
+        key: _require_non_empty_string(config_data.get(key, default), key)
+        for key, default in (
+            ("promoter", "identity"),
+            ("skill_path", "skills/atomize-knowledge-slice.md"),
+            ("known_projects_file", str(paths.projects_config_path())),
+        )
+    }
+    default_promoter = strings.pop("promoter")
     if default_promoter not in {"identity", "llm"}:
         raise AtomizerConfigError(f"promoter must be identity or llm, got {default_promoter}")
-    skill_path = _require_non_empty_string(
-        config_data.get("skill_path", "skills/atomize-knowledge-slice.md"),
-        "skill_path",
-    )
-    known_projects_file = _require_non_empty_string(
-        config_data.get("known_projects_file", str(paths.projects_config_path())),
-        "known_projects_file",
-    )
 
     context_window = _parse_positive_int(
         config_data.get("context_window", DEFAULT_CONTEXT_WINDOW), "context_window"
@@ -455,34 +409,8 @@ def load_config(
             "context_window must be at least "
             f"{MIN_CONTEXT_WINDOW}, got {context_window}"
         )
-    max_input_tokens = _parse_positive_int(
-        config_data.get("max_input_tokens", DEFAULT_MAX_INPUT_TOKENS), "max_input_tokens"
-    )
-    max_prompt_argv_bytes = _parse_positive_int(
-        config_data.get("max_prompt_argv_bytes", DEFAULT_MAX_PROMPT_ARGV_BYTES),
-        "max_prompt_argv_bytes",
-    )
-    chunk_retries = _parse_positive_int(
-        config_data.get("chunk_retries", DEFAULT_CHUNK_RETRIES), "chunk_retries"
-    )
-    parallelism = _parse_positive_int(
-        config_data.get("parallelism", DEFAULT_PARALLELISM), "parallelism"
-    )
-    fixed_values = {
-        "max_input_tokens": (max_input_tokens, DEFAULT_MAX_INPUT_TOKENS),
-        "max_prompt_argv_bytes": (max_prompt_argv_bytes, DEFAULT_MAX_PROMPT_ARGV_BYTES),
-        "chunk_retries": (chunk_retries, DEFAULT_CHUNK_RETRIES),
-        "parallelism": (parallelism, DEFAULT_PARALLELISM),
-        "agent_exec.timeout_seconds": (agent_exec_timeout, DEFAULT_AGENT_EXEC_TIMEOUT),
-        "agent_exec.max_output_tokens": (
-            agent_exec_max_output_tokens,
-            DEFAULT_AGENT_EXEC_MAX_OUTPUT_TOKENS,
-        ),
-    }
-    for field_name, (actual, expected) in fixed_values.items():
-        if actual != expected:
-            raise AtomizerConfigError(f"{field_name} is fixed at {expected}, got {actual}")
-    
+    fixed_ints = _fixed_ints(config_data, agent_exec_config)
+
     agent_exec_backend = str(agent_exec_config.get("backend", "external-cli"))
     if agent_exec_backend in {"openai-compatible", "http", "tcp"}:
         raise AtomizerConfigError(
@@ -491,28 +419,6 @@ def load_config(
         )
     if agent_exec_backend not in ("custom-argv", "external-cli", "claude-headless"):
         raise AtomizerConfigError(f"Unsupported agent_exec.backend: {agent_exec_backend}")
-    prohibited = []
-    for field_name in (
-        "base_url", "api_key_env", "upstream_url", "provider_url", "oauth",
-        "oauth_state", "secret_path", "credential_env", "credential_store",
-    ):
-        value = agent_exec_config.get(field_name)
-        if value not in (None, "", [], {}):
-            prohibited.append(f"agent_exec.{field_name}")
-    for field_name in (
-        "base_url", "api_key_env", "upstream_url", "provider_url", "oauth",
-        "oauth_state", "secret_path", "credential_env", "credential_store",
-    ):
-        value = config_data.get(field_name)
-        if value not in (None, "", [], {}):
-            prohibited.append(field_name)
-    if config_data.get("distiller") not in (None, "", {}, []):
-        prohibited.append("distiller")
-    if prohibited:
-        raise AtomizerConfigError(
-            "operator-redaction-required: prohibited direct-provider fields: "
-            + ", ".join(sorted(set(prohibited)))
-        )
 
     external_agents = config_data.get("external_agents", {})
     if external_agents is None:
@@ -594,33 +500,26 @@ def load_config(
             "session's chunk count and cannot be overridden per deployment"
         )
 
-    # Build config object
     cfg = AtomizerConfig(
         schema_version=schema_version,
         boundary_patterns=boundary_patterns,
         max_fragment_chars=max_fragment_chars,
-        artifact_kind_map=artifact_kind_map,
-        phase_map=phase_map,
-        default_artifact_kind=default_artifact_kind,
-        default_phase=default_phase,
+        artifact_kind_map=MappingProxyType(dict(config_data.get("artifact_kind_map", {}))),
+        phase_map=MappingProxyType(dict(config_data.get("phase_map", {}))),
+        default_artifact_kind=config_data.get("default_artifact_kind", "report"),
+        default_phase=config_data.get("default_phase", "review"),
         agent_exec_command=agent_exec_command,
-        agent_exec_timeout=agent_exec_timeout,
         agent_exec_model=agent_exec_model,
-        agent_exec_max_output_tokens=agent_exec_max_output_tokens,
         agent_exec_backend=agent_exec_backend,
         external_profiles=external_profiles,
         router_deadline_seconds=router_deadline,
         router_max_attempts=router_attempts,
         router_max_agent_calls=router_calls,
         context_window=context_window,
-        max_input_tokens=max_input_tokens,
-        max_prompt_argv_bytes=max_prompt_argv_bytes,
-        chunk_retries=chunk_retries,
-        parallelism=parallelism,
         default_promoter=default_promoter,
-        skill_path=skill_path,
-        known_projects_file=known_projects_file,
         episodic_filter=episodic_filter,
+        **strings,
+        **fixed_ints,
     )
     
     # Compute deterministic hash of effective config
