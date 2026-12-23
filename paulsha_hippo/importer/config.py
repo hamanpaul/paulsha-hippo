@@ -9,7 +9,6 @@ from pathlib import Path
 import yaml
 
 from paulsha_hippo import paths
-from paulsha_hippo.moc.frontmatter_io import load_yaml
 
 
 LOGGER = logging.getLogger("paulsha_hippo.importer")
@@ -39,13 +38,14 @@ def default_projects_path(memory_root: str | Path | None = None) -> Path:
 
 
 def _strings(value: object) -> tuple[str, ...]:
-    return tuple(str(item) for item in value if item is not None) if isinstance(value, list) else ()
+    return tuple(item for item in value if isinstance(item, str) and item) if isinstance(value, list) else ()
 
 
 def parse_projects_config(text: str) -> ProjectsConfig:
     """解析 projects.yaml；hook 路徑也會讀它，壞檔記 warning 後視為空設定，不中斷。"""
     try:
-        data = load_yaml(text)
+        # BaseLoader 保留純量原文：slug／alias 寫 on、001 時不得變成 True、1。
+        data = yaml.load(text, Loader=getattr(yaml, "CBaseLoader", yaml.BaseLoader))  # noqa: S506
     except yaml.YAMLError as exc:
         LOGGER.warning("projects.yaml is not valid YAML, ignoring it: %s", exc)
         return ProjectsConfig()
@@ -54,9 +54,10 @@ def parse_projects_config(text: str) -> ProjectsConfig:
     projects: list[ProjectConfig] = []
     for name, entry in (entries if isinstance(entries, dict) else {}).items():
         entry = entry if isinstance(entry, dict) else {}
+        slug = entry.get("slug")
         projects.append(
             ProjectConfig(
-                slug=str(entry.get("slug") or name),
+                slug=slug if isinstance(slug, str) and slug else name,
                 **{key: _strings(entry.get(key)) for key in ("roots", "remotes", "aliases")},
             )
         )

@@ -182,6 +182,24 @@ class ProjectResolverTest(unittest.TestCase):
         ))
         self.assertEqual(flow.projects, (ProjectConfig(slug="app", roots=("/srv/app", "/srv/a, b"), aliases=("a1",)),))
         self.assertEqual(flow.aliases, {"a1": "app"})
+        literal = load_projects_config(self.write_projects_config(
+            """
+            projects:
+              on:
+                roots:
+                  - 001
+                aliases: [no, 1.0, null, 2026-12-23]
+              x:
+                slug: 007
+            """
+        ))
+        self.assertEqual(
+            literal.projects,
+            (
+                ProjectConfig(slug="on", roots=("001",), aliases=("no", "1.0", "null", "2026-12-23")),
+                ProjectConfig(slug="007"),
+            ),
+        )
         for broken in ("projects: [unclosed\n", "- just\n- a list\n", "projects:\n"):
             self.assertEqual(load_projects_config(self.write_projects_config(broken)), ProjectsConfig())
 
