@@ -836,6 +836,11 @@ Stage 2 SHALL provide a `paulshaclaw/memory/skillopt/` code module that refines 
 - **WHEN** a fragment holds only agent instructions, system-prompt or tool-usage boilerplate, session status, or the scope and results of a one-off task
 - **THEN** the judge MUST receive the source fragment, an empty result MUST be scored by the judge alone, and train items without a judge MUST NOT be reported to the optimizer as failures merely for being empty
 
+#### Scenario: Judge protects fidelity and reusable knowledge
+- **WHEN** the judge scores slices against their source fragment
+- **THEN** the judge prompt MUST penalize invented content, dropped preconditions, guessed work codes, one-time authorizations written as standing rules, and superseded conclusions presented as current
+- **THEN** it MUST penalize omitting root causes, standing repository constraints, or confirmed invariants stated in the source
+
 #### Scenario: Tuned skill is stored outside the package
 - **WHEN** a candidate is accepted and `skill_path` is package-relative
 - **THEN** the tuned skill and its backup MUST be written under the hippo config root and the packaged skill MUST remain unchanged; the atomizer MUST use the tuned skill only while the packaged skill it was derived from is unchanged

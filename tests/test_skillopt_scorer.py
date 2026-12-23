@@ -89,6 +89,28 @@ class TestHybridScore(unittest.TestCase):
         self.assertIn("readable without the session", judge.prompt)
         self.assertIn("one-off task", judge.prompt)
 
+    def test_judge_checks_source_fidelity_and_kept_knowledge(self):
+        prompts: list[str] = []
+
+        class FakeJudge:
+            def run(self, prompt: str) -> str:
+                prompts.append(prompt)
+                return "0.8"
+
+        gold = {**GOLD, "judge": {"enabled": True}, "source": "the source body"}
+        make_hybrid_score(FakeJudge(), alpha=0.4)([_slice("a", "b")], gold)
+
+        for rule in (
+            "dropped preconditions",
+            "one-time authorization",
+            "withdrawn or superseded",
+            "guessed meaning",
+            "root causes, standing repository constraints, or confirmed invariants",
+            "restated agent instruction files",
+        ):
+            with self.subTest(rule=rule):
+                self.assertIn(rule, prompts[0])
+
     def test_make_hybrid_score_rejects_alpha_outside_0_to_1(self):
         class FakeJudge:
             def run(self, prompt: str) -> str:

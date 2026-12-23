@@ -45,7 +45,12 @@ Judge the candidate against this source:
   boilerplate, greetings, session status, or only the scope and results of a one-off task), producing no
   slices is the correct result: score "(none)" near 1 and score any slices made from such content near 0.
 - If the source does hold durable knowledge, score "(none)" near 0.
-- Slices must be supported by the source; penalize invented content.
+- Slices must be supported by the source. Penalize invented content, dropped preconditions, the guessed meaning of
+  a work code, an observation or one-time authorization rewritten as a standing rule, and withdrawn or superseded
+  conclusions presented as current. Clear wording does not make up for an unfaithful claim.
+- Penalize leaving out root causes, standing repository constraints, or confirmed invariants that the source
+  states, even when they appear inside a one-off task brief or review report.
+- Penalize slices made of restated agent instruction files (CLAUDE.md, AGENTS.md) or generic working rules.
 
 Return ONLY a single float between 0 and 1.
 """
