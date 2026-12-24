@@ -7,59 +7,29 @@ commit or wheel hash, until the main agent runs the artifact-bound and live
 checks. See below for the currently bound candidate; the 0.1.1 section further
 down is kept as historical record of that release's readiness process.
 
-## 1.0.1 release candidate readiness
-
-**Current state (2026-12-24) — `v1.0.1` marks the merge commit of the 1.0.1
-version-bump PR; gate evidence is still pending (0/16).** The repo owner
-approved the PATCH bump on 2026-12-24. As with 1.0.0, the tag is cut at the
-candidate because `policy_check` R-07 requires `VERSION` to match the latest
-tag. `reports/verify/release-readiness-matrix.json` still binds the 0.1.2
-candidate, so none of its `passed` entries count as 1.0.1 evidence.
-
-This release removes CLI commands: `hippo syncback` and seven one-off
-`hippo knowledge` migrations. See the `[1.0.1]` section of `CHANGELOG.md`.
-
-Remaining work after tagging is the same as for 1.0.0 below: soak the deployed
-build, rebind the matrix, attest each gate, and publish the GitHub release only
-when all 16 gates pass.
-
 ## 1.0.0 release candidate readiness
 
-**Current state (2026-09-27) — `v1.0.0` is tagged at the candidate commit; gate evidence is still pending.**
-The MAJOR bump from `0.1.2` was explicitly approved by the repo owner on
-2026-09-26. Every gate for this release starts `pending`:
-`reports/verify/release-readiness-matrix.json` still binds the 0.1.2 candidate
-and has not been rebound, so none of its `passed` entries count as 1.0.0
-evidence.
+**Current state (2026-12-24) — 1.0.0 is not tagged or released; gate evidence
+is pending.** The MAJOR bump from `0.1.2` was approved by the repo owner on
+2026-09-26.
 
-| | |
-|---|---|
-| candidate commit | `f75ffa1a` (merge commit of the 1.0.0 version-bump PR) |
-| tag | `v1.0.0` (annotated, dereferences to the candidate); cut at the candidate as in 0.1.2, gate evidence follows in post-tag evidence commits |
-| deployed build before this release | `0.1.1` (`35b3553`); `0.1.2` was released but never deployed on the reference host |
-| gates | 0/16 attested |
+On 2026-12-24 the repo owner withdrew the earlier `v1.0.0` (`f75ffa1a`) and
+`v1.0.1` (`3837db1d`) tags. Neither ever had a published GitHub release, and
+neither could pass AR-11: every scheduled dream cycle since 2026-08-04 reported
+`partial`. Their content ships as 1.0.0.
 
-Scope since `v0.1.2`: 97 commits, including the four fixes that motivated
-this release — the distiller chain (#157), project bucket convergence (#117),
-storage placement warnings and `hippo archive gc` (#151), and the push
-shortlist shadow baseline (#158).
+Order of work:
 
-Why the tag comes first: `policy_check` R-07 requires `VERSION` to match the
-latest tag, so an untagged MAJOR candidate blocks every later pull request.
-On 2026-09-27 the repo owner chose the 0.1.2 precedent — tag the candidate
-commit, then record gate evidence afterwards — over keeping the tag until all
-gates pass.
+1. Merge the fix for the permanent `partial` status and deploy that build.
+2. Soak it until one window holds three qualifying cycles.
+3. Rebind the matrix with `bind_candidate()` and attest every gate.
+4. Tag the exact tested commit `v1.0.0` and publish the GitHub release.
 
-Remaining work after tagging:
+Until the tag exists, `VERSION` is ahead of the latest tag (`v0.1.2`), so pull
+requests need the `release:1.0.0` label to satisfy `policy_check` R-07.
 
-1. Deploy the candidate on the reference host for testing, keeping a wheel of
-   the previously deployed build for rollback (done 2026-09-27).
-2. Run the release soak on the deployed build, counting only cycles that meet
-   the soak trust criteria.
-3. Rebind the matrix to the candidate with `bind_candidate()` and attest each
-   gate against it, recording the result in a post-tag evidence commit.
-4. Publish a GitHub release for `v1.0.0` only when all 16 gates pass; until
-   then the tag marks the candidate, not a verified release.
+AR-11 for 1.0.0 is computed only from this host's dream ledger. The ledger does
+not contain the 0.1.2 soak build `4d2b1f2`, so that evidence is not reused.
 
 ## 0.1.2 release candidate readiness
 
