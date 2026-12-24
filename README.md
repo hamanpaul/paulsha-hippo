@@ -5,7 +5,7 @@
 > 跨 LLM vendor 的經驗筆記基座——session 自動蒸餾成原子筆記，睡眠期（dream）整理，隔天喚醒（wakeup）回灌 context。
 > 命名取自海馬迴（hippocampus）：大腦在睡眠時做記憶固化的器官。
 
-**狀態：✅ v0.1.0 已發布；v0.1.1 release candidate 驗證中。** 已從 [paulshaclaw](https://github.com/hamanpaul/paulshaclaw) 完整拆出、可單獨安裝運轉（完整測試與 WSL2+systemd 全鏈：截取→蒸餾→回灌）。
+**狀態：✅ v1.0.0 已發布。** 已從 [paulshaclaw](https://github.com/hamanpaul/paulshaclaw) 完整拆出、可單獨安裝運轉（完整測試與 WSL2+systemd 全鏈：截取→蒸餾→回灌）。
 設計見[拆包執行設計 spec](https://github.com/hamanpaul/paulshaclaw/blob/main/docs/superpowers/specs/2026-07-06-memory-extraction-hippo-design.md)。
 > 已驗環境：WSL2＋systemd＋外部 headless CLI。profile/tier/fallback 矩陣見 `docs/backend-matrix.md`；無 systemd 主機用 `hippo dream supervise`（追蹤 [#10](https://github.com/hamanpaul/paulsha-hippo/issues/10)）。Hippo 不管理 API key、OAuth、provider URL 或 credential store。
 
@@ -22,7 +22,7 @@
 
 ## Install
 
-- 支援 host：claude / codex / copilot / grok（session hooks 隨包出貨；grok 的筆記建議走 SessionStart `systemMessage`，送達模型尚未實測，見 capability matrix）
+- 支援 host：claude / codex / copilot（session hooks 隨包出貨）；grok 的 hooks 也隨包出貨，但收集與筆記建議都未證實。各 host 的驗證範圍見 capability matrix
 - 常駐：systemd user units 自動偵測；不可用時 `hippo dream supervise` 前景模式（`--once` 可單輪驗收）
 - WSL 注意：`loginctl enable-linger` 才能開機自起
 
@@ -52,7 +52,7 @@ pipeline：hooks ingress → raw → atomize 蒸餾 → ledger/moc → dream（�
 
 ## Version
 
-目前 release candidate 為 `0.1.1`（Issue 34 語意保全、外部 CLI atomization 與可逆 recovery；尚未 tag/release）。版本記錄見 `CHANGELOG.md`；
+目前版本為 `1.0.0`（各 client 的驗證範圍見 [Release 說明](https://github.com/hamanpaul/paulsha-hippo/releases/tag/v1.0.0)）。版本記錄見 `CHANGELOG.md`；
 發版採 semver，主 repo 以 commit SHA pin 依賴（tag 僅人讀標記）。
 Repo policy 由 canonical `.project-policy.yml` 宣告，並 pin paulsha-conventions v1.0.17。
 

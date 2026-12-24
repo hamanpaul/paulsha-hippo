@@ -39,6 +39,14 @@
   I/O 錯誤只增加固定鍵的 bounded diagnostics，其他合法行仍會處理；
   scanner 只在 counter 大於零時輸出一則彙整 warning。ledger 全程唯讀。
 
+## 1.0.0 複查（2026-12-24，build `896fed4`）
+
+- **claude-code**：以已安裝的 hooks 與真實 CLI 重跑推薦 → 讀取 → 採用，三段同一 session；收集端以部署後的真實 session 走完收集 → 蒸餾 → 發布 → 索引。
+- **codex**：收集端以 7 個真實 session 走完全鏈。自動推薦的送達沒有重新 probe，總評維持 `inconclusive`。
+- **copilot-cli**：以真實 CLI `1.0.120`（`--model auto`）重跑推薦 → 讀取 → 採用，通過。收集端本版未重新驗證，最近一次真實收集為 2026-12-05。
+- **grok**：正式環境的 247 次收集都是空的（`empty-skip`），沒有產生過筆記。收集與消費皆未證實。
+- 重跑 `tests/cross_cli_live_check.sh` 時，若 checkout 位於 `/tmp` 等暫存目錄，需設 `HIPPO_EPHEMERAL_ROOTS=""`，否則測試專案會歸為 `_unknown` 而不推薦。
+
 | 能力 | claude-code | codex | copilot-cli | grok |
 |---|---|---|---|---|
 | session-start 注入 | supported（SessionStart，既有佈署） | inconclusive（文件列 `SessionStart`；headless probe 對照組未 fire） | supported（文件列 `sessionStart`/`SessionStart`；probe FIRED） | inconclusive（文件列 `SessionStart`，只讀頂層 `systemMessage`；本機未做 MEMO-TOKEN 送達 probe） |
