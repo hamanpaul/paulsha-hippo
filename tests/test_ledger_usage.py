@@ -176,10 +176,16 @@ class CollectUsageReadsTests(unittest.TestCase):
             root = Path(tmp)
             led = root / "runtime" / "ledger"
             led.mkdir(parents=True)
+            ok = "2026-07-21T00:00:00Z"
             rows = [
                 {"tool": "claude-code", "session_id": "s1", "sl_id": "", "source": "read",
-                 "ts": "2026-07-21T00:00:00Z", "path": f"/m/knowledge/{page}"}
-                for page in ("p-moc.md", "p/entities/X.md", "p/broken-note.md")
+                 "ts": ts, "path": f"/m/knowledge/{page}"}
+                for page, ts in (
+                    ("p-moc.md", ok), ("entities/X.md", ok),
+                    ("p/entities/note.md", ok), ("p/broken-note.md", ok),  # 一般筆記：仍是缺陷
+                    ("p-moc.md", "bad"), ("p-moc.md", "2026-07-28T00:00:00Z"),
+                    ("p-moc.md", "2026-01-01T00:00:00Z"),
+                )
             ]
             (led / "memory_usage.jsonl").write_text(
                 "\n".join(json.dumps(e) for e in rows) + "\n", encoding="utf-8"
@@ -188,8 +194,9 @@ class CollectUsageReadsTests(unittest.TestCase):
                 root, datetime(2026, 7, 27, tzinfo=timezone.utc)
             )
             self.assertEqual(result, {})
-            self.assertEqual(diag["missing_sl_id"], 1)  # 一般筆記缺 slice_id 仍是缺陷
-            self.assertEqual(stats["direct_read"], 2)
+            self.assertEqual(diag["missing_sl_id"], 2)
+            self.assertEqual((diag["invalid_ts"], diag["future_event"]), (1, 1))
+            self.assertEqual(stats, {"direct_read": 2, "window_older": 1})
 
     def test_unknown_is_rejected_for_every_identity_component(self):
         cases = (
