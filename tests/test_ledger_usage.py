@@ -171,6 +171,26 @@ class CollectUsageReadsTests(unittest.TestCase):
             # direct_read) rather than DIAG_KEYS.
             self.assertEqual(stats, {"direct_read": 1, "window_older": 1})
 
+    def test_index_page_read_is_not_a_missing_slice_id_defect(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            led = root / "runtime" / "ledger"
+            led.mkdir(parents=True)
+            rows = [
+                {"tool": "claude-code", "session_id": "s1", "sl_id": "", "source": "read",
+                 "ts": "2026-07-21T00:00:00Z", "path": f"/m/knowledge/{page}"}
+                for page in ("p-moc.md", "p/entities/X.md", "p/broken-note.md")
+            ]
+            (led / "memory_usage.jsonl").write_text(
+                "\n".join(json.dumps(e) for e in rows) + "\n", encoding="utf-8"
+            )
+            result, diag, stats = usage_ledger.collect_usage_reads(
+                root, datetime(2026, 7, 27, tzinfo=timezone.utc)
+            )
+            self.assertEqual(result, {})
+            self.assertEqual(diag["missing_sl_id"], 1)  # 一般筆記缺 slice_id 仍是缺陷
+            self.assertEqual(stats["direct_read"], 2)
+
     def test_unknown_is_rejected_for_every_identity_component(self):
         cases = (
             ("(unknown)", "s1", "sl-a"),
