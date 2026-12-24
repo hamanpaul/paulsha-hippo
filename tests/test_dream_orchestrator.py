@@ -110,6 +110,23 @@ class TestDreamOrchestrator(unittest.TestCase):
 
             self.assertEqual(dream.last_run(root)["status"], "partial")
 
+    def test_already_processed_skips_alone_stay_ok(self):
+        """已處理過的文件每輪都會再被略過，不得讓 dream 永久 partial；多一筆其他警告才算。"""
+        for extra, expected in ((0, "ok"), (1, "partial")):
+            with self.subTest(extra=extra), TemporaryDirectory() as tmpdir:
+                warnings = ["already processed"] * 2 + ["real problem"] * extra
+                record = orchestrator.run_dream(
+                    Path(tmpdir),
+                    atomize_fn=lambda: {
+                        "summary": {"skipped": len(warnings), "skipped_already_processed": 2},
+                        "warnings": warnings,
+                    },
+                    janitor_fn=lambda: {"warnings": []},
+                    now="2026-12-24T00:00:00Z",
+                )
+                self.assertEqual(record["status"], expected)
+                self.assertEqual(record["passes"]["atomize"]["warnings_total"], len(warnings))
+
     def test_pass_warnings_are_recorded_in_dream_record(self):
         warning_text = "claude:s1: llm promote failed: x; session claude:s1 left in split"
 

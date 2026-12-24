@@ -7,25 +7,10 @@
 
 ## [Unreleased]
 
-## [1.0.1] - 2026-12-24
-
-### Changed
-- 版號 `1.0.0` → `1.0.1`（PATCH，repo owner 於 2026-12-24 核可）：同步 `VERSION`、`pyproject.toml`、兩處 `__version__`、`scripts/build_release_artifact.py` 的 manifest 預設值與斷言真實版號的測試。
-- **不相容變更**：本版移除 `hippo syncback` 與 7 個一次性 `hippo knowledge` 指令（見 Removed）。仍需要時可從 commit `f1aac0d` 取回。
-- 1.0.1 的 16 個 release gate 從 pending 起算；tag 標示 candidate，不代表已通過 gate。
-- 切段蒸餾恢復為每批只看自己的 fragments：附上其他批對照雖然減少遺漏與誤導，但盲評中的小錯、一次性內容與未解釋代號增加，不符合「評測不得退步」，因此退回。
-- 蒸餾規則與 skillopt 評分標準恢復為先前版本：以原評分器在 skillopt 驗證集抽 36 件比較，平均分由 0.810 降為 0.748，超過 0.05 的雜訊範圍，不符合「評測不得退步」，因此退回。
-- 設定檔載入改用欄位表與共用工具，移除永遠執行不到的重複檢查；`projects.yaml` 改以標準 YAML 解析，接受行尾註解與行內清單，壞檔記警告後略過。
-- 推薦清單的一行說明改取第一句有內容的內文，不再停在「適用範圍」「事實」這類小標題，並限制在 160 字內。
-- `hippo show --agent` 在內文後列出至多 3 則相關筆記，讓 agent 能順著往下讀。
-- 效能文件補上新舊版在同一份資料的冷跑對照：整輪 CPU 約 108 倍、峰值記憶體少 66%。
-- 建立 frontmatter 快取時略過用不到的 `distiller` 區塊，第一輪 dream 的解析時間約少一半；格式不符時仍完整解析。
-- skillopt 可定期安全執行：每輪抽樣有上限（預設約 57 次外部呼叫）、進步超過 `min_gain` 才改寫、結果存到設定目錄不再被重裝蓋掉；`hippo install service --skillopt-weekly` 啟用每週排程。
-- 排程 dream 的忙碌門檻改依核心數縮放（每核心 0.75，至少 4.0），多核主機不再因固定 4.0 常被整輪跳過；`hi`、`test`、`resume` 這類無內容 prompt 不再自動注入 shortlist。
-- dream 維護 pass 不再每輪重複掃描整庫：同條件量測整輪 CPU 10,256 s → 32–95 s（依主機負載）、峰值記憶體 838 MB → 228 MB，筆記與索引輸出不變。修正同標題筆記第三版起不再接上取代鏈的問題。機器協定 prompt 不再自動注入 shortlist；`hippo show --agent` 尾端附 `mark-applied` 命令。量測與未達成項目見 `docs/dream-performance.md`。
-- #185 公開 `paulsha-cortex` 的合格 task-memory 請求預設採用 JEV System One R75，保留 `off`、`shadow`、`ab` 及失敗回退。正式收據標記 `mode=r75`。修正 `fetch` 無法取得重排前第 4 至 12 名中已交付的切片。
+## [1.0.0] - 2026-12-24
 
 ### Added
+
 - #176 task-memory R75 重排序 shadow（`HIPPO_TASK_MEMORY_RERANK=shadow`）：只對 public paulsha-cortex 生效，正式輸出不變，另算 R75 並寫 shadow receipt；打開需 Paul 核准。
 - task-memory R75 A/B（`HIPPO_TASK_MEMORY_RERANK=ab`）：task ID 固定分組；A 維持原輸出並背景量測，R75 同步套用重排序，失敗回退 A 並記錄實際交付 manifest 與 fallback receipt。
 - #173 v5 Q0 結果：R75-slot-v1（JEV 連續分數重排序）在 60 題全新 cortex 題目上通過 qualification（ΔNDCG@3 ＋0.200、p90 2.4 s），見 `docs/h2-offline-baseline.md` 第 12 節。
@@ -45,28 +30,10 @@
   - 送出前掃描：只取標題＋內文前 800 字元；私有字詞清單不進 repo。
 - `scripts/h2_sample_tasks.py`：以固定 seed 與配額抽出 44 題 public issue task。
 - `docs/h2-offline-baseline.md`：規則、格式、私有資料放置，以及 task 抽樣與 hidden 組成規則。
-
-### Removed
-- 退役 `hippo syncback` 與 7 個一次性 `hippo knowledge` 指令：`rekey`、`bucket-report`、`retitle-untitled`、`normalize-tags`、`backfill-provenance`、`mark-episodic`、`link-supersedes`。既有筆記不受影響。
-
-### Fixed
-- 從本機 worktree 再 clone 的 repo、以及無 remote 或已刪除的 `<repo>-worktrees/<x>`，改歸回所屬專案，不再以本機路徑或目錄名另開專案。
-- 不再把 codex 注入每個 session 的 `AGENTS.md` 全文與環境資訊拿去蒸餾。同一份專案說明先前在每個 session 都會重新產生一批筆記，是重複筆記的主要來源；已在佇列中的 session 也會在切分時濾掉。
-
-## [1.0.0] - 2026-09-27
-
-### Changed
-
-- 版號 `0.1.2` → `1.0.0`（MAJOR bump，repo owner 於 2026-09-26 明確核可）：同步 `VERSION`、`pyproject.toml`、兩處 `__version__`、`scripts/build_release_artifact.py` 的 manifest 預設值與斷言真實版號的測試。1.0.0 為 release candidate，readiness gate 從 pending 起算，全數 attest 後才打 `v1.0.0` tag（見 `docs/release-readiness.md`）。
-- `.cortex/work-items.yaml` 補登錄 12 個已交付 cortex work item 的 `github_issue` link（含 closeout 票 #153），清掉 cortex daemon 的 `missing_issue` 反覆觀測；不建 run、不派工。
-
-### Added
-
 - Push shortlist 雜訊基準線與確定性收窄 shadow 量測（#158，#148 H1）：新增 `shortlist.push_shadow.*` 設定（預設關閉），開啟後 prompt hook 照舊注入，另把「`score = -bm25` 門檻＋最多 0–3 則」的收窄結果（收窄前後 note id、bm25、注入字元量）寫進獨立的 `runtime/ledger/push_shadow.jsonl`，注入內容逐位元不變、不呼叫 LLM、失敗與超時不影響注入、`hippo recall` 不記；新增 `hippo shortlist eval`（凍結 query 集上的 Precision@3／Noise@3／Relevant-missed@12／注入字元量，`--sweep` 校準門檻，逐位元可重現）與唯讀的 `hippo shortlist freeze`（沿 hook 同一條候選路徑、含同主題折疊，產生待標註骨架）；格式、指標與校準方式見 `docs/push-shadow-baseline.md`。
 - Issue #151 store 佈局與 archive 回收：`memory_root`（解析 symlink 後）落在持續同步／被掃描樹（預設偵測 `.obsidian`／`.stfolder`／`.dropbox`，可用 `HIPPO_SYNC_MARKERS`／`HIPPO_SYNC_ROOTS` 設定）時，`hippo doctor` 警示（不改 exit code）、`hippo dream run` 啟動與 `hippo init` 對 stderr 警示。新增 `hippo archive gc`：以 processing ledger 為準回收已落成 knowledge（預設 `promoted`，可加 `--include-no-findings`）之 session 的 `archive/sessions`、`archive/fragments` 衍生副本；`archive/queue` raw capture 是 recovery／backfill 來源，一律保留。預設 dry-run 輸出統計與刪除清單、`--retention-days` 保留窗、冪等，`--apply` 需 dream lock 並逐檔核對 inode；未落成、parked、pending、無法歸因與被 knowledge provenance 引用者一律保留。遷移與回滾步驟見 `docs/storage-layout.md`。
 - Hippo #155 task-memory production provider：新增 `hippo task-memory provide|fetch` JSON subprocess protocol，依 project registry 精確授權 repo，重用 MOC scoped search 與 #146 payload helper，產生 canonical SHA-256 manifest；note fetch 僅讀本次 manifest 綁定項目，並以 redacted bytes 驗 hash/version，不寫既有 Hippo usage ledger。契約與 Cortex adapter 接線見 `docs/task-memory-provider.md`。
 - #146 正式規劃：通用 task memory payload、capability-aware delivery、tool-neutral evidence 與 Cortex host adapter 依賴（僅規劃，不代表 runtime 已完成）。
-
 - 新增 repo-local `custom-skills/hippo-memory-kpi/`：唯讀產生 7/30 天 session→atomic note、note machine-valid/searchable、Agent offer→read→applied KPI，固定排除 observer/no-findings 污染並區分 Cortex source material、offer、read、applied 與 Codex 可觀測下限。
 - Issue #136 knowledge 層衛生（provenance）：SessionEnd hook 補截 git commit/branch/dirty 快照，importer/atomizer 貫通六鍵 provenance（新增 `commit_source`/`branch`/`dirty`），新增一次性 migration `hippo knowledge backfill-provenance` 近似回填既有 slice 的 commit 與 cites，janitor 新增可選 `check_provenance_commit` 將 dangling commit 視為 `source_invalid`。
 - Issue #136 knowledge 層衛生（show --agent）：新增 `hippo show --agent <slice_id>` 精簡 note 視圖（省約 70% token）並記 read 歸因；shortlist hint 依新設定 `shortlist.read_hint` 改建議 `hippo show --agent` 換取全文。
@@ -75,9 +42,33 @@
 - Issue #136 knowledge 層衛生（follow-ups）：body 內 `path:line` 引用抽成 `cites` frontmatter；新增可行動語句 ledger（`followups.enabled`）與 `hippo followups list|verify|close|extract`，接入 dream verify、wakeup brief 與 KPI report。
 
 ### Changed
+
+- 1.0.0 重新定版：repo owner 於 2026-12-24 決定移除從未發布 GitHub Release 的 `v1.0.0`（`f75ffa1a`）與 `v1.0.1`（`3837db1d`）tag，兩者的內容併入 1.0.0。16 個 release gate 全數通過後，才在受測的 candidate commit 打 `v1.0.0` 並發布。
+- **不相容變更**：移除 `hippo syncback` 與 7 個一次性 `hippo knowledge` 指令（見 Removed）。仍需要時可從 commit `f1aac0d` 取回。
+- 切段蒸餾恢復為每批只看自己的 fragments：附上其他批對照雖然減少遺漏與誤導，但盲評中的小錯、一次性內容與未解釋代號增加，不符合「評測不得退步」，因此退回。
+- 蒸餾規則與 skillopt 評分標準恢復為先前版本：以原評分器在 skillopt 驗證集抽 36 件比較，平均分由 0.810 降為 0.748，超過 0.05 的雜訊範圍，不符合「評測不得退步」，因此退回。
+- 設定檔載入改用欄位表與共用工具，移除永遠執行不到的重複檢查；`projects.yaml` 改以標準 YAML 解析，接受行尾註解與行內清單，壞檔記警告後略過。
+- 推薦清單的一行說明改取第一句有內容的內文，不再停在「適用範圍」「事實」這類小標題，並限制在 160 字內。
+- `hippo show --agent` 在內文後列出至多 3 則相關筆記，讓 agent 能順著往下讀。
+- 效能文件補上新舊版在同一份資料的冷跑對照：整輪 CPU 約 108 倍、峰值記憶體少 66%。
+- 建立 frontmatter 快取時略過用不到的 `distiller` 區塊，第一輪 dream 的解析時間約少一半；格式不符時仍完整解析。
+- skillopt 可定期安全執行：每輪抽樣有上限（預設約 57 次外部呼叫）、進步超過 `min_gain` 才改寫、結果存到設定目錄不再被重裝蓋掉；`hippo install service --skillopt-weekly` 啟用每週排程。
+- 排程 dream 的忙碌門檻改依核心數縮放（每核心 0.75，至少 4.0），多核主機不再因固定 4.0 常被整輪跳過；`hi`、`test`、`resume` 這類無內容 prompt 不再自動注入 shortlist。
+- dream 維護 pass 不再每輪重複掃描整庫：同條件量測整輪 CPU 10,256 s → 32–95 s（依主機負載）、峰值記憶體 838 MB → 228 MB，筆記與索引輸出不變。修正同標題筆記第三版起不再接上取代鏈的問題。機器協定 prompt 不再自動注入 shortlist；`hippo show --agent` 尾端附 `mark-applied` 命令。量測與未達成項目見 `docs/dream-performance.md`。
+- #185 公開 `paulsha-cortex` 的合格 task-memory 請求預設採用 JEV System One R75，保留 `off`、`shadow`、`ab` 及失敗回退。正式收據標記 `mode=r75`。修正 `fetch` 無法取得重排前第 4 至 12 名中已交付的切片。
+- 版號 `0.1.2` → `1.0.0`（MAJOR bump，repo owner 於 2026-09-26 明確核可）：同步 `VERSION`、`pyproject.toml`、兩處 `__version__`、`scripts/build_release_artifact.py` 的 manifest 預設值與斷言真實版號的測試。1.0.0 為 release candidate，readiness gate 從 pending 起算，全數 attest 後才打 `v1.0.0` tag（見 `docs/release-readiness.md`）。
+- `.cortex/work-items.yaml` 補登錄 12 個已交付 cortex work item 的 `github_issue` link（含 closeout 票 #153），清掉 cortex daemon 的 `missing_issue` 反覆觀測；不建 run、不派工。
 - 0.1.2 的 post-tag 發版證據（本身不含於 `v0.1.2` tag，故記於此而非下面已定稿的 `[0.1.2]` 段）：`reports/verify/release-readiness-matrix.json` 由 `f5df394` 重綁至 candidate `ddeba3a3`（wheel `919d685d…`），依 `bind_candidate()` 漂移語意作廢全部既有 `passed` 後逐 gate 重新 attest，**16/16 passed**；`reports/verify/release-0.1.2-closeout.md` 新增追加批次段，涵蓋 `f5df394..ddeba3a3` 期間關閉的 10 個 issue，closing PR 的 merge commit 逐筆以 `git merge-base --is-ancestor` 驗證為 candidate 祖先。
 
+### Removed
+
+- 退役 `hippo syncback` 與 7 個一次性 `hippo knowledge` 指令：`rekey`、`bucket-report`、`retitle-untitled`、`normalize-tags`、`backfill-provenance`、`mark-episodic`、`link-supersedes`。既有筆記不受影響。
+
 ### Fixed
+
+- dream 不再每輪固定回報 `partial`：已處理過的 inbox 文件被重複略過（警告與計數照留）、讀取 MOC 索引頁或 entity hub 而沒有 `slice_id`，都不再算異常。其他警告、跳過與缺 `slice_id` 的一般筆記仍為 `partial`。
+- 從本機 worktree 再 clone 的 repo、以及無 remote 或已刪除的 `<repo>-worktrees/<x>`，改歸回所屬專案，不再以本機路徑或目錄名另開專案。
+- 不再把 codex 注入每個 session 的 `AGENTS.md` 全文與環境資訊拿去蒸餾。同一份專案說明先前在每個 session 都會重新產生一批筆記，是重複筆記的主要來源；已在佇列中的 session 也會在切分時濾掉。
 - 修 issue #117：worktree 與主 repo 解析成不同 project、knowledge bucket 碎裂（registry 只登記 roots 時 `<repo>-worktrees/<branch>` 落 raw remote 另開 bucket）。`resolve_project` 將 linked worktree 歸併為主 repo root 再比對 roots、目錄名 fallback 以主 repo root 命名，三種 worktree 慣例收斂到同一 slug；暫存根（預設系統暫存目錄，`HIPPO_EPHEMERAL_ROOTS` 可覆寫）下無 remote 的 checkout 歸 `_unknown`，不再產生 `checkout` 假 project（觸發時記 debug log）。importer discovery 對恰等於主 repo root 的 registered root 以現場探測 remote 補登 `remotes`（祖先 root／他 slug 已認領／payload-only 不補）。新增 `hippo registry backfill-remotes`（預設 dry-run，`--apply` 於 registry lock 內依當下檔案備份並輸出回復指令，同名備份已存在時加序號後綴、不互相覆寫，區分已寫入／已收斂／schema 拒寫，冪等）與唯讀 `hippo knowledge bucket-report`（bucket 合併去向、rekey dry-run 指令、`_unknown` 成因分類、目錄錯置的 relocation；不搬檔，實際合併屬 P2）。
 - 修 issue #157 蒸餾鏈三段式浪費：(1) router 對 circuit 開啟的 profile 不再靜默略過，改留 `circuit_open after <category>` 的 `ineligible` 略過紀錄（不消耗 agent call、不佔 `max_attempts`、不改變真實失敗後的 park 分類），全部被略過時 `_failed/` 的 `error` 與 `attempts_detail` 逐一列出每個 profile 的原因；(2) 新增 `paulsha_hippo/agent_health.py`，確定性必敗（啟動 30 秒內 nonzero exit 且 stderr 開頭為 CLI 參數解析或憑證錯誤）寫入 `runtime/agents/profile-health.json` 指數退避（1 小時起、加倍、上限 24 小時），退避中以 `backoff <kind> until <UTC>` 略過；狀態依 task class 分開，dream／`hippo atomize`、title importer／`hippo retitle`、skillopt 共用，可能改變狀態的判斷一律在檔案鎖內重讀（取鎖最多 2 秒、逾時 fail-open），`hippo doctor` 顯示 `health[<task_class>]=backoff(...)`；(3) cg 必敗根因是 copilot CLI 1.0.88 把 `---` 開頭的 `-p` 值當旗標，launcher 改用 `--prompt=<值>`；(4) claude `invalid_output` 根因是 Claude Code 預設系統提示要求 Markdown 排版，claude profile argv 加 `--system-prompt <輸出契約>`（合成 session 實測 main argv 4/6 失敗 → 11/11 合法），parser 嚴格度不變。部署中的使用者 config 需另行同步 claude argv。
 - 修 issue #141：四個 atomizer 測試繞過僅在 pytest 下才生效的 `_isolate_runtime_config` fixture（用 `python3 -m unittest` 等方式直接執行時會完全跳過 `conftest.py`），直接讀寫使用者真實 `~/.config/paulsha-hippo/config.yaml`（2026-08-25 生產事故：蓋成單一 fake-agent profile，31 筆 session parked，蒸餾靜默停擺一週）。新增共用 helper `tests/atomizer_config_testutil.py::isolated_atomizer_config()`，四個測試改用它在測試主體內自行隔離 `HIPPO_CONFIG_ROOT`；另新增 `tests/conftest.py` regression guard 比對真實 config 的 bytes 是否被任何測試動過。
