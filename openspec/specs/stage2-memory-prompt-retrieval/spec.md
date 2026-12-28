@@ -61,7 +61,7 @@ memory prompt-retrieval hook SHALL 於 UserPromptSubmit 解析 session 的 proje
 - **THEN** 短清單 SHALL 與 bm25 順序的結果相同，prompt MUST NOT 受阻，並 SHALL 寫一筆含原因的 `status: fallback` 收據
 
 #### Scenario: 送出前掃描
-- **WHEN** 提問命中內建規則（憑證、私有 IP、email、絕對路徑）或私有字詞
+- **WHEN** 提問命中內建規則（憑證、私有 IP、email、個人目錄路徑）或私有字詞
 - **THEN** 系統 MUST NOT 送出任何內容；只有個別候選命中時，該候選 MUST NOT 送出且 SHALL 留在原名次
 
 ### Requirement: 搜尋查詢的 FTS 淨化套用

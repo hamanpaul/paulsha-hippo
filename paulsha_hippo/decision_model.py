@@ -83,7 +83,8 @@ def load(environ: Mapping[str, str] | None = None) -> tuple[Settings | None, str
         pass
     except (OSError, UnicodeDecodeError):
         return None, "env-file-unreadable"
-    values.update({key: env[key].strip() for key in KEYS if env.get(key)})
+    # 空字串也算覆寫，才能用環境變數撤銷檔案允許的專案。
+    values.update({key: env[key].strip() for key in KEYS if key in env})
     if not values:
         return None, "not-configured"
     url, model, token = (values.get(key, "") for key in KEYS[:3])
@@ -105,11 +106,11 @@ def load(environ: Mapping[str, str] | None = None) -> tuple[Settings | None, str
 
 
 def task_client_kwargs(environ: Mapping[str, str]) -> dict[str, str] | None:
-    """task-memory 重排的連線參數：env 檔優先，否則沿用 TYPESAFE_API_KEY（空 dict）；都沒有或已停用時回 None。"""
+    """task-memory 重排的連線參數：完全沒設定時才沿用 TYPESAFE_API_KEY（空 dict）；停用、設定無效或都沒有時回 None。"""
     settings, reason = load(environ)
     if settings is not None:
         return {"model": settings.model, "endpoint": settings.url, "token": settings.token}
-    return {} if reason != "disabled" and environ.get("TYPESAFE_API_KEY") else None
+    return {} if reason == "not-configured" and environ.get("TYPESAFE_API_KEY") else None
 
 
 def status_line() -> str:

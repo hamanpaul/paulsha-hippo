@@ -82,7 +82,7 @@ fetch 重新核對來源授權、registry project、task/project、manifest cano
 |---|---|
 | `HIPPO_TASK_MEMORY_RERANK` | 未設定時使用 `r75`。可指定 `r75`、`off`、`shadow` 或 `ab`，忽略大小寫。空字串與未知值視同 `off`，不呼叫模型 |
 | `HIPPO_TASK_MEMORY_RERANK_DENY_TERMS` | 私有字詞清單檔路徑（一行一個）。缺少或空白時回退，不送出 |
-| `TYPESAFE_API_KEY` | TypeSafe key，只從 environment 讀取。已設定 [`decision-model.env`](decision-model.md) 時改用該檔的端點、模型與 token；兩者都沒有時回退，不送出 |
+| `TYPESAFE_API_KEY` | TypeSafe key，只從 environment 讀取。已設定 [`decision-model.env`](decision-model.md) 時改用該檔的端點、模型與 token，該檔無效時回退；兩者都沒有時也回退，不送出 |
 | `HIPPO_TASK_MEMORY_AB_SEED` | A/B 分組 seed；預設固定為 `q2-2026-10` |
 
 **shadow 流程：**

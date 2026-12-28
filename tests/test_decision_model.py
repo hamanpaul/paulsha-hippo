@@ -100,6 +100,13 @@ def test_process_environment_overrides_file_and_can_turn_it_off():
     assert DM.load({"HIPPO_DECISION_MODEL": "off"}) == (None, "disabled")
 
 
+def test_empty_environment_value_revokes_what_the_file_allows():
+    write_env()
+    assert DM.load({})[0].allows("proj")
+    assert not DM.load({"HIPPO_DECISION_MODEL_PROJECTS": ""})[0].allows("proj")
+    assert DM.load({"HIPPO_DECISION_MODEL_TOKEN": ""}) == (None, "incomplete")
+
+
 @pytest.mark.parametrize("override, reason", [
     ({"HIPPO_DECISION_MODEL_TOKEN": None}, "incomplete"),
     ({"HIPPO_DECISION_MODEL": ""}, "incomplete"),
@@ -295,6 +302,14 @@ def test_doctor_reports_state_without_token(tmp_path, monkeypatch):
 ])
 def test_task_memory_client_without_env_file(env, expected):
     assert DM.task_client_kwargs(env) == expected
+
+
+@pytest.mark.parametrize("mode, override", [
+    (0o644, {}), (0o600, {"HIPPO_DECISION_MODEL_TOKEN": None}),
+    (0o600, {"HIPPO_DECISION_MODEL_URL": "http://decision.example.test/v1"})])
+def test_rejected_settings_never_fall_back_to_the_legacy_endpoint(mode, override):
+    write_env(mode=mode, **override)
+    assert DM.task_client_kwargs({"TYPESAFE_API_KEY": "legacy"}) is None
 
 
 def test_task_memory_client_prefers_env_file():
