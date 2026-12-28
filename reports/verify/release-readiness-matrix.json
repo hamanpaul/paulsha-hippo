@@ -1,103 +1,103 @@
 {
-  "candidate_commit": "bec6704441dac7312aa6dc1316ce7bc5616ed4b5",
+  "candidate_commit": "f96223a3583ac0d828b3626573a3ebb43ed17bd7",
   "gates": {
     "AR-01": {
-      "evidence": "獨立 clone 於 candidate 執行全套測試：2688 passed、4 skipped。GitHub Tests 於同一 commit 為 success。",
+      "evidence": "獨立 clone 於 candidate 執行全套測試：平行分組為 2728 passed、4 skipped、1 failed；失敗的 test_lock_dir_file_count_stays_bounded_across_waves 受平行執行干擾，單獨依序重跑所屬 3 個檔案為 30 passed。GitHub Tests 於同一 commit（push）為 success。",
       "rerun": "python3 -m pytest tests -q",
       "state": "passed",
-      "timestamp": "2026-12-28T10:04:30Z"
+      "timestamp": "2026-12-28T16:05:07Z"
     },
     "AR-02": {
-      "evidence": "由 GitHub clone 以 scripts/build_release_artifact.py 建置，_build.json 為 build_commit=bec6704、source_dirty=false；wheel 含 185 檔，其中 26 個非 .py 資源。",
-      "rerun": "scripts/build_release_artifact.py；檢查 wheel 內容與 _build.json",
+      "evidence": "由 GitHub clone 以 scripts/build_release_artifact.py 建置一次；_build.json 為 build_commit=f96223a、source_dirty=false，wheel 含 187 檔，其中 27 個非 .py。部署後 package、hooks、service 三者的版本與 commit 一致。",
+      "rerun": "scripts/build_release_artifact.py；hippo --version --json；hippo doctor",
       "state": "passed",
-      "timestamp": "2026-12-28T10:04:30Z"
+      "timestamp": "2026-12-28T16:05:07Z"
     },
     "AR-03": {
-      "evidence": "checkout 外的乾淨 venv 安裝 wheel，只帶入 PyYAML，pip check 無誤，--version 回報 1.0.1。",
-      "rerun": "乾淨 venv 安裝 wheel；pip check；hippo --version",
+      "evidence": "checkout 外的乾淨 venv 安裝 wheel，只帶入 PyYAML，pip check 無誤，--version 回報 1.0.2；隨附的設定範例可讀，未設定 decision model 時 doctor 顯示 not-configured。隔離 HOME 內 install all --force --dry-run 為 rc=0 且無變更，install hooks 實裝 22 個檔，build 標記為 f96223a；使用者層級的 agent 設定未被改動。",
+      "rerun": "乾淨 venv 安裝 wheel；pip check；hippo --version；hippo install all --dry-run",
       "state": "passed",
-      "timestamp": "2026-12-28T10:04:30Z"
+      "timestamp": "2026-12-28T16:05:07Z"
     },
     "AR-04": {
-      "evidence": "以正式設定的副本執行：plan ready、conflicts 為空，dry-run 兩次 semantic_hash 相同；apply 只把 shortlist、followups、episodic_filter 的內建預設值明寫出來，再套用一次不變。未對正式設定 apply。",
+      "evidence": "以正式設定的副本執行：plan ready、conflicts 為空，兩次 dry-run 相同，apply 後再套用一次不變。未對正式設定 apply。另在只安裝 candidate wheel 的乾淨 venv 執行 config migration 測試，全數通過。",
       "rerun": "在設定副本上依序執行 config migrate 的 plan、dry-run、apply、再 apply",
       "state": "passed",
-      "timestamp": "2026-12-28T10:04:30Z"
+      "timestamp": "2026-12-28T16:05:07Z"
     },
     "AR-05": {
-      "evidence": "claude、codex、agy（gemini-4-neon-high）三個啟用中的 profile smoke 皆 exit 0 且輸出單一 JSON。grok 因無訂閱停用，未測。",
+      "evidence": "部署後以服務所用的設定檢查，claude、codex、agy 三個啟用中的 profile smoke 皆 exit 0 且輸出單一 JSON。grok 停用，未測。",
       "rerun": "hippo doctor --probe-profiles",
       "state": "passed",
-      "timestamp": "2026-12-28T10:04:30Z"
+      "timestamp": "2026-12-28T16:05:07Z"
     },
     "AR-06": {
-      "evidence": "逐則核對三個合格輪的產出，共 163 則（80／81／2）：檔案齊全，無空泛標題，專案與 provenance 欄位齊備，無同輪同標題筆記。未進索引者（7／8／0 則）皆為設計上不索引的 review 類筆記。合格窗口之前的兩個 partial 輪（304、79 則）以同樣方式核對，亦無缺失。",
+      "evidence": "部署後第一輪排程 dream（2026-12-28T12:00:03Z，build f96223a）產出 7 則筆記：缺檔 0、空泛標題 0、無專案 0、無來源 0、同標題重複 0；1 則 review 類依設計不進索引，其餘 6 則已索引。同輪另有 1 個 session 因標題誤判被擋下並擱置，沒有發布任何筆記（議題 210）。",
       "rerun": "逐輪讀 publication 與 processing ledger，比對 knowledge 檔案與 retrieval.db",
       "state": "passed",
-      "timestamp": "2026-12-28T10:04:30Z"
+      "timestamp": "2026-12-28T16:05:07Z"
     },
     "AR-07": {
-      "evidence": "包含在 AR-01 的全套測試內，於同一 candidate 通過。",
-      "rerun": "同 AR-01",
+      "evidence": "包含在 AR-01 的全套測試內。另在只安裝 candidate wheel 的乾淨 venv 執行 publication transaction 與 idempotency 測試，全數通過。",
+      "rerun": "python3 -m pytest tests/test_publication_transaction.py tests/test_idempotency.py",
       "state": "passed",
-      "timestamp": "2026-12-28T10:04:30Z"
+      "timestamp": "2026-12-28T16:05:07Z"
     },
     "AR-08": {
-      "evidence": "claude-code：部署後的真實 session 收集（written）→ promoted 5 則 → publish_prepare／materialized／commit → 5 則皆在索引且 hippo search 可找到。codex：部署後以一次真實唯讀 codex exec 產生 session，收集（written）→ 2026-12-28T10:00:39Z 輪 promoted 2 則 → 發布三階段齊全 → 2 則皆在索引且可搜尋到。copilot-cli：收集端在本版未重新驗證，最近一次真實收集為 2026-11-26，發版說明已降級。grok：收集端未證實，發版說明已降級，不宣稱支援。",
+      "evidence": "真實 session 走完 hook→import→promoted→筆記→索引→搜尋：Claude Code 2 個 session 共 6 則，5 則可搜尋到，1 則為不進索引的 review 類；Codex CLI 1 個 session 1 則，可搜尋到。Copilot CLI 本版未重新驗證、grok 未證實，兩者在能力矩陣降級，不宣稱支援。",
       "rerun": "檢查 import／processing／publication ledger 與 retrieval.db；hippo search",
       "state": "passed",
-      "timestamp": "2026-12-28T10:04:30Z"
+      "timestamp": "2026-12-28T16:05:07Z"
     },
     "AR-09": {
-      "evidence": "兩種 profile 的 plan→prepare 皆為 prepared、write_ahead=true 且雜湊相符；指令不完整的 apply --force 回報 blocked（rc=1）且 target 未變；既有 target 備份為 previous.whl。",
-      "rerun": "於隔離 target 執行 hippo upgrade plan／prepare／apply",
+      "evidence": "隔離 root 執行 recovery apply→resume×2→rollback，journal 對稱，來源與歷史帳本未改；來源被改動時以 source pin drift 拒絕。另在只安裝 candidate wheel 的乾淨 venv 執行 recovery 測試，全數通過。",
+      "rerun": "隔離 root 的 recovery 演練；tests/test_recovery.py",
       "state": "passed",
-      "timestamp": "2026-12-28T10:04:30Z"
+      "timestamp": "2026-12-28T16:05:07Z"
     },
     "AR-10": {
-      "evidence": "index verify ok，2026-12-28T10:02Z 為 eligible=indexed=11448。隔離 root 執行 recovery apply→resume×2→rollback，journal 對稱；來源被改動時以 source pin drift 拒絕。",
-      "rerun": "hippo index verify；隔離 root 的 recovery 演練",
+      "evidence": "與升級前快照比對：12459 則筆記全部存在，位置與本文皆未改變，無重複 id；import、processing、publication、offered、memory_usage、dream、relations 帳本的既有內容逐位元相同。以快照副本刪除索引後重建，原有 11060 則全部編入、有效狀態相同，另補入 59 則，index verify ok。正式環境於 2026-12-28T16:00Z 執行 index verify：eligible 11454、indexed 11454、problems 空。",
+      "rerun": "比對快照與現行 knowledge、ledger 的雜湊；重建索引後執行 hippo index verify",
       "state": "passed",
-      "timestamp": "2026-12-28T10:04:30Z"
+      "timestamp": "2026-12-28T16:05:07Z"
     },
     "AR-11": {
-      "evidence": "尚未符合規格，不可視為通過。已取得三個連續的 timer 輪（2026-12-28T08:00:39Z、09:00:39Z、10:00:39Z；split 1／1／1、slices 80／81／2），狀態皆為 ok 且回歸標記零增長，但有兩項不符：(1) 部署的是 build bd004f9（wheel sha256 ca9a2b23…3ed83bb），不是 candidate bec6704 的 wheel；兩個 wheel 各 185 檔，只有 _build.json 的 commit 標記與 RECORD 不同，但規格要求以 candidate wheel 本身執行。(2) 前兩輪處理的是同一個持續增長的 session，不符合「每輪各有一個新的 session」。發布 GitHub Release 時誤判本項已通過。",
-      "rerun": "部署 candidate wheel 4c663672…9c822，重新累積三個 timer 輪，且每輪各有不同的新 session 與至少一則產出",
+      "evidence": null,
+      "rerun": "部署 candidate wheel 後累積三個合格的 timer 輪；soak-check 由 dream ledger 重算",
       "state": "pending",
-      "timestamp": "2026-12-28T10:04:30Z"
+      "timestamp": null
     },
     "AR-12": {
-      "evidence": "包含在 AR-01 的全套測試內，於同一 candidate 通過。",
-      "rerun": "同 AR-01",
+      "evidence": "隔離 target 注入不完整的指令：apply --force 回報失敗（rc=1），原有安裝未變並已備份。另在只安裝 candidate wheel 的乾淨 venv 執行 upgrade transaction 測試（含 service 階段失敗、profile 不符、手動 rollback），全數通過。",
+      "rerun": "hippo upgrade plan／prepare／apply；tests/test_upgrade_transaction.py",
       "state": "passed",
-      "timestamp": "2026-12-28T10:04:30Z"
+      "timestamp": "2026-12-28T16:05:07Z"
     },
     "AR-13": {
-      "evidence": "candidate bec6704 上：policy_check 無 failure，git diff --check 無輸出；openspec validate --all 通過，但 --strict 有 2 個需求過長的警告（1.0.0 亦同）。這兩個警告在 tag 之後的發版證據 PR 才以拆分條目消除，屆時 --strict 為 18/18；v1.0.1 tag 本身不含此修正。",
+      "evidence": "GitHub Policy Check 於 PR head 1477552 為 success，該 commit 與 candidate 的檔案內容相同；tag 推送後於 candidate 重跑 policy_check，在 v1.0.2 tag 的全新 clone 執行，26 條規則 0 failure，R-07 為 pass；R-22 為既有懸空引用的提醒。openspec validate --all --strict 18/18；git diff --check 無輸出。",
       "rerun": "python3 -m policy_check --repo .；openspec validate --all --strict；git diff --check",
       "state": "passed",
-      "timestamp": "2026-12-28T10:04:30Z"
+      "timestamp": "2026-12-28T16:05:07Z"
     },
     "AR-14": {
-      "evidence": "v1.0.1 GitHub Release 於 2026-12-28T10:03:39Z 公開。(1) 公開前以草稿下載兩個 asset，與受測檔案逐位元相同；公開後由公開網址再下載一次，sha256 仍為 wheel 4c663672…9c822、manifest 57b679fc…4df66，沒有重建。(2) annotated tag v1.0.1 解參考為 bec6704441dac7312aa6dc1316ce7bc5616ed4b5，與 candidate_commit 及 manifest 一致。(3) 於 checkout 外的乾淨 venv 由公開網址安裝，回報 version=1.0.1、build_commit=bec6704、source_dirty=false。protect-version-tags 規則為 active。 補充：公開時 AR-11 其實尚未符合規格，見該項。",
-      "rerun": "由公開網址下載 asset 比對雜湊；git rev-list -n1 v1.0.1；於 checkout 外安裝",
+      "evidence": "Release 於 2026-12-28T16:02:27Z 公開。由公開網址下載的 wheel 與 manifest 和建置檔逐位元相同；v1.0.2 解參考為 f96223a；乾淨 venv 由公開網址安裝，pip check 無誤，--version 為 1.0.2、build_commit f96223a。正式環境再由公開的 wheel 重裝，182 個套件檔與 wheel 相同。",
+      "rerun": "由公開網址下載 asset 比對雜湊；git rev-list -n1 v1.0.2；於 checkout 外安裝",
       "state": "passed",
-      "timestamp": "2026-12-28T10:04:30Z"
+      "timestamp": "2026-12-28T16:05:07Z"
     },
     "IC-01": {
-      "evidence": "以真實 Claude Code session 走完推薦、讀取、採用回報三段；無關提問沒有新增推薦紀錄。",
-      "rerun": "真實 session 檢查 offered／read／applied ledger",
+      "evidence": "以真實 Claude Code session 走完推薦、讀取、採用回報三段，短清單由 decision model 排序（applied，374 ms）；同一 session 的招呼語沒有新增推薦紀錄，也沒有送出內容。",
+      "rerun": "真實 session 檢查 offered／read／applied 與 decision_model ledger",
       "state": "passed",
-      "timestamp": "2026-12-28T10:04:30Z"
+      "timestamp": "2026-12-28T16:05:07Z"
     },
     "IC-02": {
-      "evidence": "reports/verify/release-1.0.1-closeout.md：1.0.0 之後沒有新關閉的 issue，列出 1.0.1 對應的未關閉議題與尚缺項目。",
+      "evidence": "reports/verify/release-1.0.2-closeout.md：1.0.0 之後沒有新關閉的 issue，列出 1.0.2 對應的未關閉議題與尚缺項目。",
       "rerun": "gh issue list --state closed，對照 closeout 文件",
       "state": "passed",
-      "timestamp": "2026-12-28T10:04:30Z"
+      "timestamp": "2026-12-28T16:05:07Z"
     }
   },
   "schema_version": "1",
-  "wheel_sha256": "4c66367242d3f5d3434197f10ca129995eba90f3c832ce9f61c79b3537d9c822"
+  "wheel_sha256": "506a4a02b18977a8fff028f60661d2cfb3b06deac4239ab3c661f50b8002ffba"
 }

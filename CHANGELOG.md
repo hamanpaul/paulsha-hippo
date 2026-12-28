@@ -9,7 +9,21 @@
 
 ### Docs
 
-- 1.0.1 的發版證據（不含於 `v1.0.1` tag）：readiness matrix 重綁到 candidate `bec6704` 並逐項重新取證，新增 `reports/verify/release-1.0.1-closeout.md`，README 與 `docs/release-readiness.md` 更正為 1.0.1 已發布，能力矩陣補上本版複查結果。AR-11 複查後改列 pending：soak 未使用 candidate wheel，且有兩輪處理同一個 session。兩個過長的 OpenSpec 需求拆分為獨立條目，規範內容不變。
+- 1.0.2 的發版證據（不含於 `v1.0.2` tag）：readiness matrix 重綁到 candidate `f96223a` 並逐項重新取證，AR-11 列為 pending；新增 `reports/verify/release-1.0.2-closeout.md`，README 與 `docs/release-readiness.md` 改為已發布狀態，並說明 1.0.1 收回的原因。
+
+## [1.0.2] - 2026-12-28
+
+### Added
+- 提問短清單改由 decision model 排序，BM25 改為沒設定或無法使用時的 fallback。端點、模型、token、允許專案與時限寫在 `~/.config/paulsha-hippo/decision-model.env`（0600，不進 repo），範例檔隨套件安裝；`hippo doctor` 顯示狀態但不顯示 token。
+- 送出前掃描憑證、私有 IP、email、個人目錄路徑與私有字詞；每次嘗試寫一筆不含內文的收據到 `runtime/ledger/decision_model.jsonl`。
+- task-memory 重排共用同一份端點、模型與 token；沒有 env 檔時仍可用 `TYPESAFE_API_KEY`。
+- 新增 `custom-skills/hippo-decision-model` skill 與 `docs/decision-model.md`。
+
+### Security
+- decision model 的 HTTP 連線不跟隨轉址，避免 token 被帶到其他位址。
+
+### Docs
+- 拆分兩段過長的規格需求，`openspec validate --all --strict` 全數通過；規範內容不變。
 
 ## [1.0.1] - 2026-12-28
 
