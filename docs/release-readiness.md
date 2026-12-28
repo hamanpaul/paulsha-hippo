@@ -7,7 +7,44 @@ commit or wheel hash, until the main agent runs the artifact-bound and live
 checks. See below for the currently bound candidate; the 0.1.1 section further
 down is kept as historical record of that release's readiness process.
 
+## 1.0.2 release candidate readiness
+
+**目前狀態（2026-12-28）：1.0.2 已發布，16 項驗收通過 15 項，AR-11 為 `pending`。**
+
+| | |
+|---|---|
+| candidate commit | `f96223a3583ac0d828b3626573a3ebb43ed17bd7` |
+| tag | `v1.0.2`（annotated，解參考為 candidate） |
+| wheel sha256 | `506a4a02b18977a8fff028f60661d2cfb3b06deac4239ab3c661f50b8002ffba` |
+| manifest sha256 | `c0576a39dbc418477a9f2676e6ee7a787ff92f5678cee1b4f1fb26b93677dabd` |
+| gates | 15/16 `passed`，AR-11 `pending` |
+
+逐項證據在 `reports/verify/release-readiness-matrix.json`，議題結案表在
+`reports/verify/release-1.0.2-closeout.md`。兩者都在 tag 之後提交，`v1.0.2`
+的原始碼內仍是驗收前的敘述。
+
+AR-11 要求以 candidate wheel 連續三輪排程 dream 正常，而且每輪各有不同的新 session。
+repo owner 於 2026-12-28 決定不等待這一項即發布，其餘檢查仍須全部通過。Release 說明已寫明此項尚未完成。
+這是單次例外，下一版仍適用「全部通過才發布」。
+
+部署後第一輪（2026-12-28T12:00:03Z）為 `partial`：一個 session 的標題被誤判為空泛而擱置（議題 210），相關程式與 1.0.0 相同。
+之後四輪皆為 `ok`，但沒有湊滿三輪各有新 session 的條件，截至 16:00Z 仍為 0/3。
+
+本版以 decision model 排序短清單，BM25 為 fallback；離線評估結果與限制見 Release 說明。
+未重新驗證的範圍（copilot 收集端、grok）見 `docs/cross-cli-capability-matrix.md`。
+
 ## 1.0.1 release candidate readiness
+
+**目前狀態（2026-12-28）：Release 已收回，由 1.0.2 取代。** `v1.0.1` tag 指向
+`bec6704441dac7312aa6dc1316ce7bc5616ed4b5`，保留不動。
+
+Release 曾於 2026-12-28 短暫公開，之後收回成草稿。原因是 AR-11 誤判為通過，複查有兩項不符規格：
+
+- 連續三輪正常的 dream 跑在 build `bd004f9`，不是 candidate 的 wheel。兩者只有
+  `_build.json` 的 commit 標記與 `RECORD` 不同，但規格要求以 candidate wheel 本身執行。
+- 前兩輪處理的是同一個持續增長的 session，不符合每輪各有新 session 的要求。
+
+以下為驗收前的紀錄。
 
 2026-12-17 建立 1.0.1 候選版。以發版提交、wheel 和 manifest 的 SHA-256 對照實際安裝。
 本版的 16 項驗收從 pending 起算，既有矩陣綁定舊候選，不沿用先前結果。
