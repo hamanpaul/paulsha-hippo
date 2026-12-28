@@ -111,7 +111,7 @@ def production_rerank(
     jev_factory: Callable[..., Any] | None = None,
 ) -> dict[str, Any]:
     """同步嘗試 R75；回傳 top hits 或一個安全回退原因，不建正式 payload。"""
-    from . import h2_bench, h2_offline
+    from . import decision_model, h2_bench, h2_offline
     from .task_memory_provider import _DeadlineExpired
 
     env = os.environ if environ is None else environ
@@ -146,8 +146,10 @@ def production_rerank(
     if not deny:
         return fallback("no-deny-terms")
     result["deny_terms"] = {"count": len(deny), "sha256": _sha256_text("\n".join(deny))}
-    if not env.get("TYPESAFE_API_KEY"):
+    client = decision_model.task_client_kwargs(env)
+    if client is None:
         return fallback("no-api-key")
+    result["jev_model"] = client.get("model", h2_bench.JEV_MODEL)
 
     intent = str(request.get("intent", ""))
     try:
@@ -189,7 +191,8 @@ def production_rerank(
     task = {"task_id": str(request.get("task_id")), "title": "", "body": intent,
             "task_egress": task_egress, "candidates": candidates}
     try:
-        jev = (jev_factory or h2_bench.JevClient)(max_attempts=1, timeout=h2_bench.NOUL_TIMEOUT_S, environ=env)
+        jev = (jev_factory or h2_bench.JevClient)(max_attempts=1, timeout=h2_bench.NOUL_TIMEOUT_S, environ=env,
+                                                     **client)
         top, details, _jev_wall, cost = h2_bench.rerank_r75(task, jev, deny)
     except _DeadlineExpired:
         raise
@@ -243,7 +246,8 @@ def ab_receipt(*, memory_root: Path, request: Mapping[str, Any], project_slug: s
                        fallback=fallback if fallback is not None else rerank_result.get("fallback"),
                        wall_ms=rerank_result.get("wall_ms", 0),
                        cost_usd=str(rerank_result.get("cost_usd", "0")),
-                       deny_terms=rerank_result.get("deny_terms"))
+                       deny_terms=rerank_result.get("deny_terms"),
+                       jev_model=rerank_result.get("jev_model", receipt["jev_model"]))
     receipt["delivery_manifest_sha256"] = (
         ((production_payload.get("delivery") or {}).get("manifest") or {}).get("sha256")
     )
@@ -275,7 +279,7 @@ def shadow(
     arm: str | None = None,
 ) -> dict | None:
     """計算並回傳 shadow receipt；不屬於 shadow 範圍時回 None。本函式不丟例外。"""
-    from . import h2_bench, h2_offline
+    from . import decision_model, h2_bench, h2_offline
 
     from .task_memory_provider import _DeadlineExpired
 
@@ -318,9 +322,11 @@ def shadow(
             receipt["fallback"] = "no-deny-terms"
             return receipt
         receipt["deny_terms"] = {"count": len(deny), "sha256": _sha256_text("\n".join(deny))}
-        if not env.get("TYPESAFE_API_KEY"):
+        client = decision_model.task_client_kwargs(env)
+        if client is None:
             receipt["fallback"] = "no-api-key"
             return receipt
+        receipt["jev_model"] = client.get("model", h2_bench.JEV_MODEL)
         intent = str(request.get("intent", ""))
         try:
             hits = search_fn(memory_root, intent, project=project_slug, limit=SHADOW_LIMIT, include_decayed=False)
@@ -354,7 +360,8 @@ def shadow(
         task = {"task_id": str(request.get("task_id")), "title": "", "body": intent,
                 "task_egress": "eligible" if not h2_offline.deny_scan(intent, deny) else "excluded",
                 "candidates": candidates}
-        jev = (jev_factory or h2_bench.JevClient)(max_attempts=1, timeout=h2_bench.NOUL_TIMEOUT_S, environ=env)
+        jev = (jev_factory or h2_bench.JevClient)(max_attempts=1, timeout=h2_bench.NOUL_TIMEOUT_S, environ=env,
+                                                     **client)
         top, details, wall, cost = h2_bench.rerank_r75(task, jev, deny)
         receipt.update(shadow_r75_top3=[note_ids.get(c) for c in top], fallback=details["fallback"],
                        wall_ms=wall, cost_usd=str(cost))

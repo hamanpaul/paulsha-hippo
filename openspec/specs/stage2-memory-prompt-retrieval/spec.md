@@ -44,6 +44,26 @@ memory prompt-retrieval hook SHALL 於 UserPromptSubmit 解析 session 的 proje
 - **WHEN** 檢索或注入過程發生任何例外
 - **THEN** hook SHALL log warning、不注入、exit 0，prompt 不受影響
 
+### Requirement: 以 decision model 排序短清單
+
+已設定 decision model 時，系統 SHALL 以其評分重排 bm25 候選，再取 top-k 注入；bm25 順序 SHALL 作為 decision model 未設定或無法使用時的 fallback。端點、模型、token、允許的專案與時限 SHALL 由 `<config root>/decision-model.env` 或同名環境變數提供，token MUST NOT 出現在 repo、log、收據或 `hippo doctor` 輸出。
+
+#### Scenario: 可用時依模型排序
+- **WHEN** 設定完整、專案在允許清單內，且可推薦的候選多於 k
+- **THEN** 系統 SHALL 送出提問與最多 12 則候選，依評分結果決定注入的 top-k，並寫一筆 `status: applied` 收據
+
+#### Scenario: 未設定
+- **WHEN** 沒有任何 decision model 設定，或已設為 `off`
+- **THEN** 系統 MUST NOT 對外連線，短清單 SHALL 與 bm25 順序的結果相同
+
+#### Scenario: 無法使用時回退
+- **WHEN** 專案不在允許清單、逾時、連線失敗、回應不合法，或字詞清單讀不到
+- **THEN** 短清單 SHALL 與 bm25 順序的結果相同，prompt MUST NOT 受阻，並 SHALL 寫一筆含原因的 `status: fallback` 收據
+
+#### Scenario: 送出前掃描
+- **WHEN** 提問命中內建規則（憑證、私有 IP、email、絕對路徑）或私有字詞
+- **THEN** 系統 MUST NOT 送出任何內容；只有個別候選命中時，該候選 MUST NOT 送出且 SHALL 留在原名次
+
 ### Requirement: 搜尋查詢的 FTS 淨化套用
 
 `hippo search` CLI 入口與 `search()` 函式 SHALL 於查詢進入 SQLite FTS5 前套用 `to_fts_query()` 進行淨化，防止 `word:` 形式之 column-filter 形查詢觸發 SQLite `no such column` 或語法錯誤。
