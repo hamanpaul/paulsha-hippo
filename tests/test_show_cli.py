@@ -236,3 +236,61 @@ def test_show_passes_session_id_as_session_ref_to_check_boundary(tmp_path, monke
                     "--tool", "claude-code", "--session-id", "s-explicit"])
     assert rc == 0
     assert seen["session_ref"] == "s-explicit"
+
+
+def _related_store(tmp_path, *, active=1):
+    from paulsha_hippo.moc import search
+
+    target = tmp_path / "knowledge" / "proj" / "uart-lock--sl-bbbbbbbbbbbbbbbb.md"
+    note = _seed(tmp_path)
+    note.write_text(note.read_text().replace(
+        "distiller:\n", 'related:\n  - "[[uart-lock--sl-bbbbbbbbbbbbbbbb]]"\n  - "[[BC-19]]"\ndistiller:\n', 1))
+    target.write_text(_NOTE.replace("aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb").replace("Flash Layout", "UART lock").replace("publication_id: pub1\n", "")
+                      .replace("Layout 定義在 lds:35。", "## 規則\n\n持有 UART 時不可再開 tty。"), encoding="utf-8")
+    search.build_index(tmp_path, {})
+    import sqlite3
+    with sqlite3.connect(tmp_path / "runtime" / "indexes" / "retrieval.db") as conn:
+        conn.execute("UPDATE slice_meta SET active=? WHERE slice_id='sl-bbbbbbbbbbbbbbbb'", (active,))
+    return note
+
+
+def test_agent_view_lists_related_notes_with_summary(tmp_path):
+    _related_store(tmp_path)
+    rc, out = _run(["show", "sl-aaaaaaaaaaaaaaaa", "--memory-root", str(tmp_path), "--agent"])
+    assert rc == 0
+    assert "- [UART lock] — 持有 UART 時不可再開 tty。 — sl-bbbbbbbbbbbbbbbb\n" in out
+    assert "BC-19" not in out
+    assert "相關筆記" not in _run(["show", "sl-aaaaaaaaaaaaaaaa", "--memory-root", str(tmp_path)])[1]
+
+
+def test_agent_view_omits_retired_related_notes(tmp_path):
+    _related_store(tmp_path, active=0)
+    rc, out = _run(["show", "sl-aaaaaaaaaaaaaaaa", "--memory-root", str(tmp_path), "--agent"])
+    assert rc == 0 and "相關筆記" not in out
+
+
+def test_related_notes_are_read_from_the_current_root(tmp_path):
+    import shutil
+
+    old = tmp_path / "old"
+    _related_store(old)
+    new = tmp_path / "new"
+    shutil.copytree(old, new)  # 索引仍記著 old 的絕對路徑
+    stale = old / "knowledge" / "proj" / "uart-lock--sl-bbbbbbbbbbbbbbbb.md"
+    stale.write_text(stale.read_text().replace("持有 UART 時不可再開 tty。", "舊 root 的內容。"), encoding="utf-8")
+    out = _run(["show", "sl-aaaaaaaaaaaaaaaa", "--memory-root", str(new), "--agent"])[1]
+    assert "持有 UART 時不可再開 tty。" in out and "舊 root 的內容。" not in out
+
+
+def test_related_wikilink_alias_is_supported(tmp_path):
+    note = _related_store(tmp_path)
+    note.write_text(note.read_text().replace("sl-bbbbbbbbbbbbbbbb]]", "sl-bbbbbbbbbbbbbbbb|UART 鎖]]"), encoding="utf-8")
+    assert "- [UART lock]" in _run(["show", "sl-aaaaaaaaaaaaaaaa", "--memory-root", str(tmp_path), "--agent"])[1]
+
+
+def test_related_note_ignores_a_same_named_file_in_cwd(tmp_path, monkeypatch):
+    _related_store(tmp_path / "root")
+    monkeypatch.chdir(tmp_path)
+    Path("sl-bbbbbbbbbbbbbbbb").write_text("外部檔案的內容。", encoding="utf-8")
+    out = _run(["show", "sl-aaaaaaaaaaaaaaaa", "--memory-root", str(tmp_path / "root"), "--agent"])[1]
+    assert "持有 UART 時不可再開 tty。" in out and "外部檔案的內容" not in out

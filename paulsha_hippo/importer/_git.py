@@ -31,14 +31,42 @@ def git_toplevel(cwd: str | Path | None) -> Optional[str]:
         return None
 
 
+def worktree_owner(path: str | Path | None) -> Optional[str]:
+    """`<repo>-worktrees/<x>`（不論是否還在）所屬的 `<repo>`；不符慣例或 repo 不存在回 None。"""
+    owner, mark, _rest = str(path or "").partition("-worktrees/")
+    return owner if mark and os.path.exists(os.path.join(owner, ".git")) else None
+
+
+def _local_path(url: str | None, base: str) -> Optional[str]:
+    """origin 若是本機路徑（含相對於 repo 者）回傳絕對路徑；URL／scp 形回 None。
+
+    `a/b` 也可能是 GitHub 簡寫（見 `normalize_remote`），該目錄確實存在才視為本機。
+    """
+    path = (url or "").removeprefix("file://")
+    if not path or os.path.isabs(path):
+        return path or None
+    joined = os.path.normpath(os.path.join(base, path))
+    return joined if path.startswith(("./", "../")) or os.path.isdir(joined) else None
+
+
 def git_remote(toplevel: str | Path | None) -> Optional[str]:
-    """Return origin remote URL for the given repository top-level, or None."""
-    if not toplevel:
-        return None
-    try:
-        return _run_git(["remote", "get-url", "origin"], cwd=toplevel)
-    except Exception:
-        return None
+    """Return origin remote URL for the given repository top-level, or None.
+
+    從本機 clone／worktree 再 clone 出來的 repo，origin 是本機路徑而非專案身分；
+    沿路徑續查到真正的 remote，查不到才回原值。
+    """
+    first = None
+    seen: set[str] = set()
+    current = str(toplevel) if toplevel else None
+    while current and current not in seen:
+        seen.add(current)
+        url = _run_git(["remote", "get-url", "origin"], cwd=current)
+        first = first or url
+        local = _local_path(url, current)
+        if url and not local:
+            return url
+        current = local if local and os.path.isdir(local) else worktree_owner(local)
+    return first
 
 
 def sibling_repo_count(toplevel: str | Path | None) -> int:

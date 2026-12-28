@@ -8,7 +8,7 @@ import os
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Iterator, Mapping, Sequence
 
 from ..ledger import processing, relations
 
@@ -116,7 +116,7 @@ class PublicationTransaction:
         )
 
     def materialize(self) -> None:
-        events = _events(self.memory_root)
+        events = _events(self.memory_root, self.publication_id)
         prepare = next((event for event in reversed(events) if event.get("publication_id") == self.publication_id and event.get("event") == "publish_prepare"), None)
         if prepare is None:
             raise PublicationError("publication has no prepare record")
@@ -138,7 +138,7 @@ class PublicationTransaction:
         _append(self.memory_root, {"event": "publish_materialized", "publication_id": self.publication_id, "now": self.now})
 
     def commit(self) -> None:
-        events = _events(self.memory_root)
+        events = _events(self.memory_root, self.publication_id)
         if any(event.get("event") == "publish_commit" and event.get("publication_id") == self.publication_id for event in events):
             shutil.rmtree(self.stage_root, ignore_errors=True)
             return
@@ -190,26 +190,30 @@ class PublicationTransaction:
                 shutil.rmtree(self.stage_root, ignore_errors=True)
 
     def materialize_if_needed(self, events: Sequence[Mapping[str, Any]] | None = None) -> None:
-        events = list(events or _events(self.memory_root))
+        events = list(events or _events(self.memory_root, self.publication_id))
         if not any(event.get("event") == "publish_materialized" and event.get("publication_id") == self.publication_id for event in events):
             self.materialize()
 
 
-def _events(root: Path) -> list[dict[str, Any]]:
+def _iter_events(root: Path) -> Iterator[dict[str, Any]]:
     path = _journal_path(root)
     if not path.exists():
-        return []
-    result: list[dict[str, Any]] = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        try:
-            value = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(value, dict):
-            result.append(value)
-    return result
+        return
+    with path.open(encoding="utf-8") as handle:
+        for line in handle:
+            if not line.strip():
+                continue
+            try:
+                value = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(value, dict):
+                yield value
+
+
+def _events(root: Path, publication_id: str) -> list[dict[str, Any]]:
+    """單一 publication 的事件（journal 含每次發布的完整清單，不整份載入）。"""
+    return [event for event in _iter_events(root) if event.get("publication_id") == publication_id]
 
 
 def committed_publication_ids(memory_root: str | Path) -> set[str]:
@@ -221,7 +225,7 @@ def committed_publication_ids(memory_root: str | Path) -> set[str]:
     """
     return {
         str(event["publication_id"])
-        for event in _events(Path(memory_root))
+        for event in _iter_events(Path(memory_root))
         if event.get("event") == "publish_commit"
         and isinstance(event.get("publication_id"), str)
     }
@@ -242,14 +246,21 @@ def _processing_owned_promoted(root: Path, session_key: str, publication_id: str
 def recover_incomplete(memory_root: str | Path) -> dict[str, Any]:
     """Finish safe prepared publications or roll back only matching artifacts."""
     root = Path(memory_root)
-    events = _events(root)
+    # 已提交且 processing ledger 記過 promoted 的 publication 無事可做；先濾掉，
+    # 只為其餘少數載入完整 prepare 記錄。以「該 publication 是否記過 promoted」判斷，
+    # 不看 session 目前狀態：session 之後被 park／重蒸是正常的後續轉移，補寫帶舊時間戳的
+    # promoted 不會勝出，只會讓 ledger 每輪多出同一批無效事件。
+    promoted = {
+        event.get("publication_id")
+        for event in processing.iter_events(root)
+        if event.get("state") == "promoted"
+    }
+    settled = committed_publication_ids(root) & promoted
     by_id: dict[str, dict[str, Any]] = {}
-    for event in events:
+    for event in _iter_events(root):
         publication_id = event.get("publication_id")
-        if not isinstance(publication_id, str):
-            continue
-        by_id.setdefault(publication_id, {})
-        by_id[publication_id][str(event.get("event"))] = event
+        if isinstance(publication_id, str) and publication_id not in settled:
+            by_id.setdefault(publication_id, {})[str(event.get("event"))] = event
     recovered: list[str] = []
     rolled_back: list[str] = []
     repaired: list[str] = []

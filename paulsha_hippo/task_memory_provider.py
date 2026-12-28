@@ -57,12 +57,6 @@ class TaskMemoryProviderError(Exception):
         super().__init__(self.code)
 
 
-class _RequestError(Exception):
-    def __init__(self, code: str) -> None:
-        self.code = code
-        super().__init__(code)
-
-
 class _DeadlineExpired(TimeoutError):
     pass
 

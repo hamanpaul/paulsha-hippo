@@ -200,7 +200,7 @@ SH
 
 - `hippo recovery plan|apply|resume|rollback`：plan 以 `archive/queue/*.json` 為來源並把每份 source 的 hash 釘進 manifest；apply／resume／rollback 驗 pin 時缺任何一份即 `source pin drift`，`--source-manifest` 重新規劃時缺檔即 `source authority file is missing`。
 - `python -m paulsha_hippo.importer.backfill`：從 `archive/queue` 重新 extract inbox 內容。
-- `hippo knowledge backfill-provenance` 與 janitor 的 `check_provenance_path`：透過 knowledge 的 `provenance.path` 讀／驗 queue payload。
+- janitor 的 `check_provenance_path`：透過 knowledge 的 `provenance.path` 讀／驗 queue payload。
 
 `hippo archive gc` 以 hippo 既有的處理紀錄為準，回收「對應 session 已落成 knowledge」的衍生副本：
 

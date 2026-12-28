@@ -34,4 +34,4 @@ work_item: issue-117-project-buckets
 
 - [x] `docs/project-registry-contract.md`、README、changelog 碎片與 `CHANGELOG.md [Unreleased]` 同步。
 - [ ] 部署後：真實 registry 執行 `backfill-remotes --apply`，以實際 ledger 驗證 worktree session 的 offered 來自主線 bucket（部署步驟，非本 PR 範圍）。
-- [ ] P2：依 impact report 決定是否以 `hippo knowledge rekey` 合併既有 bucket（需另行授權）。
+- [x] P2 取消：`rekey` 與 `bucket-report` 已退役，既有 bucket 維持原樣。

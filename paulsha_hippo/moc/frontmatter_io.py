@@ -7,6 +7,13 @@ from pathlib import Path
 from typing import Any, Iterable
 
 
+def load_yaml(block: str) -> Any:
+    """safe_load；有 libyaml 時用 C 版（結果相同，約快 7 倍）。"""
+    import yaml
+
+    return yaml.load(block, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))  # noqa: S506
+
+
 def read(text: str) -> tuple[dict[str, Any], str]:
     """Return (frontmatter_dict, body). Body is everything after the closing ---."""
     lines = text.splitlines(keepends=True)
@@ -26,7 +33,7 @@ def read(text: str) -> tuple[dict[str, Any], str]:
     except ModuleNotFoundError:
         return {}, body
     try:
-        data = yaml.safe_load(block) or {}
+        data = load_yaml(block) or {}
     except yaml.YAMLError:
         # Malformed frontmatter is a data condition, not a crash: a single poison-pill
         # slice must not abort the whole MOC rebuild. Treat as no metadata (#139).

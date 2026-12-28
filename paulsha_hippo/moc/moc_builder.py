@@ -6,7 +6,7 @@ from pathlib import Path
 
 from ..atomizer.config import project_directory_key
 from ..ledger import retrieval_set
-from . import frontmatter_io as fio
+from . import fm_cache, frontmatter_io as fio
 
 
 # Placeholder titles that should be treated as "no title" so a meaningful fallback
@@ -41,9 +41,9 @@ def _active_slices(memory_root: Path) -> list[tuple[str, str, str, str, str, str
     if not knowledge.exists():
         return rows
     candidates: list[tuple[str, str, str, str, str, str, str]] = []
-    for path in sorted(knowledge.rglob("*.md")):
+    for path in fm_cache.note_paths(knowledge):
         try:
-            fm, _ = fio.read(path.read_text(encoding="utf-8"))
+            fm = fm_cache.get(path) or fio.read(path.read_text(encoding="utf-8"))[0]
         except (OSError, UnicodeDecodeError):
             # Unreadable/non-UTF-8 slice: skip, never let one poison-pill abort the MOC build.
             continue
@@ -100,7 +100,9 @@ def _write_moc(path: Path, kind: str, now: str, header: str, lines: list[str], p
         fm.append(f"project: {project}")
     fm.append("---")
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join(fm) + f"\n# {header}\n\n" + "\n".join(lines) + "\n", encoding="utf-8")
+    with path.open("w", encoding="utf-8") as out:
+        out.write("\n".join(fm) + f"\n# {header}\n\n")
+        out.writelines(f"{line}\n" for line in lines or [""])
 
 
 def build_mocs(memory_root: Path, now: str) -> None:

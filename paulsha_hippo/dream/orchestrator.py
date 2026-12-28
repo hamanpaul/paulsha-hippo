@@ -70,8 +70,11 @@ def _run_pass(
 
     passes[name] = summary
 
-    clean = not warnings and not summary.get("skipped")
-    return bool(clean)
+    # 已處理過的 inbox 文件每輪都會再被略過一次（#142 要求留下警告與計數），這是
+    # 正常冪等，不是本輪異常；扣掉後仍有其他警告或跳過才算不乾淨。
+    already = summary.get("skipped_already_processed") or 0
+    skipped = summary.get("skipped")  # dry-run 時是說明字串，不是計數
+    return len(warnings or []) <= already and (not skipped or skipped == already)
 
 
 def run_dream(

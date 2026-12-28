@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Any
 
 from ..ledger import relations
-from . import frontmatter_io as fio
+from . import fm_cache, frontmatter_io as fio
 from .naming import NAME_MAX_BYTES
 
 HUB_DIRNAME = "entities"
@@ -67,11 +67,11 @@ def _slice_meta(memory_root: Path) -> tuple[dict[str, dict[str, str]], list[str]
     if not knowledge.exists():
         return mapping, warnings
     hub_root = knowledge / HUB_DIRNAME
-    for path in sorted(knowledge.rglob("*.md")):
+    for path in fm_cache.note_paths(knowledge):
         if hub_root in path.parents:
             continue
         try:
-            fm, _ = fio.read(path.read_text(encoding="utf-8"))
+            fm = fm_cache.get(path) or fio.read(path.read_text(encoding="utf-8"))[0]
         except (OSError, UnicodeDecodeError) as exc:
             warnings.append(f"{path.name}: entity-hub skipped ({exc})")
             continue
@@ -88,8 +88,8 @@ def _slice_meta(memory_root: Path) -> tuple[dict[str, dict[str, str]], list[str]
 
 def _entity_mentions(memory_root: Path) -> dict[str, list[str]]:
     """entity 名 -> 提及它的 slice_id 序列（ledger 順序、去重）。"""
-    mentions: dict[str, list[str]] = {}
-    for edge in relations.read_edges(memory_root):
+    mentions: dict[str, dict[str, None]] = {}
+    for edge in relations.iter_edges(memory_root):
         if edge.get("type") != "mentions":
             continue
         frm = str(edge.get("from", ""))
@@ -98,12 +98,9 @@ def _entity_mentions(memory_root: Path) -> dict[str, list[str]]:
             continue
         name = to[len("entity:"):].strip()
         sid = frm[len("slice:"):]
-        if not name or not sid:
-            continue
-        bucket = mentions.setdefault(name, [])
-        if sid not in bucket:
-            bucket.append(sid)
-    return mentions
+        if name and sid:
+            mentions.setdefault(name, {})[sid] = None
+    return {name: list(sids) for name, sids in mentions.items()}
 
 
 def _load_hubs(hub_root: Path) -> tuple[dict[str, dict[str, Any]], list[str]]:
@@ -112,9 +109,9 @@ def _load_hubs(hub_root: Path) -> tuple[dict[str, dict[str, Any]], list[str]]:
     warnings: list[str] = []
     if not hub_root.exists():
         return hubs, warnings
-    for path in sorted(hub_root.rglob("*.md")):
+    for path in fm_cache.note_paths(hub_root):
         try:
-            fm, _ = fio.read(path.read_text(encoding="utf-8"))
+            fm = fm_cache.get(path) or fio.read(path.read_text(encoding="utf-8"))[0]
         except (OSError, UnicodeDecodeError) as exc:
             warnings.append(f"{path.name}: entity-hub unreadable ({exc})")
             continue

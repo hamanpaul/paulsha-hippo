@@ -126,11 +126,6 @@ def extract_assistant_messages(payload: dict[str, Any]) -> list[str]:
     return []
 
 
-def extract_assistant_summary(payload: dict[str, Any]) -> str:
-    messages = extract_assistant_messages(payload)
-    return messages[-1] if messages else ""
-
-
 def build_session(
     *,
     payload: dict[str, Any],
@@ -230,4 +225,3 @@ def read_claude_transcript(path: str | Path) -> dict[str, Any]:
         "assistant_summary": assistant_messages[-1] if assistant_messages else "",
         "touched_files": _dedupe(touched),
     }
-

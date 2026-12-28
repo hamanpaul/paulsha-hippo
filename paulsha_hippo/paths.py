@@ -89,10 +89,6 @@ def memory_root() -> Path:
     return agents_path("memory")
 
 
-def memory_path(*parts: PathPart) -> Path:
-    return memory_root().joinpath(*parts)
-
-
 def notes_root() -> Path:
     return _dual_env("HIPPO_NOTES_ROOT", "PSC_NOTES_ROOT") or home_root() / "notes"
 

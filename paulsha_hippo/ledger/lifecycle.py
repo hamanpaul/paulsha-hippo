@@ -86,6 +86,16 @@ def _read_events_from_locked_file(f: TextIO) -> List[LifecycleEvent]:
     return _parse_events(f)
 
 
+# 本程序最後一次寫入後的檔案指紋與鏈尾。指紋相符代表沒有別人動過檔案，
+# 逐筆 append 就不必每次重新解析整份 ledger；不符（含第一次）一律完整重讀驗證。
+_tail: tuple[tuple[int, int, int, int, int], int, str] | None = None
+
+
+def _stamp(f: TextIO) -> tuple[int, int, int, int, int]:
+    st = os.fstat(f.fileno())
+    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+
 def append_event(
     path: Path,
     record_id: str,
@@ -120,6 +130,7 @@ def append_event(
     Returns:
         The appended LifecycleEvent dict
     """
+    global _tail
     if event_type not in VALID_EVENT_TYPES:
         raise ValueError(f"Invalid event_type: {event_type}")
 
@@ -130,9 +141,13 @@ def append_event(
     with open(path, "a+", encoding="utf-8") as f:
         fcntl.flock(f.fileno(), fcntl.LOCK_EX)
         try:
-            events = _read_events_from_locked_file(f)
-            prev_hash = events[-1]["event_hash"] if events else None
-            seq = events[-1]["seq"] + 1 if events else 1
+            if _tail is not None and _tail[0] == _stamp(f):
+                seq, prev_hash = _tail[1] + 1, _tail[2]
+            else:
+                events = _read_events_from_locked_file(f)
+                prev_hash = events[-1]["event_hash"] if events else None
+                seq = events[-1]["seq"] + 1 if events else 1
+                del events
 
             now = ts if ts else datetime.now(timezone.utc).isoformat()
             event: LifecycleEvent = {
@@ -160,6 +175,7 @@ def append_event(
             # reuse the same seq/prev_hash, breaking the hash chain.
             f.flush()
             os.fsync(f.fileno())
+            _tail = (_stamp(f), seq, event["event_hash"])
         finally:
             fcntl.flock(f.fileno(), fcntl.LOCK_UN)
     

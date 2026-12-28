@@ -16,13 +16,6 @@ EVENT_STATUS_MAP = {
 }
 
 
-@dataclass(frozen=True)
-class PhaseState:
-    current_phase: str | None
-    phase_status: dict[str, str]
-    blocked_phase: str | None
-
-
 def append_event(
     *,
     path: Path | str,
@@ -82,39 +75,3 @@ def read_events(
                 continue
             records.append(event)
     return records
-
-
-def rebuild_phase_state(
-    path: Path | str,
-    *,
-    slice_id: str | None = None,
-    project: str | None = None,
-) -> PhaseState:
-    phase_status: dict[str, str] = {}
-    current_phase: str | None = None
-    blocked_phase: str | None = None
-
-    for event in read_events(path, slice_id=slice_id, project=project):
-        kind = str(event["kind"])
-        phase = str(event["phase"])
-        status = EVENT_STATUS_MAP.get(kind)
-        if status is None:
-            continue
-        phase_status[phase] = status
-
-        if kind == "phase.gate_failed":
-            blocked_phase = phase
-            current_phase = f"blocked:{phase}"
-            continue
-
-        if kind == "phase.gate_passed" and blocked_phase == phase:
-            blocked_phase = None
-
-        if blocked_phase is None:
-            current_phase = phase
-
-    return PhaseState(
-        current_phase=current_phase,
-        phase_status=phase_status,
-        blocked_phase=blocked_phase,
-    )

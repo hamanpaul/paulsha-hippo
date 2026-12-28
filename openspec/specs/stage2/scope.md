@@ -45,7 +45,7 @@ Stage 2 的 canonical path 固定為 `inbox -> work-centric -> knowledge`，不�
 - replay bundle 只讀取 distilled artifact 與 ledger 事件，不直接掃描 raw prompt。
 - importer / classifier / replay 必須可獨立驗證，作為 sync-back 前的 Stage 2 gate。
 
-## 5. sync-back gate
+## 5. sync-back 前提（人工核對；自動檢查指令已退役）
 
 `paulsha-memory` 最終落點為 `custom-skills/paulsha-memory`，但回寫前必須同時滿足：
 

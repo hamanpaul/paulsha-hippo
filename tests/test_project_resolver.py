@@ -169,6 +169,40 @@ class ProjectResolverTest(unittest.TestCase):
 
         self.assertEqual(project, "obs-auto-moc")
 
+    def test_projects_config_accepts_any_valid_yaml_and_ignores_broken_file(self):
+        flow = load_projects_config(self.write_projects_config(
+            """
+            version: 1
+            projects:
+              app:   # 行尾註解
+                roots: [/srv/app, "/srv/a, b"]
+                aliases:
+                  - a1
+            """
+        ))
+        self.assertEqual(flow.projects, (ProjectConfig(slug="app", roots=("/srv/app", "/srv/a, b"), aliases=("a1",)),))
+        self.assertEqual(flow.aliases, {"a1": "app"})
+        literal = load_projects_config(self.write_projects_config(
+            """
+            projects:
+              on:
+                roots:
+                  - 001
+                aliases: [no, 1.0, null, 2026-12-23]
+              x:
+                slug: 007
+            """
+        ))
+        self.assertEqual(
+            literal.projects,
+            (
+                ProjectConfig(slug="on", roots=("001",), aliases=("no", "1.0", "null", "2026-12-23")),
+                ProjectConfig(slug="007"),
+            ),
+        )
+        for broken in ("projects: [unclosed\n", "- just\n- a list\n", "projects:\n"):
+            self.assertEqual(load_projects_config(self.write_projects_config(broken)), ProjectsConfig())
+
     def test_resolve_project_maps_fallback_git_remote_to_slug(self):
         # payload carries no remote_url; the git fallback discovers the repo's
         # remote and MUST map it through projects.yaml to a slug, not return raw.
@@ -573,6 +607,19 @@ class WorktreeConvergenceTests(unittest.TestCase):
         expected = resolve_project(cwd=str(main), projects=_EMPTY)
         self.assertEqual(expected, "widget")
         self.assert_converges((sibling, nested), _EMPTY, expected)
+
+    def test_standalone_clone_and_deleted_worktree_converge_to_owner(self):
+        # `<repo>-worktrees/` 下另外 clone 的 repo（origin 是本機路徑，或根本沒有 remote），
+        # 以及匯入時已刪除的 worktree，都屬於 `<repo>`，不得以路徑或目錄名另開 bucket。
+        main, sibling, _nested = _make_repo_with_worktrees(self.base, remote=self.REMOTE)
+        clone, bare = sibling.parent / "clone", sibling.parent / "no-remote"
+        _init_repo(clone, str(sibling))
+        _init_repo(bare)
+
+        self.assert_converges((clone, bare, sibling.parent / "deleted" / "src"), _EMPTY, "github.com/acme/widget")
+
+    def test_worktrees_folder_without_owner_repo_keeps_folder_name(self):
+        self.assertEqual(resolve_project(cwd=str(self.base / "x-worktrees" / "solo"), projects=_EMPTY), "solo")
 
     def test_registered_root_match_still_wins_over_remote_mapping(self):
         # root 登記（較具體的本機事實）優先於 remote 對應，與既有步驟 1/2 的優先序一致。

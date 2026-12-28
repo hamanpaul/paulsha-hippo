@@ -3,6 +3,8 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from paulsha_hippo.lib.session_readers import strip_injected_context
+
 from .config import AtomizerConfig
 
 
@@ -32,6 +34,8 @@ def split(body: str, config: AtomizerConfig) -> list[str]:
     Returns:
         List of fragment text strings
     """
+    # 已在 inbox 的舊 session 仍帶著注入的專案說明，在這裡補濾。
+    body = strip_injected_context(body or "")
     # Return empty list for empty/whitespace-only input
     if not body or not body.strip():
         return []

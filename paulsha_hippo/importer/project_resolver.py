@@ -209,6 +209,10 @@ def resolve_project(
                     return project.slug
             return remote
 
+        owner = _git.worktree_owner(identity_root)
+        if owner:
+            return resolve_project(cwd=owner, projects=loaded_projects)
+
         # 無 remote、未登記：暫存目錄下的 checkout 不具穩定身分，歸既有 unresolved 類別
         # `_unknown`（下游 wakeup／shortlist／registry discovery 皆已視為不注入、不落盤），
         # 不以目錄名產生假 project（#117：`checkout` bucket）。
@@ -225,6 +229,9 @@ def resolve_project(
             return name
 
     if cwd:
+        owner = _git.worktree_owner(cwd)  # worktree 已刪除，但所屬 repo 還在
+        if owner:
+            return resolve_project(cwd=owner, projects=loaded_projects)
         if is_ephemeral_path(cwd):
             return _ephemeral_unknown(cwd)
         return Path(cwd).name or UNKNOWN_PROJECT

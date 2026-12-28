@@ -170,22 +170,6 @@ def planned_additions(items: list[dict[str, Any]]) -> tuple[ProjectConfig, ...]:
     )
 
 
-def overlay_additions(projects: ProjectsConfig, additions: tuple[ProjectConfig, ...]) -> ProjectsConfig:
-    """把計畫中的補登 remotes 疊到 union config（in-memory，供 impact report 模擬補登後的解析）。"""
-    extra = {entry.slug: entry.remotes for entry in additions}
-    merged = tuple(
-        ProjectConfig(
-            slug=project.slug,
-            roots=project.roots,
-            remotes=project.remotes
-            + tuple(remote for remote in extra.get(project.slug, ()) if remote not in project.remotes),
-            aliases=project.aliases,
-        )
-        for project in projects.projects
-    )
-    return ProjectsConfig(projects=merged, aliases=dict(projects.aliases or {}), families=projects.families)
-
-
 def backup_path_for(registry_path: Path, now: datetime | None = None) -> Path:
     stamp = (now or datetime.now(timezone.utc)).strftime("%Y%m%dT%H%M%SZ")
     return registry_path.with_name(f"{registry_path.name}{BACKUP_SUFFIX}{stamp}")

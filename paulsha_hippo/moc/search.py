@@ -24,7 +24,7 @@ from ..ledger import usage as usage_ledger
 from ..noise import classify_noise, pool_exclude_reason
 from ..retrieval import to_fts_query
 from .. import cjk_terms
-from . import frontmatter_io as fio
+from . import fm_cache, frontmatter_io as fio
 
 INDEX_WRITE_BATCH_SIZE = 100
 LOGGER = logging.getLogger("paulsha_hippo.moc.search")
@@ -276,7 +276,7 @@ def _project_roots(memory_root: Path) -> dict[str, tuple[str, ...]]:
 def _index_write_lock(memory_root: Path) -> "Iterator[None]":
     """阻塞式 flock：序列化所有 build_index writer。
 
-    global dream lock（PR-A 契約 #3，dream run 入口）擋不住 rekey / retitle
+    global dream lock（PR-A 契約 #3，dream run 入口）擋不住 prune-noise 等
     在 dream 入口外直接呼叫 run_moc 的重建路徑；互斥必須落在所有 writer
     共用的最低層——本函式由 build_index 全程持有（掃描→temp DB（含
     coverage 表）→單次 atomic replace 為單一 critical section，索引與
@@ -414,7 +414,7 @@ def build_index(
     warning），單一毒 slice 不得中止整批、其餘健康 slices 照常發布。
 
     並發安全：全程持 ``index_lock_path()`` 阻塞式 flock 序列化所有 writer
-    （dream／rekey／retitle 任意呼叫路徑），temp DB 與 coverage 皆用
+    （dream 與其他任意呼叫路徑），temp DB 與 coverage 皆用
     per-invocation 唯一暫存路徑 + atomic replace——讀者（search()）永遠
     只看到完整舊版或完整新版索引。
     """
@@ -489,13 +489,8 @@ def _build_index_locked(
         def flush_batch(rows: list[tuple[str, str, str, str, str, str, str]]) -> None:
             if not rows:
                 return
-            active = set(
-                retrieval_set.active_records(
-                    memory_root,
-                    [row[0] for row in rows],
-                    events=events,
-                )
-            )
+            active = set(retrieval_set.active_records(
+                memory_root, [row[0] for row in rows], events=events))
             conn.executemany(
                 "INSERT INTO slices_fts VALUES (?,?,?,?,?)",
                 [(sid, project, title, tags, body)
@@ -540,7 +535,12 @@ def _build_index_locked(
             （否則 fate 分割總和會失衡、reconcile 誤報）。
             """
             try:
-                fm, body = fio.read(fpath.read_text(encoding="utf-8"))
+                text = fpath.read_text(encoding="utf-8")
+                fm = fm_cache.get(fpath)
+                if fm is None:
+                    fm, body = fio.read(text)
+                else:
+                    body = text[text.index("\n---\n", 3) + 5:]
             except (OSError, UnicodeDecodeError) as exc:
                 coverage["invalid_frontmatter"] += 1
                 warnings.append(f"index: unreadable {fpath.name} ({exc})")
@@ -602,7 +602,7 @@ def _build_index_locked(
         rows: list[tuple[str, str, str, str, str, str, str]] = []
         seen_slice_ids: set[str] = set()
         if knowledge.exists():
-            for fpath in sorted(knowledge.rglob("*.md")):
+            for fpath in fm_cache.note_paths(knowledge):
                 coverage["scanned"] += 1
                 try:
                     row = classify(fpath)

@@ -27,6 +27,8 @@ from paulsha_hippo.retrieval import (
     encode_copilot_envelope,
     first_informative_line as _first_informative_line,
     format_shortlist,
+    is_contentless_prompt,
+    is_machine_prompt,
     is_policy_rejected_meta,
     is_safe_locator,
     is_valid_slice_id,
@@ -168,8 +170,19 @@ def _norm_title_key(s: str) -> str:
     return re.sub(r"[\W_]+", "", s).lower()
 
 
+SUMMARY_MAX_CHARS = 160
+_LIST_MARK_RE = re.compile(r"^(?:[-*+>]|\d+[.)])\s+")
+
+
+def _clip(text: str) -> str:
+    return text if len(text) <= SUMMARY_MAX_CHARS else text[: SUMMARY_MAX_CHARS - 1].rstrip() + "…"
+
+
 def _summary(path: str, title: str = "") -> str:
-    """First informative body line for the shortlist."""
+    """推薦列的一句話說明：第一句有內容的內文；整則只有標題時才退回第一個標題。
+
+    「## 適用範圍」「## 事實」這類小標題說不出筆記在講什麼，agent 無從判斷要不要讀。
+    """
     try:
         text = Path(path).read_text(encoding="utf-8", errors="ignore")
     except Exception:
@@ -180,17 +193,28 @@ def _summary(path: str, title: str = "") -> str:
         end = next((i for i in range(1, len(lines)) if lines[i].strip() == "---"), 0)
         lines = lines[end + 1:]
     tkey = _norm_title_key(title)
+    heading = label = ""
+    fenced = False
     for ln in lines:
         s = ln.strip()
-        if not s:
+        if s.startswith(("```", "~~~")):
+            fenced = not fenced
             continue
-        s = s.lstrip("# ").strip()
-        if not s:
+        if fenced or not s or s.startswith(("|", "相關標題：")):
             continue
-        if tkey and _norm_title_key(s) == tkey:
+        is_heading = s.startswith("#")
+        s = (s.lstrip("#") if is_heading else _LIST_MARK_RE.sub("", s)).replace("**", "").strip()
+        key = _norm_title_key(s)
+        if not key or (tkey and key == tkey):
             continue
-        return s
-    return ""
+        if is_heading:
+            heading = heading or s
+            continue
+        if not label and s.endswith((":", "：")):
+            label = s  # 「規則：」這種引導句要接下一句才有意義
+            continue
+        return _clip(label + s)
+    return _clip(label or heading)
 
 
 def _redact(root: Path, tool: str, project: str, session_ref: str, text: str) -> str:
@@ -502,13 +526,18 @@ def _session_has_engaged(root: Path, tool: str, session_id: str) -> bool:
         handle.close()
 
 
-def _applied_hint(root: Path, tool: str, session_id: str) -> str:
-    """applied 顯式訊號回報指引（契約 8）：附完整可貼命令（session 歸因已填）。"""
+def applied_command(root: Path, tool: str, session_id: str) -> str:
+    """mark-applied 的完整可貼命令（session 歸因已填，尾端接 slice_id）。"""
     argv = hippo_invocation(root) + [
         "usage", "mark-applied", "--memory-root", str(root),
         "--session-id", session_id, "--tool", tool, "--slice-id",
     ]
-    cmd = " ".join(shlex.quote(arg) for arg in argv)
+    return " ".join(shlex.quote(arg) for arg in argv)
+
+
+def _applied_hint(root: Path, tool: str, session_id: str) -> str:
+    """applied 顯式訊號回報指引（契約 8）。"""
+    cmd = applied_command(root, tool, session_id)
     return (
         f"> 若上列某條記憶實際影響了你的做法，回報 applied（--slice-id 值＝"
         f"該筆記 frontmatter 的 slice_id）：`{cmd} <slice_id>`"
@@ -591,6 +620,8 @@ def build_shortlist_and_record(root: Path, tool: str, session_id: str,
             return ""
         if not prompt or prompt.lstrip().startswith("/"):
             return ""
+        if not bypass_early_stop and (is_machine_prompt(prompt) or is_contentless_prompt(prompt)):
+            return ""  # 只擋自動注入；顯式 recall 照常
         project = resolve_project(cwd=cwd, memory_root=str(root))
         if project in ("_unknown", ""):
             return ""

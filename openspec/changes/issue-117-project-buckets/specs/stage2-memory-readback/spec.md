@@ -2,7 +2,7 @@
 
 ### Requirement: Hybrid project resolution
 
-`resolve_project` SHALL 依下列優先序由 session 工作目錄決定 project slug：(1) cwd 或顯式 git toplevel 命中 configured project root（最長前綴）時回傳該 slug；(2) 顯式 payload remote 命中 configured `remotes` 時回傳該 slug；(3) 工作目錄位於 linked worktree 時，SHALL 先歸併為主 repo root（`git rev-parse --git-common-dir`）再比對 roots；(4) 位於有 `origin` remote 的 git repository 內時，remote 命中 configured `remotes` 則回傳該 slug，否則回傳正規化的 `owner/repo` 形；(5) 位於無 remote 的 git repository 內時，回傳**主 repo root** 的目錄名；(6) 不在 repository 內時回傳工作目錄名。
+`resolve_project` SHALL 依下列優先序由 session 工作目錄決定 project slug：(1) cwd 或顯式 git toplevel 命中 configured project root（最長前綴）時回傳該 slug；(2) 顯式 payload remote 命中 configured `remotes` 時回傳該 slug；(3) 工作目錄位於 linked worktree 時，SHALL 先歸併為主 repo root（`git rev-parse --git-common-dir`）再比對 roots；(4) 位於有 `origin` remote 的 git repository 內時，remote 命中 configured `remotes` 則回傳該 slug，否則回傳正規化的 `owner/repo` 形；(5) 位於無 remote 的 git repository 內時，回傳**主 repo root** 的目錄名；(6) 不在 repository 內時回傳工作目錄名。步驟 (4) 的 `origin` 為本機路徑時，SHALL 沿該路徑續查到非本機的 remote。步驟 (5)(6) 的路徑符合 `<repo>-worktrees/<x>` 且 `<repo>` 為現存 repository 時（含 `<x>` 已刪除），SHALL 改回傳 `<repo>` 的解析結果。
 
 #### Scenario: 暫存目錄的 fallback
 - **WHEN** 解析器考慮使用目錄名
@@ -36,6 +36,14 @@
 - **WHEN** 無 remote、未登記的 repo 以 linked worktree 作為工作目錄
 - **THEN** slug SHALL 等於主 repo root 的解析結果，MUST NOT 使用 worktree 目錄名
 
+#### Scenario: Clone of a local worktree converges to the real remote
+- **WHEN** 工作目錄是由本機 worktree clone 出來的 repo，`origin` 為本機路徑
+- **THEN** slug SHALL 等於來源 repo 的解析結果，MUST NOT 以本機路徑作為 project
+
+#### Scenario: Deleted worktree converges to the owner repo
+- **WHEN** 工作目錄 `<repo>-worktrees/<x>` 已刪除，而 `<repo>` 仍為 repository
+- **THEN** slug SHALL 等於 `<repo>` 的解析結果，MUST NOT 使用 `<x>`
+
 #### Scenario: Ephemeral checkout without remote is unresolved
 - **WHEN** 工作目錄位於暫存根之下（如 planning sandbox 的 `checkout` 複本），無 remote 且未命中任何登記 root
 - **THEN** project slug SHALL 為 `_unknown`
@@ -50,10 +58,6 @@ Importer discovery SHALL 在 slug 由「恰等於主 repo root 的 registered ro
 - **WHEN** 操作員執行 remote 回填命令
 - **THEN** Hippo SHALL 提供 `hippo registry backfill-remotes`：預設 dry-run 且不寫檔，`--apply` 才寫入 generated registry；是否備份與回復方式 SHALL 在 registry lock 內、依寫入當下重讀的檔案決定（原檔存在即備份實際被覆寫的版本），並輸出回復指令；寫入當下已是目標狀態時 SHALL 視為成功且不變更，只有 schema_version 拒寫才回報錯誤；重跑 SHALL 冪等且不產生重複 remotes；legacy `projects.yaml` MUST NOT 被改寫。
 
-#### Scenario: 預覽 bucket 合併與搬移
-- **WHEN** 操作員查詢各 bucket 的合併影響
-- **THEN** Hippo SHALL 提供唯讀的 `hippo knowledge bucket-report`，列出各 knowledge bucket 的合併去向與筆數、可執行的 rekey 指令與 `_unknown` 成因分類；判定 note 是否留在原處時 SHALL 同時比對 frontmatter `project` 與檔案實際所在的 bucket 目錄，frontmatter 已正確但目錄錯置者 SHALL 列為 relocation；MUST NOT 搬移或寫入任何檔案。
-
 #### Scenario: Registration backfills remotes for a roots-only project
 - **WHEN** registry 只登記某 project 的主 repo root，且 auto-write 開啟時該 repo 或其 sibling worktree 有 session 被 ingest
 - **THEN** registry SHALL 為該 slug 補上探測到的 origin remote，重跑不再變更
@@ -65,14 +69,6 @@ Importer discovery SHALL 在 slug 由「恰等於主 repo root 的 registered ro
 #### Scenario: Unsafe backfill candidates are reported, not written
 - **WHEN** 某 root 探測到的 remote 已由其他 slug 認領，或 root 不存在、不是 repo toplevel、沒有 remote
 - **THEN** backfill SHALL 以 conflict／root-missing／not-a-repo／not-repo-root／no-remote 回報，且不寫入 registry
-
-#### Scenario: Bucket report is read-only and classifies unknown causes
-- **WHEN** 執行 `hippo knowledge bucket-report`
-- **THEN** 報告 SHALL 列出 raw remote bucket 併入補登後 slug 的筆數與 rekey dry-run 指令、`_unknown` note 的成因分類與可回收比例，且 memory root 與 registry 的檔案內容 MUST 維持不變
-
-#### Scenario: Bucket report detects notes left in a stale bucket directory
-- **WHEN** 某 note 的 frontmatter `project` 已是目標 slug，但檔案仍位於其他 bucket 目錄
-- **THEN** 報告 SHALL 將其列為 relocation（非 stay），並標明 rekey 無法處理
 
 #### Scenario: Ephemeral fallback is logged
 - **WHEN** 暫存根規則把無 remote、未登記的 checkout 解析為 `_unknown`

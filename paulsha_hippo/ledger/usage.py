@@ -163,6 +163,12 @@ def _classify_missing_identity(diagnostics: dict[str, int], tool: object,
         diagnostics["missing_sl_id"] += 1
 
 
+def _is_index_page(path: object) -> bool:
+    """MOC 索引頁與 entity hub 本來就沒有 ``slice_id``，讀它們不是歸因缺陷。"""
+    page = Path(str(path or ""))
+    return page.name.endswith("-moc.md") or page.parts[-3:-1] == ("knowledge", "entities")
+
+
 def collect_usage_reads(
     memory_root: Path, now: datetime, window_days: int = USAGE_BOOST_WINDOW_DAYS,
 ) -> "tuple[dict[str, tuple[int, str]], dict[str, int], dict[str, int]]":
@@ -232,7 +238,10 @@ def collect_usage_reads(
         tool = event.get("tool")
         session_id = event.get("session_id")
         slice_id = event.get("sl_id")
-        if not valid_identity(tool, session_id, slice_id):
+        # 帳本 append-only：若算缺陷，讀過一次索引頁就讓 dream 永久 partial。
+        # 只豁免缺 slice_id；tool／session 與時間仍照常檢查。
+        index_page = not str(slice_id or "").strip() and _is_index_page(event.get("path"))
+        if not valid_identity(tool, session_id, "page" if index_page else slice_id):
             _classify_missing_identity(diagnostics, tool, session_id, slice_id)
             continue
         read_ts = parse_ts(event.get("ts"))
@@ -244,6 +253,9 @@ def collect_usage_reads(
             continue
         if read_ts < window_start:
             stats["window_older"] += 1
+            continue
+        if index_page:
+            stats["direct_read"] += 1
             continue
         key = (str(tool), str(session_id), str(slice_id))
         offer_ts = offered_index.get(key)

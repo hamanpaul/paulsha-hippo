@@ -248,7 +248,7 @@ def run_scan(
             if sha in (None, "", "_unknown"):
                 return None
             # spec stage2-memory-governance：`_unknown` 或 `backfill-approx` 來源的
-            # commit MUST NOT 觸發。backfill-provenance 寫進去的是
+            # commit MUST NOT 觸發。已退役的 backfill-provenance 寫進去的是
             # `git rev-list -1 --before=<ended_at> HEAD` 的近似值——它在 repo 裡找不到
             # 只代表近似失準（rebase／shallow clone／該 commit 已被 GC），不是「來源
             # 檔案消失」的證據。以近似值當 dangling 依據會把整批 backfill 過的 note

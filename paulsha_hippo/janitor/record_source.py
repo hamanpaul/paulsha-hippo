@@ -3,15 +3,19 @@ Knowledge record source reader.
 """
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Mapping
 
 from paulsha_hippo.atomizer.slice_frontmatter import PROVENANCE_KEYS
+from paulsha_hippo.moc import fm_cache
+
+from paulsha_hippo.moc.frontmatter_io import load_yaml
 
 try:
-    import yaml
+    import yaml  # noqa: F401
     HAS_YAML = True
 except ImportError:
     HAS_YAML = False
@@ -21,7 +25,7 @@ except ImportError:
 MAX_RECORD_FILE_BYTES = 10 * 1024 * 1024
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class KnowledgeRecord:
     """A knowledge layer record."""
     record_id: str
@@ -53,7 +57,7 @@ def _parse_frontmatter(text: str) -> Mapping[str, Any] | None:
     # Parse YAML if available, else JSON
     if HAS_YAML:
         try:
-            data = yaml.safe_load(block)
+            data = load_yaml(block)
             if isinstance(data, dict):
                 return data
         except Exception:
@@ -78,11 +82,16 @@ def _clean_string(value: Any) -> str | None:
     text = value.strip()
     if not text:
         return None
-    return text
+    return sys.intern(text)  # 專案、session、repo 等值大量重複，整庫常駐時共用同一份
 
 
-def _build_record(path: Path, data: Mapping[str, Any]) -> tuple[KnowledgeRecord | None, str | None]:
-    """Build KnowledgeRecord from frontmatter data."""
+def _build_record(
+    path: Path, data: Mapping[str, Any], shared: dict[tuple, Mapping[str, str]]
+) -> tuple[KnowledgeRecord | None, str | None]:
+    """Build KnowledgeRecord from frontmatter data.
+
+    ``shared``：同一 session 切出的筆記 provenance 完全相同，整庫常駐時共用同一份唯讀映射。
+    """
     # Skip non-knowledge layers silently
     if data.get("memory_layer") != "knowledge":
         return None, None
@@ -109,7 +118,7 @@ def _build_record(path: Path, data: Mapping[str, Any]) -> tuple[KnowledgeRecord 
     # Build source_key
     agent = _clean_string(data.get("source_agent")) or "_unknown"
     session = _clean_string(data.get("source_session")) or "_unknown"
-    source_key = f"{agent}:{session}"
+    source_key = sys.intern(f"{agent}:{session}")
     
     # Extract captured_at
     captured_at = _clean_string(data.get("captured_at")) or ""
@@ -129,14 +138,15 @@ def _build_record(path: Path, data: Mapping[str, Any]) -> tuple[KnowledgeRecord 
         })
     else:
         provenance = MappingProxyType({})
-    
+    provenance = shared.setdefault(tuple(provenance.items()), provenance)
+
     record = KnowledgeRecord(
         record_id=slice_id,
         supersedes=supersedes,
         source_key=source_key,
         captured_at=captured_at,
         provenance=provenance,
-        path=path,
+        path=Path(str(path)),  # 走訪用的 Path 已快取各段解析結果，不隨 record 常駐
         title=title,
         project=project,
     )
@@ -156,8 +166,9 @@ def iter_records(knowledge_root: Path) -> tuple[list[KnowledgeRecord], list[str]
     records: list[KnowledgeRecord] = []
     warnings: list[str] = []
     seen_record_ids: set[str] = set()
+    shared: dict[tuple, Mapping[str, str]] = {}
     
-    for md_path in sorted(knowledge_root.rglob("*.md")):
+    for md_path in fm_cache.note_paths(knowledge_root):
         if md_path.is_symlink():
             warnings.append(f"{md_path}: symlink not allowed; skipped")
             continue
@@ -169,18 +180,19 @@ def iter_records(knowledge_root: Path) -> tuple[list[KnowledgeRecord], list[str]
         if file_size > MAX_RECORD_FILE_BYTES:
             warnings.append(f"{md_path}: file too large ({file_size} bytes); skipped")
             continue
-        try:
-            text = md_path.read_text(encoding="utf-8")
-        except Exception:
-            warnings.append(f"{md_path}: could not read file")
-            continue
-        
-        data = _parse_frontmatter(text)
+        data = fm_cache.get(md_path)
+        if data is None:
+            try:
+                text = md_path.read_text(encoding="utf-8")
+            except Exception:
+                warnings.append(f"{md_path}: could not read file")
+                continue
+            data = _parse_frontmatter(text)
         if data is None:
             warnings.append(f"{md_path}: unparseable frontmatter; skipped")
             continue
         
-        record, warning = _build_record(md_path, data)
+        record, warning = _build_record(md_path, data, shared)
         if warning:
             warnings.append(warning)
         if record:

@@ -16,41 +16,43 @@ down is kept as historical record of that release's readiness process.
 
 ## 1.0.0 release candidate readiness
 
-**Current state (2026-09-27) — `v1.0.0` is tagged at the candidate commit; gate evidence is still pending.**
-The MAJOR bump from `0.1.2` was explicitly approved by the repo owner on
-2026-09-26. Every gate for this release starts `pending`:
-`reports/verify/release-readiness-matrix.json` still binds the 0.1.2 candidate
-and has not been rebound, so none of its `passed` entries count as 1.0.0
-evidence.
+**Current state (2026-12-24) — 1.0.0 SHIPPED. All 16 gates passed against
+candidate `896fed4e`; `v1.0.0` is tagged and released.** The MAJOR bump from
+`0.1.2` was approved by the repo owner on 2026-09-26.
 
 | | |
 |---|---|
-| candidate commit | `f75ffa1a` (merge commit of the 1.0.0 version-bump PR) |
-| tag | `v1.0.0` (annotated, dereferences to the candidate); cut at the candidate as in 0.1.2, gate evidence follows in post-tag evidence commits |
-| deployed build before this release | `0.1.1` (`35b3553`); `0.1.2` was released but never deployed on the reference host |
-| gates | 0/16 attested |
+| candidate commit | `896fed4ef8f4edee184e7540fdca5d61ba28d885` |
+| tag | `v1.0.0` (annotated, dereferences to the candidate) |
+| wheel sha256 | `1a4acbcdfaea5de1bd525f5083b1e144901be765ca13da7378fa3e8b702c3b6c` |
+| manifest sha256 | `3bdf846a43ebbc5d69e32818e802feaf20435599d61823870bf21aacc078fbb6` |
+| gates | 16/16 `passed` |
 
-Scope since `v0.1.2`: 97 commits, including the four fixes that motivated
-this release — the distiller chain (#157), project bucket convergence (#117),
-storage placement warnings and `hippo archive gc` (#151), and the push
-shortlist shadow baseline (#158).
+Per-gate evidence lives in `reports/verify/release-readiness-matrix.json`; the
+issue closeout in `reports/verify/release-1.0.0-closeout.md`. Both were
+committed after the tag, so the `v1.0.0` tree itself still carries the pending
+wording. What this release did not verify — copilot capture and any real grok
+session — is recorded in `docs/cross-cli-capability-matrix.md`.
 
-Why the tag comes first: `policy_check` R-07 requires `VERSION` to match the
-latest tag, so an untagged MAJOR candidate blocks every later pull request.
-On 2026-09-27 the repo owner chose the 0.1.2 precedent — tag the candidate
-commit, then record gate evidence afterwards — over keeping the tag until all
-gates pass.
+AR-11 for 1.0.0 was computed only from this host's dream ledger. The ledger does
+not contain the 0.1.2 soak build `4d2b1f2`, so that evidence was not reused.
 
-Remaining work after tagging:
+**History below, up to the 0.1.2 section.** On 2026-12-24, before this release,
+the repo owner withdrew the earlier `v1.0.0` (`f75ffa1a`) and `v1.0.1`
+(`3837db1d`) tags. Neither ever had a published GitHub release, and neither
+could pass AR-11: every scheduled dream cycle since 2026-08-04 reported
+`partial`. Their content ships as 1.0.0.
 
-1. Deploy the candidate on the reference host for testing, keeping a wheel of
-   the previously deployed build for rollback (done 2026-09-27).
-2. Run the release soak on the deployed build, counting only cycles that meet
-   the soak trust criteria.
-3. Rebind the matrix to the candidate with `bind_candidate()` and attest each
-   gate against it, recording the result in a post-tag evidence commit.
-4. Publish a GitHub release for `v1.0.0` only when all 16 gates pass; until
-   then the tag marks the candidate, not a verified release.
+Order of work, as planned while the gates were pending and then followed:
+
+1. Merge the fix for the permanent `partial` status and deploy that build.
+2. Soak it until one window holds three qualifying cycles.
+3. Rebind the matrix with `bind_candidate()` and attest every gate.
+4. Tag the exact tested commit `v1.0.0` and publish the GitHub release.
+
+While the tag did not exist, `VERSION` was ahead of the latest tag (`v0.1.2`),
+so pull requests needed the `release:1.0.0` label to satisfy `policy_check`
+R-07. That is no longer the case.
 
 ## 0.1.2 release candidate readiness
 
@@ -69,8 +71,10 @@ several statements further down (notably "`wheel_sha256` is `null`", the
 | manifest sha256 | `27da0183f0c14ff7570b8b7921daf643276c34567d95ed9a98352a56d5588728` |
 | gates | 16/16 `passed` |
 
-Per-gate evidence lives in `reports/verify/release-readiness-matrix.json`; the
-batch issue closeout (both batches) in `reports/verify/release-0.1.2-closeout.md`.
+Per-gate evidence for 0.1.2 is the version of
+`reports/verify/release-readiness-matrix.json` at commit `79e5420`; the file has
+since been rebound to 1.0.0. The batch issue closeout (both batches) is in
+`reports/verify/release-0.1.2-closeout.md`.
 
 *What "freeze" freezes (resolves #125, item 1).* The freeze target is the
 **code state**, not `main`'s HEAD pointer. `.project-policy.yml` puts

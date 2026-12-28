@@ -6,8 +6,8 @@
     capture 經 `importer.backfill.prepare_reextract`＋splitter 重建。
   - `archive/queue` 一律保留（raw-queue-retained）：它是 importer 的 frozen raw 來源，
     `recovery` plan／apply／resume／rollback（`_verify_pins` 缺任何 source 即
-    `source pin drift`；`--source-manifest` 缺檔即失敗）、`importer.backfill` 與
-    `knowledge backfill-provenance` 都直接讀它，且無法重建。
+    `source pin drift`；`--source-manifest` 缺檔即失敗）、`importer.backfill`
+    都直接讀它，且無法重建。
 
 權威來源是 hippo 既有的處理紀錄，不猜測：
   - `runtime/ledger/processing.jsonl`（fold 後最新狀態）決定 session 是否已落成；

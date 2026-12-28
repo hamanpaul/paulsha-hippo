@@ -89,13 +89,6 @@ require_text \
   "reactivation"
 
 require_text \
-  "validate sync-back gate" \
-  "$ROOT_DIR/custom-skills/paulsha-memory/README.md" \
-  "sync-back gate" \
-  "stage 測試" \
-  "Stage 3 frontmatter schema"
-
-require_text \
   "validate Stage 3 frontmatter field names named explicitly" \
   "$ROOT_DIR/openspec/specs/stage2/scope.md" \
   "slice_id" \
