@@ -62,9 +62,9 @@
       "timestamp": "2026-12-28T10:04:30Z"
     },
     "AR-11": {
-      "evidence": "部署 build bd004f9 與 candidate bec6704 內容零差異。三個連續的 timer 輪皆為 ok 且合格：2026-12-28T08:00:39Z（split 1、slices 80）、09:00:39Z（1、81）、10:00:39Z（1、2），中間沒有關窗，回歸標記零增長。窗口之前有兩輪 partial（05:18Z 手動、07:00Z timer），原因是同 3 個超長 session 無法在單輪內完成而被擱置，已列入議題 205 與發版說明的已知問題。",
-      "rerun": "soak-check.py bd004f9（由 append-only dream ledger 重算）",
-      "state": "passed",
+      "evidence": "尚未符合規格，不可視為通過。已取得三個連續的 timer 輪（2026-12-28T08:00:39Z、09:00:39Z、10:00:39Z；split 1／1／1、slices 80／81／2），狀態皆為 ok 且回歸標記零增長，但有兩項不符：(1) 部署的是 build bd004f9（wheel sha256 ca9a2b23…3ed83bb），不是 candidate bec6704 的 wheel；兩個 wheel 各 185 檔，只有 _build.json 的 commit 標記與 RECORD 不同，但規格要求以 candidate wheel 本身執行。(2) 前兩輪處理的是同一個持續增長的 session，不符合「每輪各有一個新的 session」。發布 GitHub Release 時誤判本項已通過。",
+      "rerun": "部署 candidate wheel 4c663672…9c822，重新累積三個 timer 輪，且每輪各有不同的新 session 與至少一則產出",
+      "state": "pending",
       "timestamp": "2026-12-28T10:04:30Z"
     },
     "AR-12": {
@@ -74,13 +74,13 @@
       "timestamp": "2026-12-28T10:04:30Z"
     },
     "AR-13": {
-      "evidence": "policy_check 無 failure；openspec validate --all --strict 18/18；git diff --check 無輸出。兩個過長的規格需求拆分為獨立條目，規範內容不變。",
+      "evidence": "candidate bec6704 上：policy_check 無 failure，git diff --check 無輸出；openspec validate --all 通過，但 --strict 有 2 個需求過長的警告（1.0.0 亦同）。這兩個警告在 tag 之後的發版證據 PR 才以拆分條目消除，屆時 --strict 為 18/18；v1.0.1 tag 本身不含此修正。",
       "rerun": "python3 -m policy_check --repo .；openspec validate --all --strict；git diff --check",
       "state": "passed",
       "timestamp": "2026-12-28T10:04:30Z"
     },
     "AR-14": {
-      "evidence": "v1.0.1 GitHub Release 於 2026-12-28T10:03:39Z 公開。(1) 公開前以草稿下載兩個 asset，與受測檔案逐位元相同；公開後由公開網址再下載一次，sha256 仍為 wheel 4c663672…9c822、manifest 57b679fc…4df66，沒有重建。(2) annotated tag v1.0.1 解參考為 bec6704441dac7312aa6dc1316ce7bc5616ed4b5，與 candidate_commit 及 manifest 一致。(3) 於 checkout 外的乾淨 venv 由公開網址安裝，回報 version=1.0.1、build_commit=bec6704、source_dirty=false。protect-version-tags 規則為 active。",
+      "evidence": "v1.0.1 GitHub Release 於 2026-12-28T10:03:39Z 公開。(1) 公開前以草稿下載兩個 asset，與受測檔案逐位元相同；公開後由公開網址再下載一次，sha256 仍為 wheel 4c663672…9c822、manifest 57b679fc…4df66，沒有重建。(2) annotated tag v1.0.1 解參考為 bec6704441dac7312aa6dc1316ce7bc5616ed4b5，與 candidate_commit 及 manifest 一致。(3) 於 checkout 外的乾淨 venv 由公開網址安裝，回報 version=1.0.1、build_commit=bec6704、source_dirty=false。protect-version-tags 規則為 active。 補充：公開時 AR-11 其實尚未符合規格，見該項。",
       "rerun": "由公開網址下載 asset 比對雜湊；git rev-list -n1 v1.0.1；於 checkout 外安裝",
       "state": "passed",
       "timestamp": "2026-12-28T10:04:30Z"
