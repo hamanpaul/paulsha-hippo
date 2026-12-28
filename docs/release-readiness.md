@@ -9,6 +9,26 @@ down is kept as historical record of that release's readiness process.
 
 ## 1.0.1 release candidate readiness
 
+**目前狀態（2026-12-28）：1.0.1 已發布，16 項驗收全數通過。**
+
+| | |
+|---|---|
+| candidate commit | `bec6704441dac7312aa6dc1316ce7bc5616ed4b5` |
+| tag | `v1.0.1`（annotated，解參考為 candidate） |
+| wheel sha256 | `4c66367242d3f5d3434197f10ca129995eba90f3c832ce9f61c79b3537d9c822` |
+| manifest sha256 | `57b679fcc502735b6716a2467578aca70f37a2015a3b64a88db6fd4324f4df66` |
+| gates | 16/16 `passed` |
+
+逐項證據在 `reports/verify/release-readiness-matrix.json`，議題結案表在
+`reports/verify/release-1.0.1-closeout.md`。兩者都在 tag 之後提交，`v1.0.1`
+的原始碼內仍是驗收前的敘述。本版未驗證的範圍（copilot 收集端、grok）見
+`docs/cross-cli-capability-matrix.md`。
+
+AR-11 的三個合格輪之前有兩輪 `partial`：同 3 個超長 session 無法在單輪時限內蒸餾完
+而被擱置。這是已知限制，由議題 205 追蹤，並已寫入發版說明。
+
+以下為驗收前的紀錄。
+
 2026-12-17 建立 1.0.1 候選版。以發版提交、wheel 和 manifest 的 SHA-256 對照實際安裝。
 本版的 16 項驗收從 pending 起算，既有矩陣綁定舊候選，不沿用先前結果。
 依既有流程在建置後另以 `readiness.bind_candidate()` 綁定新版，部署後核對正常排程的連續執行結果。

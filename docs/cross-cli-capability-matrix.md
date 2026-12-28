@@ -39,6 +39,13 @@
   I/O 錯誤只增加固定鍵的 bounded diagnostics，其他合法行仍會處理；
   scanner 只在 counter 大於零時輸出一則彙整 warning。ledger 全程唯讀。
 
+## 1.0.1 複查（2026-12-28，build `bec6704`）
+
+- **claude-code**：真實 session 走完推薦 → 讀取 → 採用；收集端以部署後的真實 session 走完收集 → 蒸餾 → 發布 → 索引 → 搜尋。
+- **codex**：收集端以一次部署後的真實唯讀 session 走完全鏈。自動推薦的送達沒有重新 probe，總評維持 `inconclusive`。
+- **copilot-cli**：本版未重新驗證。這台主機的匯入帳本中，最近一次有內容的收集為 2026-11-26；下節 1.0.0 所記的 2026-12-05 在帳本中查無對應紀錄。
+- **grok**：沒有新的驗證，收集與消費仍未證實。
+
 ## 1.0.0 複查（2026-12-24，build `896fed4`）
 
 - **claude-code**：以已安裝的 hooks 與真實 CLI 重跑推薦 → 讀取 → 採用，三段同一 session；收集端以部署後的真實 session 走完收集 → 蒸餾 → 發布 → 索引。
