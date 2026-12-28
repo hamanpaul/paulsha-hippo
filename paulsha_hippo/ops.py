@@ -523,6 +523,10 @@ def run_doctor(*, fix_backend: bool = False, live_probe: bool = False,
     else:
         print("- systemd --user 不可用（fallback：hippo dream supervise）")
 
+    from . import decision_model
+
+    print(decision_model.status_line())
+
     # backend preset 矩陣（spec §3.5.4）：service-effective 環境逐 preset probe。
     # 只報告、不影響 doctor exit code——configured backend 的 gate 檢查另見下方
     # _probe_backend_service_effective（PR-A/PR-C 既有）。取代舊版僅檢查單一

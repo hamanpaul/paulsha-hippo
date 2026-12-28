@@ -233,11 +233,21 @@ def egress_violations(payload: dict, deny_terms: Iterable[str]) -> list:
     return sorted(hits)
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """不跟隨轉址：urllib 會把 Authorization 一併帶到新位址。"""
+
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
 def _urllib_transport(url: str, headers: dict, payload: dict, timeout: float = 60.0) -> tuple:
     request = urllib.request.Request(url, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
                                      headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with _OPENER.open(request, timeout=timeout) as response:
             return response.status, json.loads(response.read() or b"{}"), {k.lower(): v for k, v in response.headers.items()}
     except urllib.error.HTTPError as exc:
         body = exc.read()
@@ -255,26 +265,27 @@ class JevClient:
 
     def __init__(self, *, transport: Callable | None = None, environ: dict | None = None,
                  clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
-                 max_attempts: int = 4, timeout: float | None = None) -> None:
+                 max_attempts: int = 4, timeout: float | None = None, model: str = JEV_MODEL,
+                 endpoint: str = JEV_ENDPOINT, token: str | None = None) -> None:
         self._transport = transport or _urllib_transport
         self._environ = os.environ if environ is None else environ
         self._clock, self._sleep, self._max = clock, sleep, max(1, max_attempts)
         self._timeout = timeout
-        self.model = JEV_MODEL
+        self.model, self._endpoint, self._token = model, endpoint, token
 
     def judge(self, request: dict) -> tuple:
-        key = self._environ.get("TYPESAFE_API_KEY", "")
+        key = self._token or self._environ.get("TYPESAFE_API_KEY", "")
         if not key:
             raise BenchError("config", "缺 TYPESAFE_API_KEY（只從 environment 讀取）")
         headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
-        payload = {"model": JEV_MODEL, **request}
+        payload = {"model": self.model, **request}
         started, attempt = self._clock(), 0
         while True:
             attempt += 1
             if self._timeout is None:
-                status, body, reply_headers = self._transport(JEV_ENDPOINT, headers, payload)
+                status, body, reply_headers = self._transport(self._endpoint, headers, payload)
             else:
-                status, body, reply_headers = self._transport(JEV_ENDPOINT, headers, payload, timeout=self._timeout)
+                status, body, reply_headers = self._transport(self._endpoint, headers, payload, timeout=self._timeout)
             if status == 200:
                 break
             if status not in _RETRYABLE or attempt >= self._max:
@@ -783,6 +794,15 @@ def slot_order(task: dict, noul: dict) -> list:
     return [position[r] for r in sorted(position)]
 
 
+def read_noul(body: dict) -> tuple[float, int]:
+    """取出 Noul 分數（0～1）與 input tokens；格式不合法就拋 BenchError。"""
+    value = (body.get("answers") or {}).get("relevant", {}).get("noul")
+    if not isinstance(value, (int, float)) or isinstance(value, bool) or not 0 <= value <= 1:
+        raise BenchError("invalid_output", f"noul 不合法：{str(body.get('answers'))[:120]}")
+    tokens = (body.get("usage") or {}).get("input_tokens")
+    return float(value), tokens if isinstance(tokens, int) and not isinstance(tokens, bool) else 0
+
+
 def rerank_r75(task: dict, jev: JevClient, deny_terms: Iterable[str] = (), *,
                concurrency: int = NOUL_CONCURRENCY) -> tuple:
     """回傳 (top-3, details, wall_ms, cost)。任何回退條件成立就整題回 A（BM25 top-3）。"""
@@ -807,11 +827,7 @@ def rerank_r75(task: dict, jev: JevClient, deny_terms: Iterable[str] = (), *,
     def one(item):
         key, request = item
         body, _wall, _attempts = jev.judge(request)
-        value = (body.get("answers") or {}).get("relevant", {}).get("noul")
-        if not isinstance(value, (int, float)) or isinstance(value, bool) or not 0 <= value <= 1:
-            raise BenchError("invalid_output", f"noul 不合法：{str(body.get('answers'))[:120]}")
-        tokens = (body.get("usage") or {}).get("input_tokens")
-        return key, float(value), tokens if isinstance(tokens, int) and not isinstance(tokens, bool) else 0
+        return (key, *read_noul(body))
 
     try:
         with ThreadPoolExecutor(max_workers=max(1, concurrency)) as pool:

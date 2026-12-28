@@ -262,3 +262,23 @@ def test_default_production_keeps_excluded_slot_and_never_sends_its_content(tmp_
     assert [c["note_id"] for c in payload["candidates"]][:2] == ["note-9", "note-2"]
     assert "Note 2" not in transport.calls and len(transport.calls) == 11
     assert SECRET_BODY not in json.dumps(receipt)
+
+
+def test_env_file_model_is_used_and_recorded(tmp_path):
+    from paulsha_hippo import paths
+
+    env_file = paths.hippo_config_root() / "decision-model.env"
+    env_file.write_text("HIPPO_DECISION_MODEL_URL=https://decision.example.test/v1\nHIPPO_DECISION_MODEL=model-x\n"
+                        "HIPPO_DECISION_MODEL_TOKEN=tok-synthetic\n", encoding="utf-8")
+    env_file.chmod(0o600)
+    seen = []
+
+    def transport(url, headers, payload, timeout=None):
+        seen.append((url, headers["Authorization"], payload["model"]))
+        return 200, {"answers": {"relevant": {"noul": 0.5}}, "usage": {"input_tokens": 1}}, {}
+
+    env = _env(tmp_path, HIPPO_TASK_MEMORY_RERANK="shadow")
+    env.pop("TYPESAFE_API_KEY", None)
+    _provider(tmp_path, Search(_notes(tmp_path)), env, transport).provide(_request())
+    assert set(seen) == {("https://decision.example.test/v1", "Bearer tok-synthetic", "model-x")}
+    assert _receipts(tmp_path)[-1]["jev_model"] == "model-x"

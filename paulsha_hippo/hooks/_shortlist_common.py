@@ -590,6 +590,37 @@ def _record_push_shadow(root: Path, tool: str, session_id: str, project: str, qu
             pass
 
 
+def _decision_ranked(root: Path, tool: str, session_id: str, project: str, prompt: str, hits: list[dict],
+                     *, bypass_early_stop: bool) -> list[dict] | None:
+    """以 decision model 重排候選；沒設定、用不了或失敗時回 None，呼叫端沿用原本的 hits。永不 raise。"""
+    try:
+        from paulsha_hippo import decision_model
+
+        settings, _reason = decision_model.load()
+        if settings is None:
+            return None
+        pairs, events = _scan_offered_ledger(root, tool, session_id)
+        if (not bypass_early_stop and events >= OFFER_STOP_AFTER_EVENTS
+                and not _session_has_engaged(root, tool, session_id)):
+            return None  # 稍後就會早停，不必送出
+        seen = {sid for sid, _path in pairs}
+        # 與 fallback 共用同一批候選：模型只改順序，不增加推薦的範圍。
+        eligible, _collapsed = claim_candidates(root, hits, load_flags(), seen)
+        if len(eligible) <= SHORTLIST_K:
+            return None  # 全部都會推薦，排序沒有意義
+        order = decision_model.rank(root, tool=tool, session_id=session_id, project=project, prompt=prompt,
+                                    candidates=eligible, settings=settings, keep=SHORTLIST_K)
+        if order is None:
+            return None
+        by_order = set(order)
+        by_id = {h.get("slice_id"): h for h in hits}
+        # 其餘候選接在後面，臨界區內的折疊與去重才看得到完整的組別。
+        return [by_id[sid] for sid in order] + [h for h in hits if h.get("slice_id") not in by_order]
+    except Exception as exc:  # noqa: BLE001 - 排序是加值，不得讓短清單消失
+        log_warn(root, tool, f"decision model unavailable: {type(exc).__name__}")
+        return None
+
+
 def build_shortlist_and_record(root: Path, tool: str, session_id: str,
                                cwd: str | None, prompt: str,
                                *, bypass_early_stop: bool = False,
@@ -635,6 +666,10 @@ def build_shortlist_and_record(root: Path, tool: str, session_id: str,
             return ""
         if not hits:
             return ""
+        bm25_hits = hits
+        # 網路呼叫放在 session 鎖外；回 None 時 hits 原封不動。
+        hits = _decision_ranked(root, tool, session_id, project, prompt, hits,
+                                bypass_early_stop=bypass_early_stop) or hits
         # tool 已於函式頂端驗證；建 offered-map 路徑（_offered_map_path 內含第二層
         # traversal 防護）並持 per-session flock，把「重讀 seen → claim hits → redact →
         # 原子發布（map commit + ledger append）」整段併入同一原子臨界區——兩個進程對同一
@@ -742,7 +777,7 @@ def build_shortlist_and_record(root: Path, tool: str, session_id: str,
             # commit point 之後：shadow 僅唯讀既有產物、開關判斷也在其 try 內、永不 raise
             # （見 _record_push_shadow），維持「offer 已 durable 落盤就一定回傳注入」的不變量。
             # 鎖已釋放，不拉長臨界區。
-            _record_push_shadow(root, tool, session_id, project, query, hits, claim, block,
+            _record_push_shadow(root, tool, session_id, project, query, bm25_hits, claim, block,
                                 hint, injected, flags, show_cmd, started_at)
         return injected
     except Exception as exc:
