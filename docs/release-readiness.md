@@ -14,6 +14,11 @@ down is kept as historical record of that release's readiness process.
 依既有流程在建置後另以 `readiness.bind_candidate()` 綁定新版，部署後核對正常排程的連續執行結果。
 只有全部通過才可發布正式 GitHub Release。離線合成試驗不代表現場成效。
 
+2026-12-28 將原候選（`296966d`）與 1.0.0（`97b1515`）整合，原候選不再作為發版對象。
+同一份記憶庫副本、斷網、停用模型，各跑兩輪冷、暖 dream，整合版沒有退化：
+CPU 冷跑 50.3／40.2 s（1.0.0 為 45.1／40.3 s）、暖跑 31.7／29.3 s（31.1／29.2 s），峰值 278 MB（277 MB），
+寫出的筆記檔逐一相同。40 個提問的推薦清單也與 1.0.0 相同。
+
 ## 1.0.0 release candidate readiness
 
 **Current state (2026-12-24) — 1.0.0 SHIPPED. All 16 gates passed against
