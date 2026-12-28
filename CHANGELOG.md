@@ -3,12 +3,26 @@
 本專案所有重大變更都會記錄在此檔案。
 
 格式基於 [Keep a Changelog 1.1.0](https://keepachangelog.com/zh-TW/1.1.0/)，
-本專案遵循 hamanpaul project policy v1.0.12。
+本專案遵循 hamanpaul project policy v1.0.17。
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-28
+
+### Fixed
+- task-memory 接受設定的記憶根目錄別名與實體路徑。讀取時仍逐層拒絕 knowledge 內部的符號連結。
+- 補齊 OpenSpec 規格用途與缺漏的驗證情境。
+
+### Added
+- #96 離線匯入、重播與查詢歷史工程結果。正式來源最多為弱關聯，不會自動改權重。
+- #148 在原有報表增加漏斗診斷，另提供凍結試驗比較器，分開評估檢索、呈現與工程效益。
+- #181、#183 增加中文檢索離線比較。無解誤送增加，維持原詞路徑，暫停混合檢索。
+- #182 提供短清單位元組限制及送達狀態追蹤，預設關閉。啟用前須另驗主機管線。
+- #180 支援 Grok session 截取與筆記建議。
+
 ### Changed
 
+- 整合 1.0.1 候選版（`296966d`）與 1.0.0：保留 1.0.0 的 dream 快取、依核心數縮放的忙碌門檻、實質摘要與讀後回報提示，並納入上列 1.0.1 功能。
 - 1.0.0 的發版證據（不含於 `v1.0.0` tag）：readiness matrix 重綁到 candidate `896fed4` 並逐項重新取證，新增 `reports/verify/release-1.0.0-closeout.md`，README 與 `docs/release-readiness.md` 的版本狀態更正為 1.0.0 已發布；能力矩陣補上本版複查結果，copilot 收集端標為未重新驗證，grok 標為未證實。
 
 ## [1.0.0] - 2026-12-24

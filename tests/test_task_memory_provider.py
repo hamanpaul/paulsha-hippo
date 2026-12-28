@@ -138,6 +138,33 @@ def test_provider_modes_satisfy_cortex_contract_and_manifest_hash(tmp_path, mode
         assert payload["candidates"][0]["excerpt"] == redact_secret_text(NOTE_BODY).strip()
 
 
+def test_configured_memory_alias_accepts_indexed_and_physical_paths(tmp_path):
+    root = tmp_path / "actual"
+    root.mkdir()
+    alias = tmp_path / "memory"
+    alias.symlink_to(root, target_is_directory=True)
+
+    for indexed_root in (alias, root):
+        provider = _provider(indexed_root)
+        provider.memory_root = alias
+        payload = provider.provide(_envelope())
+        assert [item["note_id"] for item in payload["candidates"]] == ["note-1"]
+
+
+def test_configured_memory_alias_does_not_follow_note_symlinks(tmp_path):
+    root = tmp_path / "actual"
+    root.mkdir()
+    alias = tmp_path / "memory"
+    alias.symlink_to(root, target_is_directory=True)
+    provider = _provider(alias)
+    note = root / "knowledge" / "note-1.md"
+    real_note = note.with_name("another.md")
+    note.rename(real_note)
+    note.symlink_to(real_note)
+    with pytest.raises(TaskMemoryProviderError):
+        provider.provide(_envelope())
+
+
 def test_no_candidates_returns_valid_empty_manifest(tmp_path):
     provider = _provider(tmp_path, search_fn=lambda *_args, **_kwargs: [])
 

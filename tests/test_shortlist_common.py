@@ -54,6 +54,19 @@ def test_shortlist_unknown_project_returns_empty(tmp_path, monkeypatch):
     assert SC.build_shortlist_and_record(tmp_path, "claude-code", "s", cwd="/x", prompt="anything") == ""
 
 
+def test_explicit_recall_keeps_legacy_path_during_unknown_delivery(tmp_path, monkeypatch):
+    """Unknown suppresses automatic pushes but does not change explicit recall semantics."""
+    monkeypatch.setattr(SC, "resolve_project", lambda cwd, memory_root: "proj")
+    _seed(tmp_path)
+    sid = "sid-explicit-recall"
+    SC._write_delivery_state(SC._delivery_state_path(tmp_path, "claude-code", sid), {
+        "status": "unknown", "attempt_id": "synthetic-unknown", "tool": "claude-code",
+    })
+    assert SC.build_shortlist_and_record(
+        tmp_path, "claude-code", sid, cwd="/x", prompt="SerialWrap 執行",
+        bypass_early_stop=True, record_push_shadow=False) != ""
+
+
 def test_shortlist_no_match_returns_empty(tmp_path, monkeypatch):
     monkeypatch.setattr(SC, "resolve_project", lambda cwd, memory_root: "proj")
     _seed(tmp_path)

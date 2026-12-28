@@ -18,6 +18,8 @@ class HygieneFlags:
     # #158（#148 H1）：push shortlist 確定性收窄 shadow 量測；預設關閉，開啟後注入不變、
     # 只多寫 runtime/ledger/push_shadow.jsonl。鍵：`shortlist.push_shadow.*`。
     push_shadow: PushShadowConfig = PushShadowConfig()
+    # #182（R1）：有界短清單與送達觀測受控旗標；預設關閉，僅涵蓋具相符版本與能力檢查通過的 prompt wrapper。
+    bounded_delivery: bool = False
     # 刻意不含 `episodic_filter`：那個鍵由 atomizer 自己讀（`AtomizerConfig.
     # episodic_filter` → `pipeline._publish` 的降層分支），這裡再放一份沒有任何
     # 讀取端，只會讓人以為改這裡就會生效。`atomizer.yaml` 的鍵本身保留不動。
@@ -47,4 +49,5 @@ def load_flags(config_path: Path | None = None) -> HygieneFlags:
         read_hint=hint if hint in _READ_HINTS else "show",
         followups_enabled=_bool(followups.get("enabled"), True),
         push_shadow=_parse_push_shadow(shortlist.get("push_shadow")),
+        bounded_delivery=_bool(shortlist.get("bounded_delivery"), False),
     )
