@@ -7,6 +7,10 @@
 
 ## [Unreleased]
 
+### Security
+
+- `contrib/local-harness` 的 `agy-headless` 改在 `bwrap` 內執行 agy：看不到使用者的家目錄與其他主機檔案，登入憑證唯讀，並以獨立設定拒絕所有指令與檔案工具，不再受使用者全域 `permissions.allow` 影響。缺少 `bwrap` 時直接失敗。
+
 ### Fixed
 
 - `contrib/local-harness` 的 `agy-headless`：不再使用 `--mode plan`（agy 可能改回待核可的計畫，而不是要求的輸出），去除回覆外層的 Markdown fence，預設模型改為 `gemini-4-neon-high`（agy 已不接受原本的 `gemini-3.6-flash-high`）。

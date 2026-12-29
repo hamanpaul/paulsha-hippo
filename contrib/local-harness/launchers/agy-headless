@@ -11,8 +11,14 @@
 #
 # NOTE: backend-matrix keeps agy out of the default Dream atomization set because
 # it has no provable zero-tool flag (not because of session length). Enabling it
-# there is an operator decision. --sandbox does not override a permissive agy
-# permissions.allow (e.g. command(*), write_file(*)), so check that setting first.
+# there is an operator decision. Session text is untrusted input, and --sandbox
+# does not override a permissive permissions.allow in the user's agy settings, so
+# this wrapper isolates agy in two layers:
+#   1. its own settings deny every command, file read and file write;
+#   2. bwrap exposes only system libraries, the agy binary and the login token
+#      (read-only). HOME is an empty tmpfs; other host files are not visible.
+# The network stays shared because agy needs its API, so host-local services are
+# kept out of reach by layer 1 only. Without a working bwrap the launcher fails.
 #
 # --mode plan is deliberately not used: agy may then answer with a plan awaiting
 # approval instead of the requested output, and it did not block shell writes.
@@ -48,7 +54,30 @@ if [ -z "$prompt" ]; then
   exit 2
 fi
 
-raw="$("$HOME/.local/bin/agy" --model "$model" --sandbox --print "$prompt")"
+if ! command -v bwrap >/dev/null 2>&1; then
+  printf 'agy-headless: bwrap (bubblewrap) is required to isolate agy\n' >&2
+  exit 3
+fi
+
+state="$HOME/.gemini/antigravity-cli"
+settings='{"permissions":{"allow":[],"deny":["command(*)","write_file(*)","read_file(*)"]}}'
+
+# Order matters: the /tmp and HOME tmpfs mounts must precede the binds below them.
+raw="$(bwrap \
+  --unshare-all --share-net --die-with-parent --new-session \
+  --clearenv --setenv HOME "$HOME" --setenv PATH /usr/bin:/bin \
+  --setenv LANG C.UTF-8 --setenv TERM dumb \
+  --ro-bind /usr /usr --symlink usr/bin /bin \
+  --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
+  --ro-bind /etc/ssl /etc/ssl --ro-bind /etc/resolv.conf /etc/resolv.conf \
+  --ro-bind /etc/hosts /etc/hosts --ro-bind /etc/passwd /etc/passwd \
+  --ro-bind /etc/nsswitch.conf /etc/nsswitch.conf \
+  --proc /proc --dev /dev --tmpfs /tmp --tmpfs "$HOME" \
+  --ro-bind "$HOME/.local/bin/agy" /opt/agy \
+  --ro-bind "$state/antigravity-oauth-token" "$state/antigravity-oauth-token" \
+  --ro-bind-data 9 "$state/settings.json" \
+  --dir /work --chdir /work \
+  /opt/agy --model "$model" --sandbox --print "$prompt" 9<<<"$settings")"
 
 python3 -c '
 import sys, re
