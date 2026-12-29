@@ -1633,6 +1633,11 @@ class DropUnrepairableTitleTests(unittest.TestCase):
             self.assertEqual(result["summary"]["slices"], 1)
             self.assertEqual(result["summary"]["title_dropped"], 1)
             self.assertFalse(processing.processing_path(root).exists())
+            # 有內容損失就要有警告，dream 才會判為 partial；預覽沒寫 ledger，不得叫人去查 ledger
+            dropped = [w for w in result["warnings"] if "stayed generic after repair" in w]
+            self.assertEqual(len(dropped), 1)
+            self.assertTrue(dropped[0].startswith("dry_run "))
+            self.assertNotIn("ledger", dropped[0])
 
     def test_dropped_titles_are_redacted_in_ledgers(self):
         secret = "ghp_" + "A1b2C3d4" * 5

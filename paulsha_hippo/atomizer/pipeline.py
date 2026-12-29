@@ -988,7 +988,13 @@ def _promote_pass(memory_root: Path, config: AtomizerConfig, config_hash: str, n
                     break
             if has_error:
                 continue
-            title_dropped += len(_dropped_findings(promoter))
+            dropped_findings = _dropped_findings(promoter)
+            if dropped_findings:
+                title_dropped += len(dropped_findings)
+                warnings.append(
+                    f"dry_run {session_key}: would drop {len(dropped_findings)} finding(s) whose title "
+                    "stayed generic after repair"
+                )
             for slice_ in promoted:
                 verdict = classify_noise(slice_.frontmatter, slice_.body, doc_corpus=doc_corpus)
                 if verdict.is_noise:
