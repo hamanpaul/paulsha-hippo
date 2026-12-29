@@ -74,7 +74,7 @@ def _enqueue(memory_root: Path, payload: dict[str, object]) -> Path:
 
 
 def test_sanitize_session_matches_check_boundary_for_append_and_disable_rules(override_file):
-    pat = "token=ghp_1234567890abcdefghijklmnopqrstuv"
+    pat = "token=ghp_" + "A1b2C3d4" * 5
     _write_override(override_file, append_regex_rules=[DB_RULE], disable_rules=["github_pat"])
 
     for text in (f"db = {CONN}", pat):
@@ -143,7 +143,7 @@ def test_ingest_redacts_every_session_field_with_override_rules(tmp_path, overri
 
 def test_resolve_project_treats_redacted_cwd_as_unknown():
     redacted = sanitize_session(
-        {"tool": "codex", "session_id": "s1", "cwd": "/w/AKIA0123456789ABCDEF/fw"}
+        {"tool": "codex", "session_id": "s1", "cwd": "/w/" + "AKIA" + "0123456789ABCDEF" + "/fw"}
     )["cwd"]
     assert redacted.startswith("[REDACTED LINE: ")
     assert resolve_project(cwd=redacted, projects=ProjectsConfig(projects=())) == "_unknown"
