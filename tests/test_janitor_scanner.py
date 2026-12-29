@@ -359,6 +359,33 @@ class ScannerProvenanceCommitTests(unittest.TestCase):
                 )
             mocked.assert_not_called()
 
+    def test_commit_check_reads_config_once_and_probes_each_commit_once(self) -> None:
+        """同一 session 切出的筆記共用 commit；整輪 scan 只讀一次 projects.yaml，
+        每個 (root, commit) 只問一次 git（議題 138）。"""
+        with TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            memory_root = base / "agents" / "memory"
+            kroot = base / "knowledge"
+            kroot.mkdir(parents=True)
+            shas = ["a" * 40, "a" * 40, "a" * 40, "b" * 40]
+            for index, sha in enumerate(shas):
+                (kroot / f"sl-{index}.md").write_text(
+                    _fresh_record(f"sl-{index}", "proj", sha), encoding="utf-8")
+
+            with mock.patch.object(scanner, "_roots_by_project",
+                                   return_value={"proj": ("/r1", "/r2")}) as roots, \
+                    mock.patch.object(scanner._git, "git_commit_exists", return_value=False) as probe:
+                result = scanner.run_scan(
+                    memory_root, knowledge_root=kroot, config=_CFG_COMMIT_ONLY,
+                    config_hash="h", now="2026-05-31T00:00:00Z", dry_run=True,
+                )
+
+        self.assertEqual(result["summary"]["decayed"], 4)
+        self.assertEqual(roots.call_count, 1)
+        self.assertCountEqual(
+            [call.args for call in probe.call_args_list],
+            [(root, sha) for root in ("/r1", "/r2") for sha in ("a" * 40, "b" * 40)])
+
 
 if __name__ == "__main__":
     unittest.main()
