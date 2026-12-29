@@ -33,8 +33,10 @@ def locate(memory_root: Path) -> tuple[Path | None, str]:
     不能依複本的內容增刪正式的共用筆記。
     """
     value = load_flags().shared_knowledge
+    if not value:
+        return None, ""
     memory = Path(memory_root).resolve()
-    if not value or memory != paths.configured_memory_root().resolve():
+    if memory != paths.configured_memory_root().resolve():
         return None, ""
     host = host_name()
     if host in ("", ".", "..") or "/" in host:

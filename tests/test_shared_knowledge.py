@@ -371,7 +371,8 @@ def test_falls_back_to_local_index(env, case):
     if case == "corrupt":
         mixed.write_bytes(b"not a database" * 100)
     elif case == "older":
-        S.build_index(memory, link_weights={})
+        newer = mixed.stat().st_mtime_ns + 1_000_000_000
+        os.utime(S.index_path(memory), ns=(newer, newer))
     elif case == "missing":
         mixed.unlink()
     else:

@@ -179,8 +179,8 @@ prompt-retrieval hook 在 `shortlist.collapse_same_topic`（預設 true）開啟
 - **THEN** 推薦與搜尋 SHALL 改用本機索引，結果與未設定時相同
 
 #### Scenario: 不安全的資料夾
-- **WHEN** 共用資料夾或自己的子資料夾，解析 symlink 後與 `memory_root` 或 `knowledge` 互相包含
-- **THEN** 系統 MUST NOT 讀寫該資料夾，dream SHALL 記一則警告
+- **WHEN** 共用資料夾解析 symlink 後與 `memory_root` 或 `knowledge` 互相包含、自己的子資料夾是 symlink、設定的不是絕對路徑（可用 `~/`），或路徑無法讀取
+- **THEN** 系統 MUST NOT 讀寫該資料夾，dream SHALL 記一則警告，推薦與搜尋 SHALL 改用本機索引
 
 #### Scenario: 別台檔案有問題
 - **WHEN** 別台的檔案讀不到、格式不符、id 與檔名不同或重複
