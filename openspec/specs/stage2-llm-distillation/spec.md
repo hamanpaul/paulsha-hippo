@@ -286,7 +286,7 @@ The canonical response SHALL be exactly an object with fields `schema_version`, 
 
 ### Requirement: Canonical semantic atom title before publication
 
-Each LLM proposal title SHALL be persisted as canonical `title` and MAY also be mirrored to `atom_title` for compatibility. Before a session is recorded as promoted, every atom title MUST pass the same generic-title predicate used by retrieval-pool classification. The system MAY perform one bounded repair through the same canonical distiller; if the repaired title remains generic or invalid, the session SHALL follow the bounded retry/park path and no atom from that session SHALL be published.
+Each LLM proposal title SHALL be persisted as canonical `title` and MAY also be mirrored to `atom_title` for compatibility. Every published atom title MUST pass the same generic-title predicate used by retrieval-pool classification. The system MAY perform one bounded repair per proposal through the same canonical distiller; if the repaired title is blank or still generic, only that finding SHALL be withheld. A session with no acceptable title SHALL follow the bounded retry/park path.
 
 #### Scenario: Title selection in the MOC
 - **WHEN** the MOC builder labels a published atom
@@ -296,9 +296,31 @@ Each LLM proposal title SHALL be persisted as canonical `title` and MAY also be 
 - **WHEN** the LLM returns a specific valid title for an atom
 - **THEN** that exact semantic title SHALL remain canonical through note write, MOC naming/linking, and retrieval indexing
 
-#### Scenario: Generic output is not marked promoted
-- **WHEN** the LLM returns a generic title and the bounded repair also fails the generic-title predicate
-- **THEN** no atom from that session SHALL be published or recorded as promoted, and the failure SHALL enter bounded retry/park evidence
+#### Scenario: Only the finding with an unrepairable title is withheld
+- **WHEN** a session yields several findings and the bounded repair of one of them is blank or still fails the generic-title predicate
+- **THEN** that finding SHALL NOT be published, every other finding SHALL proceed through the remaining publication gates, and the session SHALL be recorded as `promoted` with `accepted_slices` counting only the published atoms
+- **AND** the `promoted` ledger event SHALL list each withheld finding in `dropped_findings` with its original `title`, `repaired_title`, `reason`, and `source_fragments`; titles SHALL be redacted and length-bounded, and the finding body MUST NOT be recorded. The field SHALL be absent when nothing was withheld
+- **AND** the run summary SHALL count withheld findings in `title_dropped` and emit one warning per affected session, so the run reports `partial`; unlike noise filtering, withholding a finding loses distilled content
+
+#### Scenario: Relation to a withheld finding
+- **WHEN** a published finding has a `relates_to` target that was withheld
+- **THEN** no edge to the withheld finding SHALL be written, and the relation SHALL be skipped with a warning like any other unresolved target
+
+#### Scenario: Session without any acceptable title is not marked promoted
+- **WHEN** every finding of a session still has a blank or generic title after the bounded repair
+- **THEN** no atom from that session SHALL be published, the session SHALL be recorded as neither `promoted` nor `no-findings`, and the failure SHALL enter bounded retry/park evidence
+
+#### Scenario: Failed repair call is not a bad title
+- **WHEN** the repair call for one finding raises an agent error or times out while other findings already have acceptable titles
+- **THEN** the failure is retryable and MUST NOT be treated as an unacceptable title: the session SHALL be parked with the failure category of that error and no atom from the session SHALL be published
+
+#### Scenario: Schema violations still invalidate the whole response
+- **WHEN** a response contains a proposal with a hard schema violation
+- **THEN** the entire response SHALL remain invalid; withholding a single finding applies only to titles, which are judged after the response has been accepted
+
+#### Scenario: Rerun reaches the same title decisions
+- **WHEN** a session is processed again with the same distiller output and cached repair results
+- **THEN** the same findings SHALL be published and withheld without issuing another repair call
 
 ### Requirement: Rich project identity is distinct from filesystem placement
 
@@ -338,7 +360,7 @@ Every promoted processing record and atom SHALL carry distillation provenance su
 
 ### Requirement: Promotion and run-level publication integrity
 
-Per-session promotion SHALL require valid semantic content, canonical non-generic title, authoritative project identity, valid frontmatter, and valid checksum before the processing ledger records `promoted`. The atomizer SHALL accept a dream `run_id`, return the exact `produced_slice_ids`, and persist their correlation so dream can reconcile them after MOC/index publication across disk metadata and both metadata/FTS retrieval surfaces.
+Per-session promotion SHALL require every published atom to have valid semantic content, canonical non-generic title, authoritative project identity, valid frontmatter, and valid checksum before the processing ledger records `promoted`. The atomizer SHALL accept a dream `run_id`, return the exact `produced_slice_ids`, and persist their correlation so dream can reconcile them after MOC/index publication across disk metadata and both metadata/FTS retrieval surfaces.
 
 #### Scenario: Publication discrepancy
 - **WHEN** an expected atom is missing or excluded

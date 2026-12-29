@@ -118,6 +118,8 @@ class LLMPromoter(Promoter):
         self._response_schema = response_schema
         self.last_disposition = "findings"
         self.no_findings_reasons: tuple[str, ...] = ()
+        # 標題修正後仍不合格而不發布的 findings，只屬於最近一次 promote()。
+        self.dropped_findings: tuple[dict[str, object], ...] = ()
         self._last_chunk_cache_keys: tuple[str, ...] = ()
         self.last_raw_output = ""
         self.last_provenance: dict[str, object] = {}
@@ -410,6 +412,9 @@ class LLMPromoter(Promoter):
     ) -> llm_output.SliceProposal:
         """Perform at most one title-only repair for a generic proposal.
 
+        The result may still be blank or generic; the caller drops that finding.
+        A failed model call is retryable, so it raises instead.
+
         The repair is deliberately a separate cache namespace.  Replaying the
         full proposal cache would otherwise keep returning the same generic
         title forever while making the repair appear to have run.
@@ -450,16 +455,7 @@ class LLMPromoter(Promoter):
                 repaired_raw = self._agent.run_cached(repair_prompt, cache_key)
             else:
                 repaired_raw = self._agent.run(repair_prompt)
-            repaired = self._title_from_repair_output(repaired_raw)
-            if not repaired or is_generic_title(repaired):
-                raise PromoteError(
-                    "generic title repair did not produce a specific title",
-                    category="invalid_output",
-                    attempts=1,
-                )
-            return replace(proposal, title=repaired)
-        except PromoteError:
-            raise
+            return replace(proposal, title=self._title_from_repair_output(repaired_raw))
         except Exception as exc:
             raise PromoteError(
                 f"generic title repair failed: {type(exc).__name__}",
@@ -566,6 +562,7 @@ class LLMPromoter(Promoter):
             ) from exc
 
     def promote(self, fragments: list[Fragment], config: AtomizerConfig) -> list[Slice]:
+        self.dropped_findings = ()
         if isinstance(fragments, Fragment):
             raise PromoteError("llm promote failed: expected per-session fragment list")
         if not fragments:
@@ -644,6 +641,7 @@ class LLMPromoter(Promoter):
         self.last_disposition = "findings"
         self.no_findings_reasons = reasons
         proposals: list[llm_output.SliceProposal] = []
+        dropped: list[dict[str, object]] = []
         seen_findings: set[tuple[object, ...]] = set()
         for response in responses:
             for proposal in response.findings:
@@ -660,12 +658,25 @@ class LLMPromoter(Promoter):
                         first.source_session,
                     )
                     proposal = replace(proposal, project=first.project)
+                original_title = proposal.title
                 proposal = self._repair_generic_title(
                     proposal,
                     cache_namespace=self._bound_cache_key_for_fragments(fragments),
                     proposal_index=len(proposals),
                     config=config,
                 )
+                if not proposal.title or is_generic_title(proposal.title):
+                    dropped.append(
+                        {
+                            "title": original_title,
+                            "repaired_title": proposal.title,
+                            "reason": "generic-title",
+                            "source_fragments": sorted(
+                                set(proposal.source_fragment_indices) & valid_fragment_indices
+                            ),
+                        }
+                    )
+                    continue
                 dedup_key = (
                     proposal.project,
                     proposal.title,
@@ -684,6 +695,14 @@ class LLMPromoter(Promoter):
                     continue
                 seen_findings.add(dedup_key)
                 proposals.append(proposal)
+
+        if dropped and not proposals:
+            raise PromoteError(
+                "generic title repair did not produce a specific title",
+                category="invalid_output",
+                attempts=1,
+            )
+        self.dropped_findings = tuple(dropped)
 
         slices: list[Slice] = []
         for proposal in proposals:
