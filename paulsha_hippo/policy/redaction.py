@@ -12,8 +12,6 @@ from typing import Iterable
 from .loader import is_rule_disabled
 from .models import EffectivePolicy, PolicyError, PolicyExecutionError
 
-REDACTED_LINE_PREFIX = "[REDACTED LINE: "
-
 
 @dataclass(frozen=True)
 class PolicyHit:
@@ -128,7 +126,7 @@ def redact_lines(
             redacted_lines.append(line)
             continue
         newline = "\n" if line.endswith("\n") else ""
-        redacted_lines.append(f"{REDACTED_LINE_PREFIX}{_placeholder_summary(line_hits)}]{newline}")
+        redacted_lines.append(f"[REDACTED LINE: {_placeholder_summary(line_hits)}]{newline}")
 
     ordered_hits = tuple(sorted(hits, key=lambda hit: (hit.line_no, hit.detector, hit.rule_id)))
     return RedactionResult(

@@ -19,6 +19,8 @@ from paulsha_hippo.agent_profiles import (
 )
 from paulsha_hippo.atomizer import config as atomizer_config
 
+from .sanitizer import text_sanitizer
+
 _MAX = 20
 _PROMPT = (
     "請用繁體中文為以下工作 session 下一個標題，最多 20 個字、單行、不要標點或引號：\n\n"
@@ -47,8 +49,18 @@ def _title_health() -> ProfileHealthStore | None:
     return ProfileHealthStore(profile_health_path(memory_root))
 
 
+def _collapse(text: str) -> str:
+    return re.sub(r"\s+", " ", (text or "").strip())
+
+
 def _truncate(text: str, limit: int = _MAX) -> str:
-    return re.sub(r"\s+", " ", (text or "").strip())[:limit]
+    return _collapse(text)[:limit]
+
+
+def _session_title(text: str, sanitize: Callable[[str], str] | None) -> str:
+    """淨化必須在截斷之前：先截斷會把命中的字串切成規則認不出的殘段。"""
+    collapsed = _collapse(text)
+    return (sanitize(collapsed) if sanitize else collapsed)[:_MAX]
 
 
 def _custom_profile(command: tuple[str, ...]) -> AgentProfile:
@@ -119,11 +131,14 @@ def generate_title(
     timeout: int = 60,
     runner: Callable[[str, tuple[str, ...], int], str] | None = None,
     memory_root: str | Path | None = None,
+    sanitize: Callable[[str], str] | None = None,
 ) -> tuple[str, str]:
     """Return ``(title, source)``; successful external CLI output is auditable."""
     token = _HEALTH_MEMORY_ROOT.set(Path(memory_root) if memory_root is not None else None)
     try:
-        return _generate_title(session, command=command, timeout=timeout, runner=runner)
+        return _generate_title(
+            session, command=command, timeout=timeout, runner=runner, sanitize=sanitize
+        )
     finally:
         _HEALTH_MEMORY_ROOT.reset(token)
 
@@ -134,6 +149,7 @@ def _generate_title(
     command: tuple[str, ...] | None,
     timeout: int,
     runner: Callable[[str, tuple[str, ...], int], str] | None,
+    sanitize: Callable[[str], str] | None,
 ) -> tuple[str, str]:
     prompts = session.get("user_prompts") or []
     first_prompt = prompts[0] if prompts else ""
@@ -143,17 +159,18 @@ def _generate_title(
     text = _PROMPT.format(prompt=first_prompt[:500], summary=summary[:500])
     try:
         if runner is None:
-            title = _truncate(_default_runner(text, command, timeout))
+            title = _session_title(_default_runner(text, command, timeout), sanitize)
         else:
             effective_command = tuple(command or ())
-            title = _truncate(runner(text, effective_command, timeout))
+            title = _session_title(runner(text, effective_command, timeout), sanitize)
         if title:
             return title, "external-agent"
     except (atomizer_config.AtomizerConfigError, ProfileConfigError):
         raise
     except Exception:
         pass
-    return _truncate(first_prompt) or _truncate(summary) or "(無內容)", "fallback"
+    fallback = _session_title(first_prompt, sanitize) or _session_title(summary, sanitize)
+    return fallback or "(無內容)", "fallback"
 
 
 def generate_atom_title(
@@ -249,8 +266,19 @@ def _cache_context(command: tuple[str, ...] | None) -> tuple[str, str, str]:
     return config_hash, skill_hash, router.cache_namespace()
 
 
-def apply(session: dict[str, Any], *, memory_root: str | Path, **kwargs: Any) -> dict[str, Any]:
-    """Generate/reuse a title without mutating assistant semantic content."""
+def apply(
+    session: dict[str, Any],
+    *,
+    memory_root: str | Path,
+    sanitize: Callable[[str], str] | None = None,
+    **kwargs: Any,
+) -> dict[str, Any]:
+    """Generate/reuse a title without mutating assistant semantic content.
+
+    標題可能帶出 session 欄位裡沒有的字串，寫入 cache 與 session 前、從 cache 取出後都要
+    淨化；`sanitize` 未提供時自行載入有效 policy。
+    """
+    sanitize = sanitize or text_sanitizer(session)
     input_hash = _title_input_hash(session)
     command_value = kwargs.get("command")
     command = tuple(command_value) if command_value is not None else None
@@ -283,12 +311,14 @@ def apply(session: dict[str, Any], *, memory_root: str | Path, **kwargs: Any) ->
                 or cached.get("skill_hash") != skill_hash
             ):
                 raise KeyError("cache identity")
-            session["session_title"] = cached["title"]
+            session["session_title"] = _session_title(cached["title"], sanitize)
             session["title_source"] = cached["source"]
             return session
         except (OSError, json.JSONDecodeError, KeyError):
             pass
-    title, source = generate_title(session, memory_root=memory_root, **kwargs)
+    title, source = generate_title(
+        session, memory_root=memory_root, sanitize=sanitize, **kwargs
+    )
     if source == "external-agent":
         cache.parent.mkdir(parents=True, exist_ok=True)
         tmp = cache.with_name(f".{cache.name}.tmp")

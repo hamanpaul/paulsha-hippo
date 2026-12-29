@@ -203,11 +203,21 @@ The importer field sanitizer and the policy boundary API MUST use the same effec
 
 - **WHEN** local override appends a regex rule and a session with a matching line is ingested
 - **THEN** every session-derived text field in the inbox artifact (title, summary, conversation, prompts, cwd, branch, touched files, referenced artifacts) MUST contain the redacted line placeholder instead of the matched line
-- **THEN** a redacted `cwd` MUST resolve to project `_unknown`, not to the placeholder text
+
+#### Scenario: Title is redacted after it is produced
+
+- **WHEN** the importer takes a session title from the title backend, the title cache, or the fallback text
+- **THEN** the title MUST be redacted with the policy already loaded for that session before it is cut to its maximum length, written to the title cache, or written to the inbox
+
+#### Scenario: Project attribution does not expose redacted content
+
+- **WHEN** a rule matches the `cwd` of a session
+- **THEN** the importer MUST keep the project name when the session belongs to a registered project; otherwise it MUST write `_unknown`, because a name derived from the directory or remote can be part of the redacted content
+- **THEN** a project name or `provenance.repo` value that itself matches a rule MUST be written as `_unknown`
 
 #### Scenario: Invalid override is rejected
 
-- **WHEN** an override exists but is unreadable, is not a mapping, or contains an unsupported top-level field, a rule or project default entry of the wrong type, an invalid regex, or an unsupported detector
+- **WHEN** an override exists but is unreadable, is not a mapping, or contains a duplicate field, an unsupported top-level field, a duplicate rule id, a rule or project default entry of the wrong type, an invalid regex, or an unsupported detector
 - **THEN** loading the policy MUST fail
 
 #### Scenario: Broken override withholds output and keeps the queue item

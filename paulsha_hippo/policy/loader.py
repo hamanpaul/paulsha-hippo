@@ -32,12 +32,26 @@ def _read_mapping(path: Path) -> Mapping[str, Any]:
     try:
         import yaml  # type: ignore[import-not-found]
     except ModuleNotFoundError:
-        data = json.loads(text)
+        data = json.loads(text, object_pairs_hook=_unique_mapping)
     else:
-        data = yaml.safe_load(text)
+
+        class UniqueKeyLoader(yaml.SafeLoader):
+            def construct_mapping(self, node, deep=False):
+                _unique_mapping([(str(key.value), None) for key, _ in node.value])
+                return super().construct_mapping(node, deep=deep)
+
+        data = yaml.load(text, Loader=UniqueKeyLoader)
     if not isinstance(data, Mapping):
         raise TypeError(f"policy file must contain a mapping: {path}")
     return data
+
+
+def _unique_mapping(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """重複的鍵一律報錯：YAML／JSON 預設只留最後一個，前面的規則會靜默消失。"""
+    mapping = dict(pairs)
+    if len(mapping) != len(pairs):
+        raise PolicyError("policy mapping has duplicate fields")
+    return mapping
 
 
 def load_default_policy() -> EffectivePolicy:
@@ -160,6 +174,8 @@ def _secret_rules(raw_rules: object) -> dict[str, SecretRule]:
         description = _required_string(rule, "description")
         if not rule_id.strip():
             raise PolicyError("rule id cannot be empty")
+        if rule_id in rules:
+            raise PolicyError(f"duplicate rule id: {rule_id}")
         if detector != "regex":
             raise PolicyError(f"unsupported detector for rule {rule_id}: {detector}")
         try:

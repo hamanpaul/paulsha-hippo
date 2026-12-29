@@ -23,11 +23,11 @@ from . import title
 from .classifier import classify_session
 from .config import default_projects_path
 from .frontmatter import render_markdown
-from .project_resolver import normalize_remote
-from .project_resolver import resolve_project
+from .project_resolver import normalize_remote, resolve_project
+from .project_resolver import resolve_session_project, withhold_redacted
 from .registry import load_union_projects_config
 from .remote_backfill import root_registered_remote
-from .sanitizer import SanitizationError, sanitize_session
+from .sanitizer import SanitizationError, sanitize_session, text_sanitizer
 
 _SCOPE_RANK = {"turn": 0, "subagent": 0, "pre_compact": 0, "session_end": 1, "watcher_final": 2}
 _TERMINAL_STATUSES = {
@@ -545,11 +545,12 @@ def _preview_queue_item_unlocked(queue_item: str | Path, *, memory_root: str | P
     root = Path(memory_root)
     result = _extract(queue_path)
     try:
-        derived_session = sanitize_session(dict(result.session))
+        sanitize = text_sanitizer(result.session)
+        session = sanitize_session(dict(result.session), sanitize)
+        session = title.apply(session, memory_root=root, sanitize=sanitize)
     except SanitizationError as exc:
         raise PipelineError(str(exc)) from exc
-    session = title.apply(derived_session, memory_root=root)
-    remote_url = result.raw_payload.get("remote_url") or result.raw_payload.get("remote") or session.get("repo")
+    remote_url = result.raw_payload.get("remote_url") or result.raw_payload.get("remote") or result.session.get("repo")
     if not isinstance(remote_url, str):
         remote_url = None
     key = idempotency_key(session)
@@ -586,11 +587,12 @@ def _preview_queue_item_unlocked(queue_item: str | Path, *, memory_root: str | P
         decision["rendered"] = ""
         return decision
     bucket = classify_session(session)
-    project = resolve_project(
-        cwd=session.get("cwd"),
-        git_toplevel=session.get("repo"),
+    project = resolve_session_project(
+        result.session,
+        session,
         remote_url=remote_url,
         memory_root=str(root),
+        sanitize=sanitize,
     )
     inbox_path = root / "inbox" / bucket / session["tool"] / day / f"{safe_key(session['session_id'])}.md"
     exact_recorded = _load_recorded(root, key)
@@ -621,7 +623,7 @@ def _preview_queue_item_unlocked(queue_item: str | Path, *, memory_root: str | P
     rendered_session = _persisted_session(session, raw_payload_pointer=str(archive_path))
     discovered_toplevel = _git.git_toplevel(session.get("cwd"))
     discovered_remote = normalize_remote(_git.git_remote(discovered_toplevel))
-    provenance_repo = discovered_remote or "_unknown"
+    provenance_repo = withhold_redacted(discovered_remote or "_unknown", sanitize)
     main_root = _git.git_main_toplevel(discovered_toplevel)
     payload_commit = session.get("commit")
     if payload_commit:
@@ -649,6 +651,7 @@ def _preview_queue_item_unlocked(queue_item: str | Path, *, memory_root: str | P
             remote_url=remote_url,
             memory_root=str(root),
         )
+    discovery_slug = withhold_redacted(discovery_slug, sanitize)
     decision = _decision_entry(
         status=status,
         key=key,

@@ -15,10 +15,8 @@ import pytest
 
 from paulsha_hippo import recovery
 from paulsha_hippo.importer import backfill, cli as importer_cli, pipeline
-from paulsha_hippo.importer.config import ProjectsConfig
-from paulsha_hippo.importer.project_resolver import resolve_project
 from paulsha_hippo.importer.sanitizer import SanitizationError, sanitize_session
-from paulsha_hippo.policy import check_boundary
+from paulsha_hippo.policy import PolicyError, check_boundary, load_policy
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CONN = "postgresql://svc:P%40ssw0rd-9x@192.0.2.40:5432/orders"
@@ -130,7 +128,7 @@ def test_ingest_redacts_every_session_field_with_override_rules(tmp_path, overri
         assert "postgre" not in text
         assert CUSTOMER not in text
     assert "## Summary\n[REDACTED LINE: db_conn_string x1]" in rendered
-    # cwd 被遮蔽後不得把佔位字串當成 project 名稱。
+    # 未登錄的專案：名稱只能由被遮蔽的 cwd 推得，不寫出。
     assert decision["project"] == "_unknown"
     assert "project: _unknown\n" in rendered
 
@@ -141,12 +139,149 @@ def test_ingest_redacts_every_session_field_with_override_rules(tmp_path, overri
     assert "project: _unknown\n" in candidate["rendered"]
 
 
-def test_resolve_project_treats_redacted_cwd_as_unknown():
-    redacted = sanitize_session(
-        {"tool": "codex", "session_id": "s1", "cwd": "/w/" + "AKIA" + "0123456789ABCDEF" + "/fw"}
-    )["cwd"]
-    assert redacted.startswith("[REDACTED LINE: ")
-    assert resolve_project(cwd=redacted, projects=ProjectsConfig(projects=())) == "_unknown"
+def _title_backend(monkeypatch, output: str) -> list[str]:
+    calls: list[str] = []
+
+    def runner(prompt, command, timeout):
+        calls.append(prompt)
+        return output
+
+    monkeypatch.setattr("paulsha_hippo.importer.title._default_runner", runner)
+    return calls
+
+
+def _title_cache(memory_root: Path) -> str:
+    cache = memory_root / "runtime" / "cache" / "title"
+    return "".join(path.read_text(encoding="utf-8") for path in cache.glob("*.json"))
+
+
+def _inbox_title(decision: dict[str, object]) -> str:
+    rendered = Path(str(decision["inbox_path"])).read_text(encoding="utf-8")
+    [line] = [line for line in rendered.splitlines() if line.startswith("title: ")]
+    return line
+
+
+@pytest.mark.parametrize(
+    "output",
+    [f"fix {CUSTOMER}", f"0123456789 {CUSTOMER}"],
+    ids=["within-limit", "match-crosses-20-char-cut"],
+)
+def test_backend_title_is_redacted_before_cache_and_inbox(tmp_path, override_file, monkeypatch, output):
+    _write_override(override_file, append_regex_rules=[CUSTOMER_RULE])
+    calls = _title_backend(monkeypatch, output)
+    memory_root = tmp_path / "memory"
+
+    decision = pipeline.ingest_queue_item(
+        _enqueue(memory_root, _payload(user_prompts=["fix it"], assistant_messages=["ok"])),
+        memory_root=memory_root,
+    )
+
+    assert len(calls) == 1  # inbox 用的是第二次 preview 從 cache 取回的標題
+    for text in (_inbox_title(decision), _title_cache(memory_root)):
+        assert "[REDACTED LINE: " in text
+        assert CUSTOMER[:9] not in text
+
+
+def test_existing_cached_title_is_redacted_when_read(tmp_path, override_file, monkeypatch):
+    calls = _title_backend(monkeypatch, f"fix {CUSTOMER}")
+    memory_root = tmp_path / "memory"
+    payload = _payload(user_prompts=["fix it"], assistant_messages=["ok"])
+    first = pipeline.ingest_queue_item(_enqueue(memory_root, payload), memory_root=memory_root)
+    assert CUSTOMER in _inbox_title(first)
+    assert CUSTOMER in _title_cache(memory_root)
+
+    _write_override(override_file, append_regex_rules=[CUSTOMER_RULE])
+    candidate = backfill.prepare_reextract(Path(first["archive_path"]), memory_root)
+
+    assert len(calls) == 1
+    assert "title: \"[REDACTED LINE: " in candidate["rendered"]
+    assert CUSTOMER not in candidate["rendered"]
+
+
+def test_fallback_title_redacts_match_formed_by_joining_lines(tmp_path, override_file):
+    _write_override(
+        override_file, append_regex_rules=[{**CUSTOMER_RULE, "pattern": "(?i)acme example"}]
+    )
+    memory_root = tmp_path / "memory"
+    decision = pipeline.ingest_queue_item(
+        _enqueue(memory_root, _payload(user_prompts=["acme\nexample crash"])), memory_root=memory_root
+    )
+    assert _inbox_title(decision).startswith('title: "[REDACTED LINE: ')
+
+
+def _register_project(override_file: Path, **project: object) -> None:
+    config = override_file.parents[2] / ".agents" / "config"
+    config.mkdir(parents=True)
+    (config / "projects.yaml").write_text(
+        json.dumps({"projects": {"fw": {"slug": "fw", **project}}}), encoding="utf-8"
+    )
+
+
+@pytest.mark.parametrize(
+    ("registered", "payload", "pattern", "expected"),
+    [
+        pytest.param(
+            {"roots": [f"/work/{CUSTOMER}/src"]}, {"cwd": f"/work/{CUSTOMER}/src/a"},
+            None, "fw", id="registered-root",
+        ),
+        pytest.param(
+            {"remotes": [f"git.example.com/{CUSTOMER}/src"]},
+            {"cwd": f"/work/{CUSTOMER}/src", "remote_url": f"https://git.example.com/{CUSTOMER}/src.git"},
+            None, "fw", id="registered-remote",
+        ),
+        pytest.param({}, {"cwd": f"/work/{CUSTOMER}"}, None, "_unknown", id="derived-name-matches"),
+        # 規則靠路徑前綴才命中：目錄名單獨看不會命中，但仍是被遮蔽內容的一部分。
+        pytest.param({}, {"cwd": f"/work/{CUSTOMER}"}, "/work/[^/]+", "_unknown", id="derived-name-is-fragment"),
+        pytest.param({}, {"cwd": "/work/app", "repo": f"{CUSTOMER}/app"}, None, "app", id="clean-cwd"),
+    ],
+)
+def test_project_attribution_never_exposes_redacted_path(
+    tmp_path, override_file, registered, payload, pattern, expected
+):
+    rule = {**CUSTOMER_RULE, "pattern": pattern} if pattern else CUSTOMER_RULE
+    _write_override(override_file, append_regex_rules=[rule])
+    _register_project(override_file, **registered)
+    memory_root = tmp_path / "memory"
+
+    decision = pipeline.ingest_queue_item(
+        _enqueue(memory_root, _payload(**payload)), memory_root=memory_root
+    )
+    rendered = Path(decision["inbox_path"]).read_text(encoding="utf-8")
+    ledger = (memory_root / "runtime" / "ledger" / "import.jsonl").read_text(encoding="utf-8")
+    recovered = backfill.prepare_reextract(
+        Path(decision["archive_path"]), memory_root, allow_title_backend=False
+    )["rendered"]
+
+    assert decision["project"] == expected
+    for text in (rendered, recovered):
+        assert f"project: {expected}\n" in text
+    for text in (rendered, recovered, ledger):
+        assert CUSTOMER not in text
+
+
+def test_matching_git_remote_is_withheld_from_project_and_provenance(tmp_path, override_file):
+    _write_override(override_file, append_regex_rules=[CUSTOMER_RULE])
+    repo = tmp_path / "checkout"
+    for args in (
+        ["init", "-q", str(repo)],
+        ["-C", str(repo), "remote", "add", "origin", f"https://git.example.com/{CUSTOMER}/fw.git"],
+    ):
+        subprocess.run(["git", *args], check=True)
+    memory_root = tmp_path / "memory"
+
+    decision = pipeline.ingest_queue_item(
+        _enqueue(memory_root, _payload(cwd=str(repo))), memory_root=memory_root
+    )
+    recovered = backfill.prepare_reextract(
+        Path(decision["archive_path"]), memory_root, allow_title_backend=False
+    )["rendered"]
+
+    assert decision["project"] == "_unknown"
+    assert "discovery" not in decision
+    for text in (Path(decision["inbox_path"]).read_text(encoding="utf-8"), recovered):
+        assert "project: _unknown\n" in text
+        assert "  repo: _unknown\n" in text
+        assert CUSTOMER not in text
 
 
 _SENTINEL = "do-not-log-example"
@@ -163,6 +298,10 @@ BROKEN_OVERRIDES = {
     ),
     "misspelled-field": json.dumps({"append_regex_rule": [{**DB_RULE, "description": _SENTINEL}]}),
     "project-default-not-mapping": json.dumps({"project_defaults": [_SENTINEL]}),
+    "duplicate-rule-id": json.dumps(
+        {"append_regex_rules": [{**DB_RULE, "description": _SENTINEL}, DB_RULE]}
+    ),
+    "duplicate-field": f'{{"append_regex_rules": [{json.dumps(DB_RULE)}], "append_regex_rules": []}}',
     "disable-rules-not-list": json.dumps({"disable_rules": _SENTINEL}),
 }
 
@@ -201,6 +340,13 @@ def test_dangling_override_symlink_is_not_treated_as_absent(override_file, tmp_p
     override_file.symlink_to(tmp_path / "missing.yaml")
     with pytest.raises(SanitizationError):
         sanitize_session({"tool": "codex", "session_id": "s1", "user_prompts": [CONN]})
+
+
+def test_duplicate_override_field_is_rejected_without_yaml(override_file, monkeypatch):
+    override_file.write_text(BROKEN_OVERRIDES["duplicate-field"], encoding="utf-8")
+    monkeypatch.setitem(sys.modules, "yaml", None)  # 走 loader 的 JSON 路徑
+    with pytest.raises(PolicyError, match="duplicate"):
+        load_policy()
 
 
 def test_dry_run_ingest_failure_does_not_write_log(tmp_path, override_file):

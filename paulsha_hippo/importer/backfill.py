@@ -19,8 +19,8 @@ from . import _git, title
 from .classifier import classify_session
 from .frontmatter import render_markdown
 from .pipeline import _date_parts, _extract, safe_key
-from .project_resolver import normalize_remote, resolve_project
-from .sanitizer import sanitize_session
+from .project_resolver import normalize_remote, resolve_session_project, withhold_redacted
+from .sanitizer import sanitize_session, text_sanitizer
 
 
 def _offline_title_runner(text: str, command: tuple[str, ...], timeout: int) -> str:
@@ -45,8 +45,12 @@ def prepare_reextract(
         # original byte-preserved raw archive, never from that transaction-local copy.
         result.session["capture_id"] = sha256(source_payload.read_bytes()).hexdigest()
     title_kwargs = {} if allow_title_backend else {"runner": _offline_title_runner}
+    sanitize = text_sanitizer(result.session)
     session = title.apply(
-        sanitize_session(dict(result.session)), memory_root=root, **title_kwargs
+        sanitize_session(dict(result.session), sanitize),
+        memory_root=root,
+        sanitize=sanitize,
+        **title_kwargs,
     )
     # Importer reconstruction and LLM replay are separate operations.  Recovery
     # never reopens a terminal atomizer state merely by replacing inbox bytes.
@@ -54,19 +58,22 @@ def prepare_reextract(
     remote = (
         result.raw_payload.get("remote_url")
         or result.raw_payload.get("remote")
-        or session.get("repo")
+        or result.session.get("repo")
     )
     captured_at, day, _ = _date_parts(session)
     bucket = classify_session(session)
-    project = resolve_project(
-        cwd=session.get("cwd"),
-        git_toplevel=session.get("repo"),
+    project = resolve_session_project(
+        result.session,
+        session,
         remote_url=remote if isinstance(remote, str) else None,
         memory_root=str(root),
+        sanitize=sanitize,
     )
     inbox_path = root / "inbox" / bucket / session["tool"] / day / f"{safe_key(session['session_id'])}.md"
     session["raw_payload_pointer"] = str(source_payload)
-    provenance_repo = normalize_remote(_git.git_remote(_git.git_toplevel(session.get("cwd")))) or "_unknown"
+    provenance_repo = withhold_redacted(
+        normalize_remote(_git.git_remote(_git.git_toplevel(session.get("cwd")))) or "_unknown", sanitize
+    )
     rendered = render_markdown(
         session,
         project=project,

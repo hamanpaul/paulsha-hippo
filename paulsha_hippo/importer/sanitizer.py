@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from functools import partial
+from typing import Callable
+
 from paulsha_hippo import paths
 from paulsha_hippo.policy import EffectivePolicy, load_policy, redact_lines
 
@@ -39,20 +42,27 @@ def _sanitize_text(value: str, *, policy: EffectivePolicy, session_ref: str) -> 
         raise SanitizationError("field sanitizer unavailable; derived artifact withheld") from exc
 
 
-def sanitize_session(session: NormalizedSession) -> NormalizedSession:
-    """Return a sanitized copy while leaving the byte-preserved raw payload untouched."""
-    policy = _effective_policy()
-    sanitized: NormalizedSession = dict(session)
+def text_sanitizer(session: NormalizedSession) -> Callable[[str], str]:
+    """載入一次有效 policy，回傳此 session 專用的文字淨化函式。"""
     session_ref = f"{session.get('tool', '')}:{session.get('session_id', '')}"
+    return partial(_sanitize_text, policy=_effective_policy(), session_ref=session_ref)
+
+
+def sanitize_session(
+    session: NormalizedSession, sanitize: Callable[[str], str] | None = None
+) -> NormalizedSession:
+    """Return a sanitized copy while leaving the byte-preserved raw payload untouched."""
+    sanitize = sanitize or text_sanitizer(session)
+    sanitized: NormalizedSession = dict(session)
     for key in ("assistant_summary", "session_title", "cwd", "repo", "commit", "git_branch"):
         value = sanitized.get(key)
         if isinstance(value, str):
-            sanitized[key] = _sanitize_text(value, policy=policy, session_ref=session_ref)  # type: ignore[literal-required]
+            sanitized[key] = sanitize(value)  # type: ignore[literal-required]
     for key in ("user_prompts", "assistant_messages", "touched_files", "referenced_artifacts"):
         values = sanitized.get(key)
         if isinstance(values, list):
             sanitized[key] = [  # type: ignore[literal-required]
-                _sanitize_text(str(value), policy=policy, session_ref=session_ref) for value in values
+                sanitize(str(value)) for value in values
             ]
     messages = sanitized.get("assistant_messages") or []
     sanitized["assistant_summary"] = messages[-1] if messages else ""
