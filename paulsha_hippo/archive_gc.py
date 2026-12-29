@@ -23,7 +23,7 @@
   - pending-inbox：inbox 仍有該 session 的新 capture 或 `_slices` fragment
   - provenance-pinned：被 knowledge／inbox 的 `provenance.path` 引用（防線：不論子樹，
     刪了會讓 provenance 懸空，janitor `check_provenance_path` 會誤判 source_invalid）
-  - retention-window：落成時間或檔案 mtime 仍在保留窗內
+  - retention-window：落成時間或檔案 mtime 仍在保留窗內（預設 365 天；從未寫成筆記的 `no-findings` 不適用）
   - attribution-mismatch：檔名歸屬與 frontmatter 不一致
   - not-regular-file／unexpected-layout：symlink、目錄或非預期層級
 
@@ -48,7 +48,7 @@ from .ledger import processing
 SUBTREES: tuple[str, ...] = ("sessions", "fragments", "queue")
 # importer 的 frozen raw 來源：只列入統計，永不列為回收候選（見模組說明）。
 RAW_QUEUE_SUBTREE = "queue"
-DEFAULT_RETENTION_DAYS = 7.0
+DEFAULT_RETENTION_DAYS = 365.0
 _FRONTMATTER_HEAD_BYTES = 64 * 1024
 _HASH_SUFFIX = re.compile(r"--[0-9a-f]{12}$")
 _FRAGMENT_INDEX = re.compile(r"__\d{3,}$")
@@ -286,6 +286,8 @@ def _plan(memory_root: Path, *, now: datetime, retention_days: float,
           landed_states: frozenset[str]) -> dict[str, Any]:
     try:
         events = processing.fold_events(memory_root)
+        promoted_once = {event.get("session_key") for event in processing.iter_events(memory_root)
+                         if event.get("state") == "promoted"}
     except (processing.ProcessingLedgerError, OSError, UnicodeDecodeError) as exc:
         raise ArchiveGCError(f"processing ledger 無法讀取：{processing.sanitize_error_text(str(exc))}") from exc
     prefixes = _prefix_map(events)
@@ -326,7 +328,8 @@ def _plan(memory_root: Path, *, now: datetime, retention_days: float,
             keep("unknown-landed-at", entry)
             continue
         mtime = datetime.fromtimestamp(entry.mtime, tz=timezone.utc)
-        if now - max(landed_at, mtime) < window:
+        # 從未寫成筆記的 no-findings 不需要保留窗。
+        if (state != "no-findings" or key in promoted_once) and now - max(landed_at, mtime) < window:
             keep("retention-window", entry)
             continue
         if not _frontmatter_matches(memory_root, entry, key):

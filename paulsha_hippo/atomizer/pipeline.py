@@ -146,6 +146,27 @@ def _archive_fragments(memory_root: Path, fragment_paths: list[Path], now: str) 
         _move(frag_path, dst)
 
 
+def _discard_no_findings_inputs(
+    memory_root: Path, session_key: str, fragment_paths: list[Path], source_inbox_hash: object
+) -> None:
+    """刪除沒有產出筆記的這次輸入：fragment 與 split 時封存的 session 文件。
+
+    封存文件以內容雜湊比對，同 session 先前寫成筆記的封存不會被刪。raw capture
+    仍在 `archive/queue`。
+    """
+    for frag_path in set(fragment_paths):
+        frag_path.unlink(missing_ok=True)
+    if not isinstance(source_inbox_hash, str):
+        return
+    stem = session_key.replace(":", "__", 1)
+    names = (f"{stem}.md", f"{stem}--{source_inbox_hash[:12]}.md")
+    for month in (memory_root / "archive" / "sessions").glob("*"):
+        for path in (month / name for name in names):
+            if (path.is_file() and not path.is_symlink()
+                    and hashlib.sha256(path.read_bytes()).hexdigest() == source_inbox_hash):
+                path.unlink()
+
+
 def _cache_path(memory_root: Path, cache_key: str) -> Path | None:
     if not LLMPromoter.is_valid_cache_key(cache_key):
         return None
@@ -1089,7 +1110,12 @@ def _promote_pass(memory_root: Path, config: AtomizerConfig, config_hash: str, n
                     cache_key=cache_key,
                     **_promoter_metadata(promoter),
                 )
-                _archive_fragments(memory_root, [frag_path for frag_path, _ in fragments], now)
+                _discard_no_findings_inputs(
+                    memory_root,
+                    session_key,
+                    [frag_path for frag_path, _ in fragments],
+                    event.get("source_inbox_hash"),
+                )
                 promoter.clear_last_chunk_caches()
                 _clear_cache_key(memory_root, cache_key)
                 _clear_retry_counter(memory_root, cache_key)

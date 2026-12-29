@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -178,6 +178,7 @@ def store(tmp_path):
 
 def _gc(store: Store, **kwargs):
     kwargs.setdefault("now", NOW_DT)
+    kwargs.setdefault("retention_days", 7.0)
     return archive_gc.run_archive_gc(store.root, **kwargs)
 
 
@@ -217,6 +218,37 @@ def test_kept_reasons_cover_every_protection(store):
         "not-regular-file": 1,           # symlink
     }
     assert result["scanned"]["files"] == result["candidates"]["files"] + result["kept"]["files"]
+
+
+def test_default_retention_keeps_promoted_inputs_for_a_year(store):
+    young = archive_gc.run_archive_gc(store.root, now=NOW_DT)
+    old = archive_gc.run_archive_gc(store.root, now=NOW_DT + timedelta(days=330))
+
+    assert young["retention_days"] == 365.0
+    assert young["candidate_paths"] == []
+    assert set(old["candidate_paths"]) >= _expected_a(store)
+
+
+def test_no_findings_ignores_the_retention_window(store):
+    result = archive_gc.run_archive_gc(store.root, now=NOW_DT, include_no_findings=True)
+    f = store.files
+
+    assert set(result["candidate_paths"]) == {store.rel(f["e_doc"]), store.rel(f["e_frag"])}
+
+
+def test_no_findings_after_promoted_still_gets_the_retention_window(store):
+    """先寫成筆記、後來重跑才變成 no-findings：先前的封存仍要留滿保留窗。"""
+    store.events.append(_event("claude-code:sa", "no-findings", OLD_TS))
+    store.flush()
+
+    result = archive_gc.run_archive_gc(store.root, now=NOW_DT, include_no_findings=True)
+
+    assert not _expected_a(store) & set(result["candidate_paths"])
+
+
+def test_cli_default_retention_matches_the_module_default(store, capsys):
+    assert cli.main(["archive", "gc", "--memory-root", str(store.root), "--now", NOW]) == 0
+    assert json.loads(capsys.readouterr().out)["retention_days"] == archive_gc.DEFAULT_RETENTION_DAYS
 
 
 def test_retention_zero_releases_recent_landed_files(store):
@@ -329,7 +361,7 @@ def test_list_out_receives_the_deletion_list(store, tmp_path):
 
 
 def test_cli_dry_run_then_apply(store, capsys):
-    base = ["archive", "gc", "--memory-root", str(store.root), "--now", NOW]
+    base = ["archive", "gc", "--memory-root", str(store.root), "--retention-days", "7", "--now", NOW]
 
     assert cli.main(base) == 0
     dry = json.loads(capsys.readouterr().out)

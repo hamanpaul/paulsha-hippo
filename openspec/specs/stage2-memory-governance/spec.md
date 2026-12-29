@@ -530,13 +530,28 @@ The atomizer JSON extraction SHALL unwrap a top-level JSON object only when it c
 
 ### Requirement: Flow-through with archive retention
 
-Stage 2 SHALL keep working layers lean by moving consumed inputs out of the working layer into `archive/`, not by deleting them. After `split_pass`, the raw session MUST be moved to `archive/sessions/<YYYY-MM>/`. After `promote_pass`, the fragments MUST be moved to `archive/fragments/<YYYY-MM>/`. The raw layer MUST NOT retain processed sessions and `inbox/_slices/` MUST NOT retain promoted fragments, while the original content MUST remain recoverable under `archive/`.
+Stage 2 SHALL keep working layers lean by moving consumed inputs out of the working layer into `archive/`, not by deleting them. After `split_pass`, the raw session MUST be moved to `archive/sessions/<YYYY-MM>/`. After `promote_pass`, the fragments of a session that produced knowledge MUST be moved to `archive/fragments/<YYYY-MM>/`. The raw layer MUST NOT retain processed sessions and `inbox/_slices/` MUST NOT retain promoted fragments, while the original content MUST remain recoverable under `archive/`.
+
+A session that terminates as explicit `no-findings` has nothing worth keeping: its fragments and the archived session document of that same capture (matched by content hash) SHALL be deleted instead of archived. Archived inputs from an earlier capture of the same session that produced knowledge MUST NOT be affected, and `archive/queue/` MUST be left untouched.
+
+Archived inputs of `promoted` sessions SHALL be kept for at least 365 days by default and MUST NOT be deleted automatically afterwards; `hippo archive gc` SHALL only list expired files unless the operator passes `--apply`.
 
 #### Scenario: Working layers are emptied, archive retains evidence
 
 - **WHEN** a session has completed both passes
 - **THEN** the raw layer MUST NOT contain that session and `inbox/_slices/` MUST NOT contain its fragments
 - **THEN** `archive/sessions/` and `archive/fragments/` MUST contain the consumed inputs
+
+#### Scenario: Explicit no-findings leaves no derived copies
+
+- **WHEN** a session terminates as explicit `no-findings`
+- **THEN** its fragments and the archived session document of that capture MUST be deleted
+- **THEN** archived inputs of an earlier `promoted` capture of the same session and `archive/queue/` MUST remain
+
+#### Scenario: Expired promoted inputs wait for confirmation
+
+- **WHEN** archived inputs of a `promoted` session are older than the retention window
+- **THEN** `hippo archive gc` without `--apply` MUST list them and MUST NOT delete them
 
 ### Requirement: Semantic relations and tags
 

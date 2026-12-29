@@ -282,7 +282,7 @@ The canonical response SHALL be exactly an object with fields `schema_version`, 
 
 #### Scenario: Explicit no-findings terminates without a slice
 - **WHEN** every chunk returns a valid `no_findings` response with a non-empty reason
-- **THEN** the session SHALL enter terminal `no-findings`, archive its fragments, and never create a zero-slice promoted record
+- **THEN** the session SHALL enter terminal `no-findings`, delete its fragments, and never create a zero-slice promoted record
 
 #### Scenario: Unknown proposal field is soft-repaired without killing the response
 - **WHEN** a response contains valid proposals plus one proposal that carries a schema-unknown field such as `tags2`
