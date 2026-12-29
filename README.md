@@ -42,7 +42,7 @@ Project registry：設 `project_registry.auto_write: true`（預設 off）後，
 Push shortlist 雜訊基準線（#158）：設 `shortlist.push_shadow.enabled: true`（預設 off）後，prompt hook 照舊注入，另把「BM25 分數門檻＋最多 0–3 則」的確定性收窄結果寫進 `runtime/ledger/push_shadow.jsonl`（注入內容逐位元不變、不呼叫 LLM）；`hippo shortlist eval` 在凍結 query 集上輸出 Precision@3／Noise@3／Relevant-missed@12／注入字元量並校準門檻。格式、指標與校準方式見 `docs/push-shadow-baseline.md`。
 Decision model：建立 `~/.config/paulsha-hippo/decision-model.env`（權限 0600，不進 repo）後，提問短清單改由設定的模型排序；沒設定、逾時或失敗時沿用 BM25 順序。提問與候選筆記會送到該服務，範圍由 `HIPPO_DECISION_MODEL_PROJECTS` 控制，見 [`docs/decision-model.md`](docs/decision-model.md)。
 Task memory provider：`hippo task-memory provide|fetch` 提供給外部 adapter 使用的 stdin/stdout JSON protocol；它只接受明確授權 Hippo 且能由 project registry 唯一映射的 repo，並以 manifest/hash 限制 note fetch。公開 `paulsha-cortex` 的合格任務預設以 JEV System One R75 同步重排。設定外送所需的憑證和私有字詞清單後，將送出任務意圖及允許的候選摘錄。可設 `HIPPO_TASK_MEMORY_RERANK=off` 停用，明確指定的 `ab`、`shadow` 仍生效。詳見 [授權、回退與操作方式](docs/task-memory-provider.md)。
-蒸餾只使用宣告式 external headless profiles：Tier 1 `claude`/`codex`、Tier 2 `agy`/`cg`、Tier 3 `co-gem`/`claude-gem`/custom local。每個 profile 自訂 traits、task classes、model、effort 與 tokenized argv；prompt 一律走 stdin，fallback 順序與 bounded budget 見 `docs/backend-matrix.md`。
+蒸餾只使用宣告式 external headless profiles：Tier 1 `claude`/`codex`、Tier 2 `agy`/`cg`、Tier 3 `co-gem`/`claude-gem`/custom local。每個 profile 自訂 traits、task classes、model、effort 與 tokenized argv；prompt 一律走 stdin。內建只啟用 `claude` 與 `codex`，其餘須先安裝對應的 CLI 或 launcher 再啟用。fallback 順序、bounded budget 與啟用方式見 `docs/backend-matrix.md`。
 
 ## 架構
 

@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+from paulsha_hippo.agent_profiles import default_profiles
+
 LAUNCHER = Path(__file__).resolve().parent.parent / "launchers" / "agy-headless"
 
 FAKE_AGY = """#!/usr/bin/env python3
@@ -78,6 +80,17 @@ def test_prompt_is_print_value_and_plan_mode_is_not_used(tmp_path):
     done, argv = _run(tmp_path, "--model", "gemini-4-neon-high", "--effort", "high")
     assert done.returncode == 0
     assert argv == ["--model", "gemini-4-neon-high", "--sandbox", "--print", "PROMPT"]
+
+
+def test_builtin_profile_command_reaches_agy_with_the_stdin_prompt(tmp_path):
+    """內建 agy profile 的 argv 必須是這支 launcher 接受的呼叫方式（議題 212）。"""
+    profile = next(profile for profile in default_profiles() if profile.id == "agy")
+    executable, *args = profile.render_argv()
+    assert executable == LAUNCHER.name
+    assert args[-2:] == ["--headless", "--stdin"]  # _launch 會補上這兩個
+    done, argv = _run(tmp_path, *args[:-2], reply="OK\n")
+    assert (done.returncode, done.stdout) == (0, "OK\n")
+    assert argv[-2:] == ["--print", "PROMPT"]
 
 
 def test_default_sentinel_and_bare_model_get_an_effort_tier(tmp_path):

@@ -120,6 +120,14 @@ Each profile SHALL declare at least `id`, `tier`, `priority`, typed `traits`, al
 - **WHEN** an agent template contains `{PROMPT}`, shell interpolation, or a prompt argument
 - **THEN** configuration validation SHALL fail before any session content reaches a process argument or process list
 
+#### Scenario: Built-in commands accept the prompt from stdin
+- **WHEN** Hippo ships a built-in profile or backend preset
+- **THEN** its `argv` MUST NOT end with a flag that requires a value. A built-in profile whose executable is a launcher that Hippo does not install SHALL ship disabled, and the matching preset SHALL be reported as unavailable by `hippo doctor` and rejected by `hippo init --backend`
+
+#### Scenario: Operator-defined profile reuses a built-in id
+- **WHEN** the canonical config defines a profile with the same `id` as a built-in one
+- **THEN** Hippo SHALL use that profile exactly as declared and MUST NOT merge, rewrite, or disable it based on the built-in definition
+
 #### Scenario: Unsupported effort is rejected
 - **WHEN** configured effort is not in that profile's `supported_efforts`
 - **THEN** configuration validation SHALL fail rather than passing a guessed flag or silently changing effort

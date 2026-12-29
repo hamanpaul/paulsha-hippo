@@ -16,6 +16,7 @@
 - 以「Task」「Report」「Todo」開頭的一般標題不再被判為空泛，避免整個 session 因此被擱置。字首規則改為只套用在 slug（純 ASCII、不含空白），例如 `task-cockpit-swap`。
 - 一個 session 裡有筆記的標題修正後仍空泛時，只有那一則不發布，其他筆記照常發布；被擋下的筆記記在 processing ledger 的 `dropped_findings`（議題 210）。
 - `contrib/local-harness` 的 `agy-headless`：不再使用 `--mode plan`（agy 可能改回待核可的計畫，而不是要求的輸出），去除回覆外層的 Markdown fence，預設模型改為 `gemini-4-neon-high`（agy 已不接受原本的 `gemini-3.6-flash-high`）。
+- 內建的 `agy` 蒸餾設定改用 `agy-headless` launcher 並預設停用；原本的 argv 一執行就失敗，`hippo doctor` 卻顯示可用（議題 212）。
 
 ### Docs
 
