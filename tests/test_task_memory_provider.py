@@ -165,6 +165,50 @@ def test_configured_memory_alias_does_not_follow_note_symlinks(tmp_path):
         provider.provide(_envelope())
 
 
+def _borrowed_knowledge(tmp_path):
+    """docs/storage-layout.md 的建議佈局：memory_root 是真實目錄，knowledge 是指向庫外的 symlink。"""
+    root, store = tmp_path / "memory", tmp_path / "vault" / "knowledge"
+    root.mkdir()
+    store.mkdir(parents=True)
+    (root / "knowledge").symlink_to(store, target_is_directory=True)
+    return root, store
+
+
+def _provider_returning(root, path):
+    provider = _provider(root)
+    provider.search_fn = lambda _root, _query, **_kwargs: [{
+        "slice_id": "note-1", "project": "hippo-demo", "title": "Scoped parser boundary", "path": str(path),
+    }]
+    return provider
+
+
+def test_symlinked_knowledge_accepts_configured_and_physical_paths(tmp_path):
+    root, store = _borrowed_knowledge(tmp_path)
+    alias = tmp_path / "alias"
+    alias.symlink_to(root, target_is_directory=True)
+
+    for memory_root in (root, alias):
+        for indexed in (memory_root / "knowledge", root / "knowledge", store):
+            provider = _provider_returning(root, indexed / "note-1.md")
+            provider.memory_root = memory_root
+            payload = provider.provide(_envelope())
+            assert [item["note_id"] for item in payload["candidates"]] == ["note-1"]
+
+
+@pytest.mark.parametrize("kind", ["note", "directory", "dotdot"])
+def test_symlinked_knowledge_still_rejects_links_and_dotdot_beneath_it(tmp_path, kind):
+    root, store = _borrowed_knowledge(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "note-1.md").write_text(NOTE_TEXT, encoding="utf-8")
+    (store / "linked.md").symlink_to(outside / "note-1.md")
+    (store / "linked").symlink_to(outside, target_is_directory=True)
+    relative = {"note": "linked.md", "directory": "linked/note-1.md", "dotdot": "sub/../note-1.md"}[kind]
+
+    with pytest.raises(TaskMemoryProviderError):
+        _provider_returning(root, f"{root}/knowledge/{relative}").provide(_envelope())
+
+
 def test_no_candidates_returns_valid_empty_manifest(tmp_path):
     provider = _provider(tmp_path, search_fn=lambda *_args, **_kwargs: [])
 

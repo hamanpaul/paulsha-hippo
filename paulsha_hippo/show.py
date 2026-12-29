@@ -13,11 +13,15 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
-from paulsha_hippo.moc import frontmatter_io as fio
-
 
 class ShowError(Exception):
     pass
+
+
+def _is_note(memory_root: Path, path: Path) -> bool:
+    """既存檔案，且解析 symlink 後仍在 knowledge 內。邊界取 knowledge 自身的實體路徑：memory root
+    或 knowledge 本身都可以是 symlink（見 docs/storage-layout.md），單一筆記則不得連到庫外。"""
+    return path.is_file() and path.resolve().is_relative_to((memory_root / "knowledge").resolve())
 
 
 def _indexed_path(memory_root: Path, slice_id: str) -> Path | None:
@@ -31,16 +35,16 @@ def _indexed_path(memory_root: Path, slice_id: str) -> Path | None:
     except sqlite3.Error:
         return None
     path = Path(row[0]) if row and row[0] else None
-    if path is None or not path.name.endswith(f"--{slice_id}.md") or not path.is_file():
+    if path is None or not path.name.endswith(f"--{slice_id}.md"):
         return None
     # 索引存絕對路徑；memory root 搬移或複製後可能仍指向舊 root。
-    return path if path.resolve().is_relative_to((memory_root / "knowledge").resolve()) else None
+    return path if _is_note(memory_root, path) else None
 
 
 def resolve_ref(memory_root: Path, ref: str) -> Path:
-    """``ref`` 是既存路徑則直接用；否則視為 slice_id，於 knowledge 目錄下唯一比對檔名。"""
+    """``ref`` 是 knowledge 內的既存路徑則直接用；否則視為 slice_id，於 knowledge 目錄下唯一比對檔名。"""
     candidate = Path(ref)
-    return candidate if candidate.is_file() else _resolve_id(memory_root, ref)
+    return candidate if _is_note(memory_root, candidate) else _resolve_id(memory_root, ref)
 
 
 def _resolve_id(memory_root: Path, ref: str) -> Path:
@@ -49,13 +53,14 @@ def _resolve_id(memory_root: Path, ref: str) -> Path:
     if indexed is not None:
         return indexed
     hits = (
-        sorted((memory_root / "knowledge").rglob(f"*--{ref}.md"))
+        sorted(p for p in (memory_root / "knowledge").rglob(f"*--{ref}.md") if _is_note(memory_root, p))
         if (memory_root / "knowledge").is_dir()
         else []
     )
     if len(hits) != 1:
         raise ShowError(
             f"show: {ref}: {'not found' if not hits else 'ambiguous'} ({len(hits)} match)"
+            f" in {memory_root / 'knowledge'}"
         )
     return hits[0]
 
@@ -117,15 +122,14 @@ def _cites(fm: dict) -> str:
     )
 
 
-def render_agent_view(path: Path) -> str:
+def render_agent_view(fm: dict, body: str, *, fallback_title: str) -> str:
     """精簡 header（人類語意欄位＋六鍵 provenance 中的 commit/commit_source）＋原文 body。"""
-    fm, body = fio.read(path.read_text(encoding="utf-8"))
     prov = fm.get("provenance") if isinstance(fm.get("provenance"), dict) else {}
     commit = str(prov.get("commit") or "_unknown")
     if prov.get("commit_source"):
         commit = f"{commit}({prov['commit_source']})"
     header = [
-        f"# {fm.get('title') or fm.get('atom_title') or path.stem}",
+        f"# {fm.get('title') or fm.get('atom_title') or fallback_title}",
         " | ".join(
             [
                 f"slice_id: {fm.get('slice_id', '')}",

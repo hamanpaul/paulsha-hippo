@@ -553,19 +553,19 @@ def _read_note(memory_root: Path, hit: Mapping[str, Any]) -> dict[str, str]:
 
 
 def _read_beneath_knowledge(memory_root: Path, raw_path: str) -> tuple[bytes, os.stat_result]:
-    root = memory_root.resolve() / "knowledge"
+    # knowledge 這一層由使用者的佈局決定，可以是 symlink（docs/storage-layout.md），先解析再開；
+    # 它底下的每一層仍以 O_NOFOLLOW 逐層開啟。
+    root = (memory_root / "knowledge").resolve()
     candidate = Path(raw_path)
     if not candidate.is_absolute() or ".." in candidate.parts:
         raise TaskMemoryProviderError("scope-mismatch")
     # The index may retain the configured memory-root alias. Never resolve a
     # hit's own components, which must still pass the no-follow walk below.
-    configured = memory_root.absolute() / "knowledge"
-    if candidate.is_relative_to(configured):
-        relative = candidate.relative_to(configured)
-    elif candidate.is_relative_to(root):
-        relative = candidate.relative_to(root)
-    else:
+    prefixes = (memory_root.absolute() / "knowledge", memory_root.resolve() / "knowledge", root)
+    prefix = next((p for p in prefixes if candidate.is_relative_to(p)), None)
+    if prefix is None:
         raise TaskMemoryProviderError("scope-mismatch")
+    relative = candidate.relative_to(prefix)
     if not relative.parts or candidate.suffix.lower() != ".md":
         raise TaskMemoryProviderError("scope-mismatch")
 

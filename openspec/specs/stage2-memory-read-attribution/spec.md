@@ -36,6 +36,10 @@ read 歸因對齊 SHALL 以絕對路徑（realpath）為主鍵比對 offered 映
 
 系統 SHALL 提供 `hippo show <slice_id|path> [--memory-root <root>] [--agent] [--tool <tool> --session-id <sid>]`。`--agent` 輸出 SHALL 只含 ≤ 8 行 header（title、slice_id、project、captured_at、artifact_kind、supersedes、`commit (commit_source)`、cites）與 slice body，MUST NOT 含 `distiller`、`checksum`、`publication_id`、attempts 或其他 provenance 機器欄位；輸出 bytes SHALL ≤ body 長度 + 400。唯一例外見下方「附上 applied 回報指引」場景。
 
+#### Scenario: knowledge 之外的檔案不輸出
+- **WHEN** ref 是 `<root>/knowledge` 以外的既存檔案（含 `<root>` 內其他目錄），或 knowledge 內連到外部的 symlink
+- **THEN** `show` SHALL exit 1、stdout 為空，且 MUST NOT 寫 read 事件；範圍以解析 symlink 後的 `<root>/knowledge` 實體目錄為準，`<root>` 或 `<root>/knowledge` 本身是 symlink 時 SHALL 照常可讀
+
 #### Scenario: 精簡輸出的閱讀事件
 - **WHEN** 代理使用 show 讀取切片
 - **THEN** 同時給定 `--tool` 與 `--session-id` 時，`show` SHALL 以與 PostToolUse Read hook 相同的 schema append 一筆 read 事件至 `runtime/ledger/memory_usage.jsonl`（`ts`、`session_id`、`tool`、`project`、`sl_id`、`path`、`source:"read"`、`offered`），`offered` 依該 session 的 offered 映射 `by_id` 判定；未給定兩參數時 MUST NOT 寫事件。歸因失敗（映射缺失、ledger 不可寫等）MUST NOT 影響輸出且 exit 0。經 `show` 記錄的 read SHALL 與 Read hook 的 read 同等計入 KPI 看過率（以 unique note 計，同一 slice 兩種來源不重複計數）。
