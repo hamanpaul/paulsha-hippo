@@ -172,7 +172,7 @@ offered pool（檢索 index 與 brief / 短清單）SHALL 排除 canary/smoke fi
 
 ### Requirement: generic 標題 artifact 之非刪除級池排除
 
-系統 SHALL 提供 title 級純函式 `is_generic_title(title)`：將 title 正規化（小寫、空白與底線折成 `-`）後，恰為 `overview` / `problem` / `untitled` / `review-summary` / `report` / `task` / `todo`，或以 `report-` / `task-` / `todo-` 為字首者，判為 generic 標題（session 產物型標籤、非知識原子）。
+系統 SHALL 提供 title 級純函式 `is_generic_title(title)`：將 title 正規化（小寫、空白與底線折成 `-`）後，恰為 `overview` / `problem` / `untitled` / `review-summary` / `report` / `task` / `todo` 者，判為 generic 標題（session 產物型標籤、非知識原子）。原標題為 slug（去除首尾空白後，純 ASCII 且不含空白）且正規化後以 `report-` / `task-` / `todo-` 為字首者，亦判為 generic；含空白或非 ASCII 字元的標題 MUST NOT 僅因字首而判為 generic。
 
 #### Scenario: 重建檢索池時的排除條件
 - **WHEN** 索引器檢查切片標題
@@ -188,6 +188,8 @@ offered pool（檢索 index 與 brief / 短清單）SHALL 排除 canary/smoke fi
 - **WHEN** 以 `overview`、`Review Summary`、`todo_cleanup`、`task-cockpit-swap` 呼叫 `is_generic_title`
 - **THEN** 回傳值 SHALL 皆為 True
 - **WHEN** 以 `overview-of-uart-pinmux`、`problem-with-dma-burst`、`單一-com0-死因未解`、空字串呼叫 `is_generic_title`
+- **THEN** 回傳值 SHALL 皆為 False
+- **WHEN** 以 `Task 邊界越界回退`、`task_type 四軸分類互不相容問題`、`Report Testpilot` 呼叫 `is_generic_title`
 - **THEN** 回傳值 SHALL 皆為 False
 
 #### Scenario: session_title generic 不致排除

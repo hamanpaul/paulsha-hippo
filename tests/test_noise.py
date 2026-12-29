@@ -208,8 +208,9 @@ def test_is_generic_title_hits_and_misses():
         "report-testpilot",
         "task-cockpit-swap",
         "todo_cleanup",
-        "TODO list",
-        "Report Testpilot",
+        "Task-Cockpit-Swap",
+        " todo__cleanup ",
+        "report-",
     )
     misses = (
         "",
@@ -221,6 +222,13 @@ def test_is_generic_title_hits_and_misses():
         "release-v0-2-0-preparation-execution",
         "todos",
         "subtask-routing",
+        # 字首規則只看 slug：有空白或非 ASCII 字元的是一般標題（議題 210）
+        "Task Memory 跨卡重複交付無關筆記",
+        "task_type 四軸分類互不相容問題",
+        "Task 邊界越界回退",
+        "task-跨卡重複交付",
+        "Report Testpilot",
+        "TODO list",
     )
 
     for title in hits:
@@ -236,8 +244,11 @@ def test_pool_exclude_reason_generic_title():
         {"artifact_kind": "report", "title": "overview"}
     ) == "generic-title"
     assert pool_exclude_reason(
-        {"artifact_kind": "report", "atom_title": "Report Testpilot"}
+        {"artifact_kind": "report", "atom_title": "report-testpilot"}
     ) == "generic-title"
+    assert pool_exclude_reason(
+        {"artifact_kind": "report", "atom_title": "Task 邊界越界回退"}
+    ) is None
     assert pool_exclude_reason(
         {"artifact_kind": "report", "session_title": "TODO"}
     ) is None

@@ -835,7 +835,7 @@ def test_build_index_excludes_generic_title(tmp_path):
     from paulsha_hippo.moc import search as S
 
     mr = tmp_path
-    generic_title = "Report Testpilot"
+    generic_title = "report-testpilot"
     generic_sid = "sl-generic0000000"
     concrete_title = "uart-pinmux-diagnosis"
     concrete_sid = "sl-concrete000000"

@@ -217,11 +217,11 @@ def pool_exclude_reason(frontmatter: Mapping[str, object]) -> str | None:
         return "generic-title"
     return None
 
-# --- generic-title pool exclusion: normalized exact/prefix match only (#178) ---
+# --- generic-title pool exclusion: normalized exact match or slug prefix only (#178, #210) ---
 _GENERIC_EXACT_TITLES = frozenset(
     {"overview", "problem", "untitled", "review-summary", "report", "task", "todo"}
 )
-_GENERIC_TITLE_PREFIX = re.compile(r"^(?:report|task|todo)-")
+_GENERIC_TITLE_SLUG = re.compile(r"(?:report|task|todo)[-_][!-~]*")  # [!-~]：可見 ASCII，不含空白
 
 
 # --- episodic demotion (#136 fix 4，review round 1 收緊強弱訊號): session-state句
@@ -362,16 +362,16 @@ def episodic_reason(title: object, body: str) -> str | None:
 
 
 def is_generic_title(title: object) -> bool:
-    """True when title normalizes to an exact generic label or allowed prefix.
+    """True when title is an exact generic label or a generic-prefixed slug.
 
-    Normalization lower-cases, trims, and collapses whitespace/underscores to ``-``.
-    Match rules are limited to exact titles in ``_GENERIC_EXACT_TITLES`` or the
-    ``report-`` / ``task-`` / ``todo-`` prefix regex. Contains-style matches do
-    not count, and falsy/empty inputs return ``False``.
+    Exact labels are compared after lower-casing, trimming, and collapsing
+    whitespace/underscores to ``-``. The ``report`` / ``task`` / ``todo`` prefix
+    counts only for slugs (ASCII, no whitespace) such as ``task-cockpit-swap``;
+    a sentence that merely starts with "Task" is a specific title. Contains-style
+    matches do not count, and falsy/empty inputs return ``False``.
     """
     if not title:
         return False
-    normalized = re.sub(r"[\s_]+", "-", str(title).strip().lower())
-    if not normalized:
-        return False
-    return normalized in _GENERIC_EXACT_TITLES or _GENERIC_TITLE_PREFIX.match(normalized) is not None
+    text = str(title).strip().lower()
+    return (re.sub(r"[\s_]+", "-", text) in _GENERIC_EXACT_TITLES
+            or _GENERIC_TITLE_SLUG.fullmatch(text) is not None)

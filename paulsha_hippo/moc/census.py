@@ -238,11 +238,13 @@ def _corpus_from_roots(roots: "tuple[str, ...]") -> _CensusCorpus:
 def _census_generic_title(title: object) -> bool:
     if not title:
         return False
-    normalized = re.sub(r"[\s_]+", "-", str(title).strip().lower())
-    if not normalized:
-        return False
-    return (normalized in _GENERIC_EXACT_TITLES
-            or _GENERIC_TITLE_PREFIX.match(normalized) is not None)
+    text = str(title).strip().lower()
+    normalized = re.sub(r"[\s_]+", "-", text)
+    if normalized in _GENERIC_EXACT_TITLES:
+        return True
+    # 字首規則只適用 slug：純 ASCII 且不含空白。
+    is_slug = text.isascii() and len(text.split()) == 1
+    return is_slug and _GENERIC_TITLE_PREFIX.match(normalized) is not None
 
 
 def _census_tags_invalid(tags: object) -> bool:
