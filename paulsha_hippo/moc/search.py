@@ -12,6 +12,7 @@ import hashlib
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from itertools import islice
 from pathlib import Path
 from typing import Iterator
 
@@ -430,6 +431,28 @@ def build_index(
         )
 
 
+def create_slice_tables(conn: sqlite3.Connection) -> None:
+    """本機索引與共用筆記的混合索引（``shared_knowledge``）共用同一份 schema。"""
+    conn.execute("CREATE VIRTUAL TABLE slices_fts USING fts5("
+                 "slice_id UNINDEXED, project, title, tags, body, tokenize='unicode61')")
+    # read_count/last_read_at (v5): usage-boost aggregation for search()
+    # ranking; NOT NULL DEFAULT 0 / NULL so any row insert without usage
+    # data (the common case) is an explicit zero-boost row, and legacy
+    # readers of this table via schema introspection can still fall back.
+    conn.execute("CREATE TABLE slice_meta (slice_id TEXT PRIMARY KEY, project TEXT, "
+                 "captured_at TEXT, active INTEGER, link_weight INTEGER, path TEXT, "
+                 "read_count INTEGER NOT NULL DEFAULT 0, last_read_at TEXT)")
+
+
+def load_note(path: Path) -> "tuple[dict, str]":
+    """回傳（frontmatter, 內文）；frontmatter 優先取自本輪 dream 的快取。"""
+    text = path.read_text(encoding="utf-8")
+    fm = fm_cache.get(path)
+    if fm is None:
+        return fio.read(text)
+    return fm, text[text.index("\n---\n", 3) + 5:]
+
+
 def _build_index_locked(
     memory_root: Path,
     link_weights: dict[str, int],
@@ -466,15 +489,7 @@ def _build_index_locked(
 
     conn = sqlite3.connect(tmp_path)
     try:
-        conn.execute("CREATE VIRTUAL TABLE slices_fts USING fts5("
-                     "slice_id UNINDEXED, project, title, tags, body, tokenize='unicode61')")
-        # read_count/last_read_at (v5): usage-boost aggregation for search()
-        # ranking; NOT NULL DEFAULT 0 / NULL so any row insert without usage
-        # data (the common case) is an explicit zero-boost row, and legacy
-        # readers of this table via schema introspection can still fall back.
-        conn.execute("CREATE TABLE slice_meta (slice_id TEXT PRIMARY KEY, project TEXT, "
-                     "captured_at TEXT, active INTEGER, link_weight INTEGER, path TEXT, "
-                     "read_count INTEGER NOT NULL DEFAULT 0, last_read_at TEXT)")
+        create_slice_tables(conn)
         if cjk_experiment:
             conn.execute("CREATE VIRTUAL TABLE cjk_fts USING fts5(slice_id UNINDEXED, terms)")
         knowledge = memory_root / "knowledge"
@@ -535,12 +550,7 @@ def _build_index_locked(
             （否則 fate 分割總和會失衡、reconcile 誤報）。
             """
             try:
-                text = fpath.read_text(encoding="utf-8")
-                fm = fm_cache.get(fpath)
-                if fm is None:
-                    fm, body = fio.read(text)
-                else:
-                    body = text[text.index("\n---\n", 3) + 5:]
+                fm, body = load_note(fpath)
             except (OSError, UnicodeDecodeError) as exc:
                 coverage["invalid_frontmatter"] += 1
                 warnings.append(f"index: unreadable {fpath.name} ({exc})")
@@ -699,8 +709,25 @@ def _row_read_count(row: tuple) -> int:
 
 
 def search(memory_root: Path, query: str, *, project: str | None, limit: int,
-           include_decayed: bool) -> list[dict]:
-    path = index_path(memory_root)
+           include_decayed: bool, shared: bool = False) -> list[dict]:
+    """``shared=True`` 且有指定專案時改查混合索引（議題 222）；它不可用時照舊查本機索引。"""
+    if shared and project:
+        from .. import shared_knowledge
+
+        target = shared_knowledge.query_target(memory_root, project)
+        if target is not None:
+            path, key, shared_root = target
+            try:
+                return _search_db(path, query, project=key, limit=limit, include_decayed=include_decayed,
+                                  shared_root=shared_root)
+            except (SearchIndexError, sqlite3.Error):
+                pass
+    return _search_db(index_path(memory_root), query, project=project, limit=limit,
+                      include_decayed=include_decayed)
+
+
+def _search_db(path: Path, query: str, *, project: str | None, limit: int, include_decayed: bool,
+               shared_root: Path | None = None) -> list[dict]:
     if not path.exists():
         raise SearchIndexError("search index not built; run the dream/moc pass first")
     # issue #98：查詢一律經 retrieval.to_fts_query() 淨化後才進 FTS5（單一
@@ -755,6 +782,12 @@ def search(memory_root: Path, query: str, *, project: str | None, limit: int,
             return (base_score - boost, base_score, row[0])
 
         ranked = sorted(rows, key=_sort_key)
+    if shared_root is not None:
+        # 別台可能在建索引後才撤下筆記。逐筆取到湊滿為止，不對全部命中做 stat。
+        prefix = f"{shared_root}{os.sep}"
+        ranked = islice((r for r in ranked if not r[6].startswith(prefix) or os.path.isfile(r[6])), max(limit, 0))
+    else:
+        ranked = ranked[:limit]
     return [{"slice_id": r[0], "project": r[1], "title": r[2], "score": r[3], "path": r[6],
               "captured_at": r[7]}
-            for r in ranked[:limit]]
+            for r in ranked]

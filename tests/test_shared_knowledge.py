@@ -190,3 +190,167 @@ def test_export_never_touches_other_hosts(env):
     S.build_index(memory, link_weights={})
     SK.export_notes(memory, shared)
     assert snapshot(shared / "host-b") == before
+
+
+# --- 混合索引與搜尋 ---
+
+def find(memory: Path, query="SerialWrap", project="proj", limit=10, shared=True, **kwargs) -> list[str]:
+    hits = S.search(memory, query, project=project, limit=limit, include_decayed=False, shared=shared, **kwargs)
+    return [hit["slice_id"] for hit in hits]
+
+
+def refresh(memory: Path, weights=None):
+    """本機建索引後同步，等同 dream 的最後一步。"""
+    S.build_index(memory, link_weights=weights or {})
+    return SK.sync(memory)
+
+
+def test_shared_note_is_found_across_project_names(env):
+    memory, shared = env
+    local_note(memory, project="widget")
+    other_note(shared, project="git.example/Team/Widget")
+    stats, warnings = refresh(memory)
+    assert warnings == [] and stats["notes"] == 1 and stats["projects"] == 1
+    for name in ("widget", "Widget", "git.example/Team/Widget"):
+        assert sorted(find(memory, project=name)) == [LOCAL, OTHER]
+    assert find(memory, project="widget", shared=False) == [LOCAL]
+
+
+def test_search_without_project_stays_local(env):
+    memory, shared = env
+    local_note(memory)
+    other_note(shared)
+    refresh(memory)
+    assert find(memory, project=None) == [LOCAL]
+
+
+def test_unshared_project_ranks_identically(env):
+    memory, shared = env
+    for i in range(6):
+        local_note(memory, f"sl-{i:016x}", project="alone", body="UART 執行層 " + "補充 " * i)
+    other_note(shared)
+    refresh(memory, {"sl-0000000000000003": 4})
+    results = [S.search(memory, "UART", project="alone", limit=6, include_decayed=False, shared=flag)
+               for flag in (True, False)]
+    assert len(results[0]) == 6 and results[0] == results[1]
+
+
+def test_local_ranking_inputs_are_copied(env):
+    """本機筆記的關聯權重與淡出狀態沿用本機索引。"""
+    memory, shared = env
+    local_note(memory)
+    local_note(memory, "sl-00000000000000a2")
+    local_note(memory, "sl-00000000000000a3")
+    decay(memory, "sl-00000000000000a3")
+    other_note(shared, title="別的主題", body="沒有命中")
+    refresh(memory, {"sl-00000000000000a2": 5})
+    assert find(memory) == ["sl-00000000000000a2", LOCAL]
+
+
+def test_shared_note_weight_is_its_related_count(env):
+    memory, shared = env
+    other_note(shared, "sl-00000000000000b1")
+    other_note(shared, "sl-00000000000000b2", related=5)
+    refresh(memory)
+    assert find(memory) == ["sl-00000000000000b2", "sl-00000000000000b1"]
+
+
+def test_bad_shared_files_are_skipped(env, tmp_path):
+    memory, shared = env
+    folder = shared / "host-b"
+    other_note(shared)
+    (folder / "sl-00000000000000c1.md").write_text("", encoding="utf-8")            # 只同步到一半
+    (folder / "sl-00000000000000c2.md").write_bytes(b"\xff\xfe\x00")
+    other_note(shared, "sl-00000000000000c3", name="sl-00000000000000c4.md")          # id 與檔名不同
+    other_note(shared, "sl-00000000000000c5", extra="tags: [1]\n")
+    other_note(shared, "sl-00000000000000c6", project='""')
+    (folder / "sl-00000000000000c7.md").symlink_to(note(tmp_path, "sl-00000000000000c7"))
+    other_note(shared, "sl-00000000000000c8", name="sl-00000000000000c8 1.md")       # 同步衝突副本
+    (folder / "README.md").write_text("說明", encoding="utf-8")
+    stats, warnings = refresh(memory)
+    assert find(memory) == [OTHER]
+    assert stats["notes"] == 1 and stats["skipped"] == 6 and warnings == []
+
+
+def test_own_folder_is_not_read_back(env):
+    memory, shared = env
+    local_note(memory)
+    other_note(shared, "sl-00000000000000a9", host="host-a")
+    refresh(memory)
+    assert find(memory) == [LOCAL]
+
+
+def test_duplicate_id_prefers_local_then_first_host(env):
+    memory, shared = env
+    local_note(memory)
+    other_note(shared, LOCAL)
+    other_note(shared, OTHER, host="host-c")
+    other_note(shared, OTHER, host="host-b")
+    stats, warnings = refresh(memory)
+    hits = S.search(memory, "SerialWrap", project="proj", limit=10, include_decayed=False, shared=True)
+    paths_by_id = {hit["slice_id"]: hit["path"] for hit in hits}
+    assert len(hits) == 2 and warnings == [] and stats["skipped"] == 2
+    assert "/knowledge/" in paths_by_id[LOCAL] and "/host-b/" in paths_by_id[OTHER]
+
+
+def test_withdrawn_file_is_skipped_and_limit_still_filled(env):
+    memory, shared = env
+    local_note(memory)
+    best = other_note(shared, related=9)
+    other_note(shared, "sl-00000000000000b2")
+    refresh(memory)
+    assert find(memory, limit=2)[0] == OTHER
+    best.unlink()
+    assert sorted(find(memory, limit=2)) == [LOCAL, "sl-00000000000000b2"]
+
+
+@pytest.mark.parametrize("case", ["corrupt", "older", "missing", "setting-removed"])
+def test_falls_back_to_local_index(env, case):
+    memory, shared = env
+    local_note(memory)
+    other_note(shared)
+    refresh(memory)
+    assert OTHER in find(memory)
+    mixed = SK.index_path(memory)
+    if case == "corrupt":
+        mixed.write_bytes(b"not a database" * 100)
+    elif case == "older":
+        S.build_index(memory, link_weights={})
+    elif case == "missing":
+        mixed.unlink()
+    else:
+        configure(shared_knowledge='""')
+    assert find(memory) == [LOCAL]
+
+
+def test_truncated_index_falls_back_during_query(env):
+    """開得起來、但查詢途中才發現損壞時，仍要回本機結果。"""
+    memory, shared = env
+    local_note(memory)
+    for i in range(200):
+        other_note(shared, f"sl-{i:016x}", body="SerialWrap 執行 " * 40)
+    refresh(memory)
+    mixed = SK.index_path(memory)
+    data = bytearray(mixed.read_bytes())
+    data[8192:] = b"\x5a" * (len(data) - 8192)
+    mixed.write_bytes(bytes(data))
+    assert find(memory) == [LOCAL]
+
+
+def test_local_index_is_untouched(env):
+    memory, shared = env
+    local_note(memory)
+    other_note(shared)
+    S.build_index(memory, link_weights={})
+    before = S.index_path(memory).read_bytes()
+    SK.sync(memory)
+    assert S.index_path(memory).read_bytes() == before
+
+
+def test_sync_reports_failure_as_warning(env, monkeypatch):
+    memory, shared = env
+    local_note(memory)
+    S.build_index(memory, link_weights={})
+    monkeypatch.setattr(SK, "export_notes", lambda *a: (_ for _ in ()).throw(OSError("disk full")))
+    stats, warnings = SK.sync(memory)
+    assert stats == {} and len(warnings) == 1 and "disk full" in warnings[0]
