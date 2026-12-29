@@ -1,18 +1,21 @@
 #!/usr/bin/env bash
 #
 # agy-headless — hippo external-agent launcher bridging the hippo contract to
-# the agy CLI (Antigravity / gemini-3.6-flash).
+# the agy CLI (Antigravity / gemini-4-neon).
 #
 # Contract (docs/backend-matrix.md):
 #   agy-headless --model {MODEL} --effort {EFFORT} --headless --stdin
 #   - prompt arrives on stdin; agy only accepts it as --print argv, so this
 #     wrapper bridges (hippo chunks are capped ~48KB, well under MAX_ARG_STRLEN)
+#   - a Markdown fence around the reply is stripped; hippo wants bare JSON
 #
-# NOTE (operator override, 2026-07-23): backend-matrix keeps agy out of the
-# Dream atomization eligible set because it has no provable zero-tool flag.
-# Paul explicitly approved using it for the one-off real-content backlog
-# round 1 (agy first pass, cg re-distill for high-value sessions), with
-# --mode plan --sandbox as mitigation.
+# NOTE: backend-matrix keeps agy out of the default Dream atomization set because
+# it has no provable zero-tool flag (not because of session length). Enabling it
+# there is an operator decision. --sandbox does not override a permissive agy
+# permissions.allow (e.g. command(*), write_file(*)), so check that setting first.
+#
+# --mode plan is deliberately not used: agy may then answer with a plan awaiting
+# approval instead of the requested output, and it did not block shell writes.
 #
 set -euo pipefail
 
@@ -34,8 +37,8 @@ done
 # agy model names carry the effort tier as a suffix; map hippo sentinels and
 # compose bare model + effort when both are given.
 case "$model" in
-  ""|default|local) model="gemini-3.6-flash-high" ;;
-  gemini-3.6-flash|gemini-3.5-flash)
+  ""|default|local) model="gemini-4-neon-high" ;;
+  gemini-4-neon)
     model="${model}-${effort:-high}" ;;
 esac
 
@@ -45,8 +48,12 @@ if [ -z "$prompt" ]; then
   exit 2
 fi
 
-exec "$HOME/.local/bin/agy" \
-  --model "$model" \
-  --mode plan \
-  --sandbox \
-  --print "$prompt"
+raw="$("$HOME/.local/bin/agy" --model "$model" --sandbox --print "$prompt")"
+
+python3 -c '
+import sys, re
+text = sys.stdin.read().strip()
+text = re.sub(r"^```(?:json)?\s*\n", "", text)
+text = re.sub(r"\n```$", "", text)
+sys.stdout.write(text.strip() + "\n")
+' <<< "$raw"

@@ -26,7 +26,7 @@
 | `local-vllm.env.tmpl` | `~/.config/paulsha-hippo/local-vllm.env`（填值、`chmod 600`） | 直連引擎專用 env：BASE_URL + MODEL（key 選填） |
 | `launchers/cg` | `~/.local/bin/cg` | copilot 鏈路薄殼（llm-share BYOK；secret env `~/.config/paulshaclaw/cg-llmshare.env`，結構同 copilot-local-vllm.env.tmpl 慣例） |
 | `launchers/hippo-copilot-headless-core` | `~/.local/bin/` | copilot 鏈路共用引擎：zero-tool（`--available-tools=__none__ --disable-builtin-mcps`）、拋棄式 HOME（斷 session 遞迴）、平衡 JSON 抽取、fail-closed |
-| `launchers/agy-headless` | `~/.local/bin/` | agy（Antigravity）契約橋接：stdin→argv、model sentinel 映射（operator override 註記見檔頭） |
+| `launchers/agy-headless` | `~/.local/bin/` | agy（Antigravity）契約橋接：stdin→argv、model sentinel 映射、去除回覆外層的 Markdown fence。不使用 `--mode plan`；啟用前先檢查 agy 的 `permissions.allow`，原因見檔頭 |
 
 ## 部署
 
