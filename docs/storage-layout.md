@@ -202,6 +202,12 @@ SH
 - `python -m paulsha_hippo.importer.backfill`：從 `archive/queue` 重新 extract inbox 內容。
 - janitor 的 `check_provenance_path`：透過 knowledge 的 `provenance.path` 讀／驗 queue payload。
 
+保留規則：
+
+- **沒有值得留的內容（`no-findings`）**：atomizer 判定後直接刪除這次的 session 文件與 fragment，不進 archive；`archive/queue` 的 raw capture 仍在。
+- **已寫成筆記（`promoted`）**：至少保留 365 天，之後也不會自動刪除。不帶 `--apply` 執行 `hippo archive gc` 會列出滿期的檔案，這份清單就是待確認區；確認後再加 `--apply` 才刪。
+- `knowledge/` 的筆記不在本指令範圍，任何情況都不會被刪。
+
 `hippo archive gc` 以 hippo 既有的處理紀錄為準，回收「對應 session 已落成 knowledge」的衍生副本：
 
 ```bash
@@ -213,7 +219,7 @@ hippo archive gc --memory-root ~/.agents/memory --apply --list-out /tmp/archive-
 |---|---|
 | （預設）／`--dry-run` | 只輸出 JSON 統計與刪除清單，不寫 memory root 內任何檔案 |
 | `--apply` | 實際刪除；須取得 dream global lock（`dream run` 進行中即拒絕），在持鎖下重新規劃後才刪 |
-| `--retention-days N` | 安全保留窗（預設 7）：session 落成時間**或**檔案 mtime 未滿 N 天者保留 |
+| `--retention-days N` | 安全保留窗（預設 365）：session 落成時間**或**檔案 mtime 未滿 N 天者保留；從未寫成筆記的 `no-findings` 不適用 |
 | `--include-no-findings` | 把 `no-findings`（已蒸餾但未產出 knowledge）的 session 也納入；預設只收 `promoted` |
 | `--list-out FILE` | 刪除清單寫入檔案（每行 `<相對路徑>\t<bytes>\t<session_key>`）；未給時清單列在 JSON 的 `candidate_paths` |
 | `--now ISO8601` | 固定「現在」時間（測試／重現用） |

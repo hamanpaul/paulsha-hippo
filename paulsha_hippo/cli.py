@@ -551,8 +551,9 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     archive_gc.add_argument("--memory-root", required=True)
     archive_gc.add_argument(
-        "--retention-days", type=_retention_days_arg, default=7.0,
-        help="安全保留窗：落成時間或檔案 mtime 未滿 N 天者保留（預設 7；0 表示不保留）")
+        "--retention-days", type=_retention_days_arg, default=365.0,
+        help="安全保留窗：落成時間或檔案 mtime 未滿 N 天者保留（預設 365；0 表示不保留；"
+             "從未寫成筆記的 no-findings 不適用）")
     archive_gc.add_argument(
         "--include-no-findings", action="store_true",
         help="把 no-findings（已蒸餾但未產出 knowledge）的 session 也視為可回收；預設只收 promoted")

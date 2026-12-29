@@ -14,6 +14,7 @@ from ..ledger import processing, relations
 from ..moc import fm_cache
 from ..moc.frontmatter_io import load_yaml
 from ..noise import DocCorpus, classify_noise, episodic_reason
+from ..paths import open_beneath
 from ..topic import canonical_title as _canonical_title, recency_key as _recency_key
 from . import slice_frontmatter, splitter
 from .config import AtomizerConfig, is_safe_path_component, project_directory_key, sanitize_project_component
@@ -144,6 +145,40 @@ def _archive_fragments(memory_root: Path, fragment_paths: list[Path], now: str) 
             digest = hashlib.sha256(incoming).hexdigest()[:12]
             dst = dst.with_name(f"{dst.stem}--{digest}{dst.suffix}")
         _move(frag_path, dst)
+
+
+def _discard_no_findings_inputs(
+    memory_root: Path, session_key: str, fragment_paths: list[Path], source_inbox_hash: object
+) -> None:
+    """刪除沒有產出筆記的這次輸入：fragment 與 split 時封存的 session 文件。
+
+    封存文件以內容雜湊比對，同 session 先前寫成筆記的封存不會被刪。raw capture
+    仍在 `archive/queue`。
+    """
+    for frag_path in set(fragment_paths):
+        frag_path.unlink(missing_ok=True)
+    if not isinstance(source_inbox_hash, str):
+        return
+    stem = session_key.replace(":", "__", 1)
+    names = (f"{stem}.md", f"{stem}--{source_inbox_hash[:12]}.md")
+    root = memory_root.resolve()
+    for month in (root / "archive" / "sessions").glob("*"):
+        try:
+            month_fd = open_beneath(root, month.relative_to(root))
+        except OSError:  # 任一層是 symlink：不跟隨，也就不會刪到 archive 之外
+            continue
+        try:
+            for name in names:
+                try:
+                    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=month_fd)
+                    with os.fdopen(fd, "rb") as handle:
+                        digest = hashlib.sha256(handle.read()).hexdigest()
+                except OSError:
+                    continue
+                if digest == source_inbox_hash:
+                    os.unlink(name, dir_fd=month_fd)
+        finally:
+            os.close(month_fd)
 
 
 def _cache_path(memory_root: Path, cache_key: str) -> Path | None:
@@ -1089,7 +1124,12 @@ def _promote_pass(memory_root: Path, config: AtomizerConfig, config_hash: str, n
                     cache_key=cache_key,
                     **_promoter_metadata(promoter),
                 )
-                _archive_fragments(memory_root, [frag_path for frag_path, _ in fragments], now)
+                _discard_no_findings_inputs(
+                    memory_root,
+                    session_key,
+                    [frag_path for frag_path, _ in fragments],
+                    event.get("source_inbox_hash"),
+                )
                 promoter.clear_last_chunk_caches()
                 _clear_cache_key(memory_root, cache_key)
                 _clear_retry_counter(memory_root, cache_key)
