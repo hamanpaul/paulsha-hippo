@@ -106,6 +106,15 @@ def _write_projects_yaml(base: Path, projects: dict[str, list[str]]) -> None:
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def _opened(root: Path, project: str, ts: str, *, status: str = "written") -> None:
+    path = root / "runtime" / "ledger" / "import.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    row = {"idempotency_key": f"claude:open:{project}", "project": project, "status": status,
+           "captured_at": ts, "recorded_at": ts, "content_hash": "h"}
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(row) + "\n")
+
+
 _CFG_COMMIT_ONLY = JanitorConfig(schema_version="1", default_decay_age_days=90, by_artifact_kind={},
                                  check_provenance_path=False, check_provenance_commit=True,
                                  decay_superseded=True)
@@ -118,6 +127,7 @@ class ScannerTests(unittest.TestCase):
     def test_scan_writes_decayed_event(self):
         with TemporaryDirectory() as tmp:
             root, kroot = _setup(tmp)
+            _opened(root, "paulshaclaw", "2026-05-30T00:00:00Z")
             cfg, cfg_hash = janitor_config.load_config(override_path=None)
             result = scanner.run_scan(root, knowledge_root=kroot, config=cfg, config_hash=cfg_hash,
                                       now="2026-05-31T00:00:00Z", source_path_exists=lambda r: True)
@@ -125,9 +135,32 @@ class ScannerTests(unittest.TestCase):
             events = lifecycle.read_events(root / "runtime" / "ledger" / "lifecycle.jsonl")
             self.assertEqual(events[0]["reason"], "ttl_expired")
 
+    def test_expiry_uses_the_last_captured_session_of_the_project(self):
+        for status, expected in (("empty-skip", 1), ("self-skip", 0)):
+            with self.subTest(status=status), TemporaryDirectory() as tmp:
+                root, kroot = _setup(tmp)
+                _opened(root, "paulshaclaw", "2026-05-30T00:00:00Z", status=status)
+                _opened(root, "another-project", "2026-05-30T00:00:00Z")
+                result = scanner.run_scan(root, knowledge_root=kroot, config=_CFG_COMMIT_OFF,
+                                          config_hash="h", now="2026-05-31T00:00:00Z")
+                self.assertEqual(result["summary"]["decayed"], expected)
+
+    def test_reevaluation_restores_once_and_does_not_flap(self):
+        with TemporaryDirectory() as tmp:
+            root, kroot = _setup(tmp)
+            lifecycle.append_event(root / "runtime" / "ledger" / "lifecycle.jsonl", "sl-1", "decayed",
+                                   "janitor", "ttl_expired", "janitor", ts="2026-05-01T00:00:00Z")
+            counts = []
+            for day in ("29", "30", "31"):
+                summary = scanner.run_scan(root, knowledge_root=kroot, config=_CFG_COMMIT_OFF,
+                                           config_hash="h", now=f"2026-05-{day}T00:00:00Z")["summary"]
+                counts.append((summary["reactivated"], summary["decayed"]))
+            self.assertEqual(counts, [(1, 0), (0, 0), (0, 0)])
+
     def test_idempotent_second_run_emits_nothing(self):
         with TemporaryDirectory() as tmp:
             root, kroot = _setup(tmp)
+            _opened(root, "paulshaclaw", "2026-05-30T00:00:00Z")
             cfg, cfg_hash = janitor_config.load_config(override_path=None)
             kwargs = dict(knowledge_root=kroot, config=cfg, config_hash=cfg_hash,
                           now="2026-05-31T00:00:00Z", source_path_exists=lambda r: True)
@@ -139,6 +172,7 @@ class ScannerTests(unittest.TestCase):
     def test_dry_run_writes_nothing(self):
         with TemporaryDirectory() as tmp:
             root, kroot = _setup(tmp)
+            _opened(root, "paulshaclaw", "2026-05-30T00:00:00Z")
             cfg, cfg_hash = janitor_config.load_config(override_path=None)
             result = scanner.run_scan(root, knowledge_root=kroot, config=cfg, config_hash=cfg_hash,
                                       now="2026-05-31T00:00:00Z", dry_run=True, source_path_exists=lambda r: True)

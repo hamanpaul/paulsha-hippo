@@ -11,6 +11,7 @@ from paulsha_hippo.janitor.config import JanitorConfig
 from paulsha_hippo.janitor.record_source import KnowledgeRecord
 
 SCHEMA_VERSION = "1"
+TTL_REEVALUATED = "ttl_reevaluated"
 LINT_TITLE_UNTITLED = "title-untitled"
 LINT_RAW_REMOTE_KEY = "raw-remote-key"
 
@@ -68,9 +69,10 @@ def _ttl_base(
         return None
     base_dt, source = captured_dt, "captured_at"
 
-    # Anti-flap: if record is active and since_ts is newer, use that
+    # Anti-flap: if record is active and since_ts is newer, use that.
+    # A ttl re-evaluation is not new evidence, so it keeps the original date.
     state = lc_info.get("state", "active")
-    if state == "active":
+    if state == "active" and lc_info.get("reason") != TTL_REEVALUATED:
         since_ts = lc_info.get("since_ts")
         if since_ts:
             since_dt = _parse_ts(since_ts)
@@ -94,8 +96,12 @@ def _decide_decay(
     source_path_exists: SourcePathCheck,
     last_read_at: "str | None" = None,
     source_commit_exists: "SourceCommitCheck | None" = None,
+    last_opened: "datetime | None" = None,
 ) -> dict[str, Any] | None:
     """Decide if record should decay.
+
+    TTL counts back from ``last_opened`` (when the record's project was last
+    opened), so notes of an idle project do not expire.
 
     v5 requirement #9: ``superseded``/``source_invalid`` stay strictly higher
     priority than ``ttl_expired`` (checked first, unconditionally on
@@ -136,7 +142,8 @@ def _decide_decay(
     # Determine threshold
     threshold = config.default_decay_age_days
 
-    age = _age_days(ttl_base, now)
+    last_opened = last_opened or now
+    age = _age_days(ttl_base, last_opened)
     if age > threshold:
         return {
             "reason": "ttl_expired",
@@ -144,6 +151,7 @@ def _decide_decay(
                 "age_days": age,
                 "threshold_days": threshold,
                 "ttl_base": ttl_base.isoformat(),
+                "project_last_opened": last_opened.isoformat(),
                 "source": ttl_source,
             }
         }
@@ -201,6 +209,21 @@ def _decide_reactivation(
     }
 
 
+def _project_last_opened(
+    records: list[KnowledgeRecord], captured: "dict[str, str] | None", now: datetime
+) -> dict[str, datetime]:
+    """每個專案最後一次開啟的時間：本機 session 紀錄與該專案最新筆記取較晚者。
+
+    其他電腦的 session 不在本機帳本，只能從同步過來的筆記得知。未來時間不採計。
+    """
+    result: dict[str, datetime] = {}
+    for project, ts in [*(captured or {}).items(), *((r.project, r.captured_at) for r in records)]:
+        opened = _parse_ts(ts)
+        if opened and opened <= now and (project not in result or opened > result[project]):
+            result[project] = opened
+    return result
+
+
 def _decayed_event(
     record: KnowledgeRecord,
     decision: dict[str, Any],
@@ -253,6 +276,7 @@ def plan_scan(
     source_path_exists: SourcePathCheck = _default_source_path_exists,
     last_read_map: "dict[str, str] | None" = None,
     source_commit_exists: "SourceCommitCheck | None" = None,
+    project_last_opened: "dict[str, str] | None" = None,
 ) -> list[dict[str, Any]]:
     """
     Plan decay/reactivation events for records.
@@ -262,7 +286,7 @@ def plan_scan(
     Args:
         records: List of knowledge records to evaluate
         import_index: Mapping of source_key -> list of import events
-        lc_state: Lifecycle state mapping record_id -> {state, since_ts}
+        lc_state: Lifecycle state mapping record_id -> {state, since_ts, reason}
         config: Janitor configuration
         now: Current timestamp string (ISO format)
         config_hash: Hash of janitor config
@@ -273,6 +297,7 @@ def plan_scan(
         source_commit_exists: Callable to check if the recorded provenance
             commit still exists (``check_provenance_commit``); ``None`` (no
             checker) or an unknown result never decays a record.
+        project_last_opened: project -> ISO time of its last captured session.
 
     Returns:
         List of event dictionaries (decayed or reactivation)
@@ -295,6 +320,7 @@ def plan_scan(
             if old_id not in superseded_by:
                 superseded_by[old_id] = record.record_id
     
+    last_opened = _project_last_opened(records, project_last_opened, now_dt)
     events: list[dict[str, Any]] = []
     
     for record in sorted_records:
@@ -308,13 +334,19 @@ def plan_scan(
             last_read_at = last_read_map.get(record.record_id)
             decision = _decide_decay(
                 record, superseded_by, config, now_dt, lc_info, source_path_exists, last_read_at,
-                source_commit_exists,
+                source_commit_exists, last_opened.get(record.project),
             )
             if decision:
                 events.append(_decayed_event(record, decision, now, config_hash))
         else:
             # Evaluate reactivation
             decision = _decide_reactivation(record, import_index, lc_info)
+            # 期限改變後，到期淡出的筆記以原本的日期重算。不帶讀取紀錄：讀取不能讓筆記恢復。
+            if (decision is None and state == "decayed" and lc_info.get("reason") == "ttl_expired"
+                    and _decide_decay(record, superseded_by, config, now_dt, {}, source_path_exists, None,
+                                      source_commit_exists, last_opened.get(record.project)) is None):
+                decision = {"reason": TTL_REEVALUATED,
+                            "detail": {"threshold_days": config.default_decay_age_days}}
             if decision:
                 events.append(_reactivation_event(record, decision, now, config_hash))
     

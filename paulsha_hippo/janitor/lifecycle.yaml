@@ -1,6 +1,7 @@
 schema_version: "1"
 ttl:
-  default_decay_age_days: 90
+  # 由專案最後一次開啟的日期往前推算，不是由今天。
+  default_decay_age_days: 360
   by_artifact_kind: {}
 source_checks:
   check_provenance_path: true

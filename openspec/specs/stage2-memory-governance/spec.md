@@ -45,6 +45,12 @@ Stage 2 SHALL treat `decayed` and `reactivation` as first-class ledger events, n
 - **WHEN** a prior fact regains evidentiary support
 - **THEN** A `reactivation` event MUST fire when new evidence, human confirmation, or replay validation re-supports an existing record; the handler MUST append a `record-agent-reference` and restore retrieval weight.
 
+#### Scenario: Expiry policy change restores notes that are no longer expired
+- **WHEN** a record decayed with reason `ttl_expired` is not expired under the current TTL rule, judged by its original `captured_at` and ignoring reads
+- **THEN** a `reactivation` event with reason `ttl_reevaluated` MUST fire, unless the record is superseded or its source is invalid
+- **THEN** the TTL base of that record MUST remain its original date rather than the reactivation time
+- **THEN** the wiki MOC faceout section MUST NOT list the record while it is active
+
 #### Scenario: Scope names both events
 
 - **WHEN** a reviewer reads `openspec/specs/stage2/scope.md` §3

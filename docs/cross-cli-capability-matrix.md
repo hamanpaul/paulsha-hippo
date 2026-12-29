@@ -31,7 +31,8 @@
   `base_score` 差距大於 0.04 的結果；沒有有效 read 時沿用 legacy stable
   ordering。
 - janitor 的 TTL base 是
-  `max(captured_at, active_since_ts, valid last_read_at)`；read 只延長 active
+  `max(captured_at, active_since_ts, valid last_read_at)`，由該專案最後一次
+  開啟的日期往前推算 360 天，閒置專案的筆記不會淡出；read 只延長 active
   slice 的 retention，不會復活 decayed slice，也不能蓋過
   `superseded` / definite `source_invalid`。future 或窗口外 read 不構成
   retention evidence。

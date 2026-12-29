@@ -23,7 +23,7 @@ class TestJanitorConfig(unittest.TestCase):
         config, config_hash = load_config(override_path=None)
         
         self.assertEqual(config.schema_version, "1")
-        self.assertEqual(config.default_decay_age_days, 90)
+        self.assertEqual(config.default_decay_age_days, 360)
         self.assertEqual(config.by_artifact_kind, {})
         self.assertTrue(config.check_provenance_path)
         self.assertFalse(config.check_provenance_commit)
