@@ -268,7 +268,7 @@ Stage 2 SHALL provide a `paulshaclaw/memory/wakeup/` code module that builds a p
 #### Scenario: Unknown or empty project injects nothing
 
 - **WHEN** the resolved project is `_unknown`, or the project has no MOC and no active slices
-- **THEN** the brief MUST be empty and the hook MUST exit zero without injecting
+- **THEN** the brief MUST be empty (even when the project still has open follow-ups) and the hook MUST exit zero without injecting
 
 #### Scenario: Session-start hook fails open
 
@@ -1159,7 +1159,7 @@ continue returning `lint` fields `untitled` and `raw_remote_key`, with
 
 ### Requirement: 知識 slice 的結構化引用 cites
 
-atomizer SHALL 在發布前對 slice body 以 `atomizer/slice_frontmatter.CITE_RE`（`(?<![\w/.-])([\w./-]+\.(?:md|py|c|h|cpp|hpp|lds|syscfg|yml|yaml|sh|json|toml|cmake|txt)):(\d{1,6})\b`——negative lookbehind 排除 URL host:port 與更長路徑片段，副檔名白名單排除 `12:30` 之類時間戳）抽取 `path:line` 引用，保序去重、上限 32 筆，寫入 frontmatter `cites: [{path, line}]`。抽取 MUST 為純字串比對、MUST NOT 檢查路徑存在性。`cites` 為 optional 欄位：`validate()` 對缺 `cites` 的既存 note SHALL 仍通過；`cites` MUST NOT 進入 Stage 3 REQUIRED schema。
+atomizer SHALL 在發布前對 slice body 以 `atomizer/slice_frontmatter.CITE_RE`（`(?<![\w/.-])([\w./-]+\.(?:md|py|c|h|cpp|hpp|lds|syscfg|yml|yaml|sh|json|toml|cmake|txt|ts|js|go|rs|java|kt)):(\d{1,6})\b`——negative lookbehind 排除 URL host:port 與更長路徑片段，副檔名白名單排除 `12:30` 之類時間戳）抽取 `path:line` 引用，保序去重、上限 32 筆，寫入 frontmatter `cites: [{path, line}]`。抽取 MUST 為純字串比對、MUST NOT 檢查路徑存在性。`cites` 為 optional 欄位：`validate()` 對缺 `cites` 的既存 note SHALL 仍通過；`cites` MUST NOT 進入 Stage 3 REQUIRED schema。
 
 #### Scenario: body 含多處引用時保序去重且封頂
 - **WHEN** slice body 含 `README-ARC.md:108`、`src/CC2674.syscfg:131`、再次出現 `README-ARC.md:108`，共 40 個相異引用
@@ -1191,7 +1191,7 @@ atomizer 的 `_attach_unambiguous_supersedes` SHALL 放寬為跨 session：同 p
 
 ### Requirement: session 狀態內容降為 episodic 層
 
-系統 SHALL 提供 `noise.episodic_reason(title, body) -> str | None`（非 deletion-grade）：標題命中 strong 措辭（`session-handoff…`｜`session 交接`｜`交接狀態`｜`handoff (status|state|note)` ＋分隔符或行尾…）時單獨即回傳原因；標題只命中 weak 形狀（裸 `handoff`｜以「狀態」結尾）時 SHALL 另需 body 至少一行 strong 命中才回傳；否則以散文行中 ≥ 50% 命中 session 狀態 pattern（尚未 commit｜尚未 push｜session 結束｜本次修改僅限｜目前狀態｜handoff｜待 push｜下一步）時回傳原因；`classify_noise` 與 `knowledge prune-noise` 的判定 MUST NOT 因此改變。
+系統 SHALL 提供 `noise.episodic_reason(title, body) -> str | None`（非 deletion-grade）：標題命中 strong 措辭（`session-handoff…`｜`session 交接`｜`交接狀態`｜`handoff (status|state|note)` ＋分隔符或行尾…）時單獨即回傳原因；標題只命中 weak 形狀（裸 `handoff`｜以「狀態」結尾）時 SHALL 另需 body 至少一行 strong 命中才回傳；否則以散文行中 ≥ 50% 命中 session 狀態 pattern（尚未 commit｜尚未 push｜session 結束｜本次修改僅限｜目前狀態｜handoff｜待 push｜下一步）時回傳原因——其中「目前…」「下一步」「handoff」「尚未」「待辦」是 weak 訊號，同一行 SHALL 有至少兩種才算命中，且「目前…」與「下一步」合計只算一種；`classify_noise` 與 `knowledge prune-noise` 的判定 MUST NOT 因此改變。
 
 #### Scenario: 產生端與索引排除
 - **WHEN** 蒸餾流程處理 session 狀態內容

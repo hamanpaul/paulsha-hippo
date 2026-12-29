@@ -371,6 +371,12 @@ def test_extract_cites_dedup_order_limit():
     assert slice_frontmatter.extract_cites("時間 12:30 與 http://x:80 都不是引用") == []
 
 
+def test_extract_cites_covers_common_application_languages():
+    names = ["web/app.ts", "index.js", "cmd/main.go", "src/plan.rs", "a/Main.java", "b/Main.kt"]
+    body = "、".join(f"`{name}:7`" for name in names)
+    assert slice_frontmatter.extract_cites(body) == [{"path": name, "line": 7} for name in names]
+
+
 def test_build_from_proposal_writes_cites_and_round_trips():
     proposal = SliceProposal(title="t", artifact_kind="report", project="paulshaclaw", tags=[],
                              body="見 README-ARC.md:108。", source_fragment_indices=[0], relations=[])
