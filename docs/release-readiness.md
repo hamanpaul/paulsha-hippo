@@ -7,6 +7,18 @@ commit or wheel hash, until the main agent runs the artifact-bound and live
 checks. See below for the currently bound candidate; the 0.1.1 section further
 down is kept as historical record of that release's readiness process.
 
+## 1.0.3 release candidate readiness
+
+**目前狀態（2026-12-29）：建立候選版，16 項驗收從 `pending` 起算。** 全部通過才發布；
+1.0.2 對 AR-11 的例外不適用於本版。建置後以 `readiness.bind_candidate()` 綁定，
+驗收結果在發布後另行提交，本版 tag 內仍是驗收前的敘述。
+
+主要變更：跨電腦共用筆記（預設不啟用）、筆記淡出期限改為 360 天並從專案最後開啟日往前算、
+封存保留規則、標題誤判修正、讀取歸因修正。完整清單見 [CHANGELOG](../CHANGELOG.md)。
+
+升級後第一輪 dream 會把先前到期淡出、依新規則未到期的筆記恢復為可推薦，數量可能達數千則，
+比較升級前後的採用率時要以這個時間點分段。
+
 ## 1.0.2 release candidate readiness
 
 **目前狀態（2026-12-28）：1.0.2 已發布，16 項驗收通過 15 項，AR-11 為 `pending`。**
