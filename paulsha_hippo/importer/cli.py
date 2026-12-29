@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 from ..build_info import version_json
+from ..hooks._wakeup_common import log_warn
 from .pipeline import PipelineError, ingest_queue_item
 
 
@@ -30,6 +31,9 @@ def main(argv: list[str] | None = None) -> int:
             decision = ingest_queue_item(args.queue_item, memory_root=args.memory_root, dry_run=args.dry_run)
         except (PipelineError, OSError) as exc:
             print(f"error: {exc}", file=sys.stderr)
+            if not args.dry_run:
+                # hook 以 stderr=DEVNULL 啟動本 CLI，失敗只有寫進 hooks.log 才看得到。
+                log_warn(args.memory_root, "importer", f"ingest failed for {args.queue_item}: {exc}")
             return 1
         print(json.dumps(decision, indent=2, sort_keys=True))
         return 0

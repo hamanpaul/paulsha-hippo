@@ -9,6 +9,8 @@ import tempfile
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
+from paulsha_hippo.policy.redaction import REDACTED_LINE_PREFIX
+
 from . import _git
 from .config import ProjectsConfig, default_projects_path
 from .registry import default_registry_path, load_union_projects_config
@@ -234,5 +236,7 @@ def resolve_project(
             return resolve_project(cwd=owner, projects=loaded_projects)
         if is_ephemeral_path(cwd):
             return _ephemeral_unknown(cwd)
+        if str(cwd).startswith(REDACTED_LINE_PREFIX):  # cwd 命中遮蔽規則：佔位字串不是目錄名
+            return UNKNOWN_PROJECT
         return Path(cwd).name or UNKNOWN_PROJECT
     return UNKNOWN_PROJECT

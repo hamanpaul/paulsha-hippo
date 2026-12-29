@@ -58,6 +58,7 @@ class MemoryPolicyCliTests(unittest.TestCase):
         )
         script.chmod(0o755)
         env = os.environ.copy()
+        env["PSC_CONFIG_ROOT"] = str(root)  # 不讀這台機器真正的 policy.override.yaml
         env["PATH"] = f"{root}:{env.get('PATH', '')}"
         env["PSC_TEST_GITLEAKS_REPORT"] = json.dumps(report or [])
         env["PSC_TEST_GITLEAKS_EXIT"] = str(exit_code)
@@ -133,6 +134,34 @@ class MemoryPolicyCliTests(unittest.TestCase):
             self.assertEqual(skipped[0]["action"], "skipped")
             self.assertEqual(skipped[0]["boundary"], "raw_to_distilled")
             self.assertNotIn(SECRET, completed.stdout)
+
+    def test_dry_run_policy_reports_override_path_only_when_override_is_loaded(self):
+        with temporary_directory() as tmp:
+            root = Path(tmp)
+            payload = root / "payload.txt"
+            payload.write_text("safe line\n", encoding="utf-8")
+            config = root / ".config" / "paulshaclaw"
+            config.mkdir(parents=True)
+            default_override = config / "policy.override.yaml"
+            explicit = root / "explicit.yaml"
+            env = self.fake_gitleaks_env(root)
+            env["PSC_CONFIG_ROOT"] = str(config)
+
+            def override_path(*extra: str) -> object:
+                completed = self.run_memory(
+                    "dry-run-policy", "s1", "--payload-file", str(payload), *extra, env=env
+                )
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                return json.loads(completed.stdout)["override_path"]
+
+            self.assertIsNone(override_path())
+            self.assertIsNone(override_path("--override", str(explicit)))
+
+            for path in (default_override, explicit):
+                path.write_text(json.dumps({"disable_rules": ["jwt"]}), encoding="utf-8")
+
+            self.assertEqual(override_path(), str(default_override))
+            self.assertEqual(override_path("--override", str(explicit)), str(explicit))
 
     def test_dry_run_policy_reports_non_utf8_payload_cleanly(self):
         with temporary_directory() as tmp:

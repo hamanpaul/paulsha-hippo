@@ -3,7 +3,11 @@ import shutil
 
 import pytest
 
+from paulsha_hippo import paths
 from paulsha_hippo.importer import title
+from paulsha_hippo.policy import loader as policy_loader
+
+_AMBIENT_POLICY_OVERRIDE = paths.config_path("policy.override.yaml")
 
 
 @pytest.fixture(autouse=True)
@@ -29,6 +33,22 @@ def _isolate_runtime_config(monkeypatch, tmp_path):
     source = Path(__file__).resolve().parents[1] / "paulsha_hippo" / "atomizer" / "atomizer.yaml"
     shutil.copyfile(source, root / "config.yaml")
     monkeypatch.setenv("HIPPO_CONFIG_ROOT", str(root))
+
+
+@pytest.fixture(autouse=True)
+def _isolate_policy_override(monkeypatch):
+    """測試不得讀到這台機器真正的 `policy.override.yaml`（議題 131 後 importer 也會載入）。
+
+    只擋住 pytest 啟動當下解析到的那個路徑；測試自行改 `HOME`／`PSC_CONFIG_ROOT` 或明確
+    傳入 override 時照常載入。子行程不受此 fixture 影響，須自行設定 `PSC_CONFIG_ROOT`。
+    """
+    resolve = policy_loader._resolve_override_file
+
+    def isolated(override_path):
+        resolved = resolve(override_path)
+        return None if resolved == _AMBIENT_POLICY_OVERRIDE else resolved
+
+    monkeypatch.setattr(policy_loader, "_resolve_override_file", isolated)
 
 
 @pytest.fixture(autouse=True)

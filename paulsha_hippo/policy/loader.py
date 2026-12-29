@@ -22,6 +22,9 @@ from .models import (
 
 DEFAULT_POLICY_DIR = Path(__file__).resolve().parent
 _USE_DEFAULT_OVERRIDE = object()
+_OVERRIDE_FIELDS = frozenset(
+    {"policy_version", "disable_rules", "disable_rules_for_session", "append_regex_rules", "project_defaults"}
+)
 
 
 def _read_mapping(path: Path) -> Mapping[str, Any]:
@@ -62,11 +65,14 @@ def load_policy(
     disabled_rules_for_session: dict[str, frozenset[str]] = {}
 
     override_file = _resolve_override_file(override_path)
-    if override_file is not None and override_file.exists():
-        override = _read_mapping(override_file)
-        disabled_rules = frozenset(str(rule_id) for rule_id in override.get("disable_rules", []))
+    override = None if override_file is None else _read_override(override_file)
+    if override is not None:
+        unknown_fields = {str(key) for key in override} - _OVERRIDE_FIELDS
+        if unknown_fields:
+            raise PolicyError("unsupported override fields: " + ", ".join(sorted(unknown_fields)))
+        disabled_rules = _rule_ids(override.get("disable_rules", []))
         disabled_rules_for_session = {
-            str(session_ref): frozenset(str(rule_id) for rule_id in rule_ids)
+            str(session_ref): _rule_ids(rule_ids)
             for session_ref, rule_ids in override.get("disable_rules_for_session", {}).items()
         }
         appended_rules = _secret_rules(override.get("append_regex_rules", []))
@@ -97,6 +103,7 @@ def load_policy(
             disabled_rules,
             disabled_rules_for_session,
         ),
+        override_path=None if override is None else override_file,
     )
 
 
@@ -106,6 +113,16 @@ def _resolve_override_file(override_path: str | Path | None | object) -> Path | 
     if override_path is None:
         return None
     return Path(override_path)
+
+
+def _read_override(path: Path) -> Mapping[str, Any] | None:
+    """檔案不存在回 None；存在但讀不到（權限、斷掉的 symlink）一律上拋，不當成沒有 override。"""
+    try:
+        return _read_mapping(path)
+    except (FileNotFoundError, NotADirectoryError):
+        if path.is_symlink():
+            raise
+        return None
 
 
 def is_rule_disabled(policy: EffectivePolicy, rule_id: str, session_ref: str | None = None) -> bool:
@@ -122,11 +139,20 @@ def _validate_major_version(policy_version: str) -> None:
         raise PolicyVersionError(f"unsupported policy major version: {policy_version}")
 
 
+def _rule_ids(raw_ids: object) -> frozenset[str]:
+    if not isinstance(raw_ids, list):
+        raise PolicyError("disabled rule ids must be a list")
+    return frozenset(str(rule_id) for rule_id in raw_ids)
+
+
 def _secret_rules(raw_rules: object) -> dict[str, SecretRule]:
+    # 寫錯的規則一律報錯：略過會讓自訂遮蔽靜默失效。
+    if not isinstance(raw_rules, list):
+        raise PolicyError("policy rules must be a list")
     rules: dict[str, SecretRule] = {}
     for rule in raw_rules:
         if not isinstance(rule, Mapping):
-            continue
+            raise PolicyError("policy rule must be a mapping")
         rule_id = _required_string(rule, "id")
         detector = _required_string(rule, "detector")
         pattern = _required_string(rule, "pattern")
@@ -134,6 +160,8 @@ def _secret_rules(raw_rules: object) -> dict[str, SecretRule]:
         description = _required_string(rule, "description")
         if not rule_id.strip():
             raise PolicyError("rule id cannot be empty")
+        if detector != "regex":
+            raise PolicyError(f"unsupported detector for rule {rule_id}: {detector}")
         try:
             re.compile(pattern)
         except re.error as exc:
@@ -190,7 +218,7 @@ def _merge_project_defaults(
     project_defaults = dict(classification_policy.project_defaults)
     for raw_project in raw_projects:
         if not isinstance(raw_project, Mapping):
-            continue
+            raise PolicyError("project default must be a mapping")
         project_name = str(raw_project["project"])
         existing = project_defaults.get(project_name)
         project = ProjectDefault(

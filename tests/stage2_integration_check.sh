@@ -27,6 +27,8 @@ for profile in document["external_agents"]["profiles"]:
 path.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
 PY
 export HIPPO_CONFIG_ROOT="$STAGE2_CONFIG_ROOT"
+# importer 會載入 policy.override.yaml；不得讀到這台機器真正的設定。
+export PSC_CONFIG_ROOT="$TMP_DIR/config-root"
 
 require_text() {
   local label="$1"
