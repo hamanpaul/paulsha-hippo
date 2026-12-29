@@ -568,6 +568,23 @@ class PipelineTests(unittest.TestCase):
                 {path: path.read_bytes() for path in (root / "archive").rglob("*.md")}, earlier
             )
 
+    def test_no_findings_cleanup_never_follows_symlinked_archive_directories(self):
+        body = b"same capture"
+        digest = hashlib.sha256(body).hexdigest()
+        for linked in ("archive", "archive/sessions", "archive/sessions/2026-05"):
+            with self.subTest(linked=linked), TemporaryDirectory() as tmp:
+                root, outside = Path(tmp) / "memory", Path(tmp) / "outside"
+                link = root / linked
+                victim = outside / Path("archive/sessions/2026-05").relative_to(linked) / "claude__s1.md"
+                victim.parent.mkdir(parents=True)
+                victim.write_bytes(body)
+                link.parent.mkdir(parents=True)
+                link.symlink_to(outside, target_is_directory=True)
+
+                pipeline._discard_no_findings_inputs(root, "claude:s1", [], digest)
+
+                self.assertEqual(victim.read_bytes(), body)
+
     def test_llm_explicit_no_findings_reaches_distinct_terminal_state(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

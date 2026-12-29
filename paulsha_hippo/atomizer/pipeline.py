@@ -14,6 +14,7 @@ from ..ledger import processing, relations
 from ..moc import fm_cache
 from ..moc.frontmatter_io import load_yaml
 from ..noise import DocCorpus, classify_noise, episodic_reason
+from ..paths import open_beneath
 from ..topic import canonical_title as _canonical_title, recency_key as _recency_key
 from . import slice_frontmatter, splitter
 from .config import AtomizerConfig, is_safe_path_component, project_directory_key, sanitize_project_component
@@ -160,11 +161,24 @@ def _discard_no_findings_inputs(
         return
     stem = session_key.replace(":", "__", 1)
     names = (f"{stem}.md", f"{stem}--{source_inbox_hash[:12]}.md")
-    for month in (memory_root / "archive" / "sessions").glob("*"):
-        for path in (month / name for name in names):
-            if (path.is_file() and not path.is_symlink()
-                    and hashlib.sha256(path.read_bytes()).hexdigest() == source_inbox_hash):
-                path.unlink()
+    root = memory_root.resolve()
+    for month in (root / "archive" / "sessions").glob("*"):
+        try:
+            month_fd = open_beneath(root, month.relative_to(root))
+        except OSError:  # 任一層是 symlink：不跟隨，也就不會刪到 archive 之外
+            continue
+        try:
+            for name in names:
+                try:
+                    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=month_fd)
+                    with os.fdopen(fd, "rb") as handle:
+                        digest = hashlib.sha256(handle.read()).hexdigest()
+                except OSError:
+                    continue
+                if digest == source_inbox_hash:
+                    os.unlink(name, dir_fd=month_fd)
+        finally:
+            os.close(month_fd)
 
 
 def _cache_path(memory_root: Path, cache_key: str) -> Path | None:
