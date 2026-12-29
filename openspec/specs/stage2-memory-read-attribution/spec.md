@@ -34,7 +34,7 @@ read 歸因對齊 SHALL 以絕對路徑（realpath）為主鍵比對 offered 映
 
 ### Requirement: hippo show --agent 的精簡輸出與 read 歸因
 
-系統 SHALL 提供 `hippo show <slice_id|path> [--memory-root <root>] [--agent] [--tool <tool> --session-id <sid>]`。`--agent` 輸出 SHALL 只含 ≤ 8 行 header（title、slice_id、project、captured_at、artifact_kind、supersedes、`commit (commit_source)`、cites）與 slice body，MUST NOT 含 `distiller`、`checksum`、`publication_id`、attempts 或其他 provenance 機器欄位；輸出 bytes SHALL ≤ body 長度 + 400。唯一例外見下方「附上 applied 回報指引」場景。
+系統 SHALL 提供 `hippo show <slice_id|path> [--memory-root <root>] [--agent] [--tool <tool> --session-id <sid>]`。`--agent` 輸出 SHALL 只含 ≤ 8 行 header（title、slice_id、project、captured_at、artifact_kind、supersedes、`commit (commit_source)`、cites）與 slice body，MUST NOT 含 `distiller`、`checksum`、`publication_id`、attempts 或其他 provenance 機器欄位；header SHOULD ≤ 400 bytes；標題或 cites 較長時 MUST 完整輸出，不得為此截斷。唯一例外見下方「附上 applied 回報指引」場景。
 
 #### Scenario: knowledge 之外的檔案不輸出
 - **WHEN** ref 是 `<root>/knowledge` 以外的既存檔案（含 `<root>` 內其他目錄），或 knowledge 內連到外部的 symlink
@@ -46,7 +46,7 @@ read 歸因對齊 SHALL 以絕對路徑（realpath）為主鍵比對 offered 映
 
 #### Scenario: agent 輸出精簡且不含機器欄位
 - **WHEN** 對一筆含完整 `distiller:` 區塊的 slice 執行 `hippo show <slice_id> --agent`
-- **THEN** stdout MUST NOT 含 `distiller`／`checksum`／`publication_id`，且 bytes ≤ body + 400
+- **THEN** stdout MUST NOT 含 `distiller`／`checksum`／`publication_id`，且標題與 cites 為一般長度時 bytes ≤ body + 400
 
 #### Scenario: 附上 applied 回報指引
 - **WHEN** `--agent` 同時給定 `--tool` 與 `--session-id`
