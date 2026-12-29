@@ -6,11 +6,18 @@
 """
 from __future__ import annotations
 
+import re
 import socket
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 from . import paths
+from .moc import search
 from .runtime_flags import load_flags
+
+# 蒸餾產生的 id 格式。`retrieval.is_valid_slice_id` 較寬（接受 README），不能用來決定刪哪些檔。
+_NOTE_ID = re.compile(r"sl-[0-9a-f]{16}")
 
 
 def host_name() -> str:
@@ -46,3 +53,28 @@ def locate(memory_root: Path) -> tuple[Path | None, str]:
 
 def shared_root(memory_root: Path) -> Path | None:
     return locate(memory_root)[0]
+
+
+def export_notes(memory_root: Path, root: Path) -> dict[str, int]:
+    """把本機索引中可推薦的筆記同步到自己的子資料夾；別台的子資料夾一律不碰。"""
+    own = root / host_name()
+    own.mkdir(exist_ok=True)
+    with closing(sqlite3.connect(search.index_path(memory_root))) as conn:
+        rows = conn.execute("SELECT slice_id, path FROM slice_meta WHERE active = 1").fetchall()
+    wanted = {f"{sid}.md": Path(path) for sid, path in rows if _NOTE_ID.fullmatch(sid)}
+    written = removed = 0
+    for name, source in wanted.items():
+        data, target = source.read_bytes(), own / name
+        if target.is_file() and target.read_bytes() == data:
+            continue
+        # 點開頭的暫存檔不會被同步出去。不逐檔 fsync：副本可重建，下一輪會比對內容補正。
+        tmp = own / f".{name}.tmp"
+        tmp.write_bytes(data)
+        tmp.replace(target)
+        written += 1
+    for path in own.glob("*.md"):
+        # 只清自己產生的檔名；使用者放在這裡的其他檔案不動。
+        if path.name not in wanted and _NOTE_ID.fullmatch(path.stem):
+            path.unlink()
+            removed += 1
+    return {"exported": len(wanted), "written": written, "removed": removed}

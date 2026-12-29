@@ -7,6 +7,7 @@ import pytest
 
 from paulsha_hippo import paths
 from paulsha_hippo import shared_knowledge as SK
+from paulsha_hippo.moc import search as S
 
 NOW = "2026-06-03T00:00:00Z"
 
@@ -96,3 +97,96 @@ def test_atomizer_config_accepts_the_key(env):
     from paulsha_hippo.atomizer import config
 
     assert config.load_config()
+
+
+# --- 複製出去 ---
+
+LOCAL = "sl-00000000000000a1"
+OTHER = "sl-00000000000000b1"
+
+
+def note(folder: Path, sid: str, *, project="proj", title="SerialWrap 用法", body="抽象 UART 執行層",
+         name=None, related=0, captured="2026-06-01T00:00:00Z", extra="") -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / (name or f"note--{sid}.md")
+    links = "".join(f'  - "[[x--sl-{i:016x}]]"\n' for i in range(related))
+    path.write_text(
+        f"---\nmemory_layer: knowledge\nslice_id: {sid}\nproject: {project}\ntitle: {title}\n"
+        f"captured_at: '{captured}'\n{'related:' + chr(10) + links if related else ''}{extra}---\n{body}\n",
+        encoding="utf-8")
+    return path
+
+
+def local_note(memory: Path, sid=LOCAL, **kwargs) -> Path:
+    return note(memory / "knowledge" / "proj", sid, **kwargs)
+
+
+def other_note(shared: Path, sid=OTHER, host="host-b", **kwargs) -> Path:
+    kwargs.setdefault("project", "git.example/Team/Proj")
+    return note(shared / host, sid, **{"name": f"{sid}.md", **kwargs})
+
+
+def snapshot(folder: Path) -> dict:
+    return {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in folder.iterdir()}
+
+
+def decay(memory: Path, sid: str) -> None:
+    from paulsha_hippo.ledger import lifecycle
+
+    ledger = memory / "runtime" / "ledger"
+    ledger.mkdir(parents=True, exist_ok=True)
+    lifecycle.append_event(ledger / "lifecycle.jsonl", sid, "decayed", "janitor", "ttl_expired", "janitor", ts=NOW)
+
+
+def test_export_copies_only_recommendable_notes(env):
+    memory, shared = env
+    kept = local_note(memory)
+    local_note(memory, "sl-00000000000000a2", title="已淡出")
+    decay(memory, "sl-00000000000000a2")
+    S.build_index(memory, link_weights={})
+    stats = SK.export_notes(memory, shared)
+    assert stats == {"exported": 1, "written": 1, "removed": 0}
+    assert [p.name for p in (shared / "host-a").iterdir()] == [f"{LOCAL}.md"]
+    assert (shared / "host-a" / f"{LOCAL}.md").read_bytes() == kept.read_bytes()
+
+
+def test_export_leaves_unchanged_files_alone(env):
+    memory, shared = env
+    local_note(memory)
+    S.build_index(memory, link_weights={})
+    SK.export_notes(memory, shared)
+    before = snapshot(shared / "host-a")
+    assert SK.export_notes(memory, shared)["written"] == 0
+    assert snapshot(shared / "host-a") == before
+
+
+def test_export_updates_changed_note(env):
+    memory, shared = env
+    local_note(memory)
+    S.build_index(memory, link_weights={})
+    SK.export_notes(memory, shared)
+    changed = local_note(memory, body="改寫後的內容")
+    assert SK.export_notes(memory, shared)["written"] == 1
+    assert (shared / "host-a" / f"{LOCAL}.md").read_bytes() == changed.read_bytes()
+
+
+def test_export_removes_withdrawn_notes_only(env):
+    memory, shared = env
+    local_note(memory)
+    own = shared / "host-a"
+    other_note(shared, "sl-00000000000000a9", host="host-a")
+    (own / "README.md").write_text("使用者自己放的說明", encoding="utf-8")
+    S.build_index(memory, link_weights={})
+    assert SK.export_notes(memory, shared)["removed"] == 1
+    assert sorted(p.name for p in own.iterdir()) == ["README.md", f"{LOCAL}.md"]
+
+
+def test_export_never_touches_other_hosts(env):
+    memory, shared = env
+    local_note(memory)
+    other_note(shared)
+    other_note(shared, LOCAL, body="別台的同 id 內容")
+    before = snapshot(shared / "host-b")
+    S.build_index(memory, link_weights={})
+    SK.export_notes(memory, shared)
+    assert snapshot(shared / "host-b") == before
