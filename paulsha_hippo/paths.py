@@ -172,3 +172,24 @@ def resolution_report() -> dict[str, str]:
     if hippo_env is not None and psc_env is not None and hippo_env != psc_env:
         report["conflict"] = f"HIPPO_MEMORY_ROOT={hippo_env} != PSC_MEMORY_ROOT={psc_env}"
     return report
+
+
+def open_beneath(root: Path, relative: Path) -> int:
+    """唯讀開啟 ``root`` 底下的 ``relative`` 並回傳 fd；途中任一層是 symlink 就失敗（OSError）。
+
+    先檢查路徑再用路徑開檔，中間被換成 symlink 就會讀到庫外；逐層以 dir_fd 開啟才沒有這個空隙。
+    ``root`` 須為已解析的實體路徑。
+    """
+    if relative.is_absolute() or not relative.parts or ".." in relative.parts:
+        raise ValueError(f"not a path beneath root: {relative}")
+    nofollow = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    directory = nofollow | getattr(os, "O_DIRECTORY", 0)
+    dir_fd = os.open(root, directory)
+    try:
+        for component in relative.parts[:-1]:
+            next_fd = os.open(component, directory, dir_fd=dir_fd)
+            os.close(dir_fd)
+            dir_fd = next_fd
+        return os.open(relative.parts[-1], nofollow, dir_fd=dir_fd)
+    finally:
+        os.close(dir_fd)

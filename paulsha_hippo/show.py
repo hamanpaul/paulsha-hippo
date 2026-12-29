@@ -13,6 +13,8 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
+from . import paths
+
 
 class ShowError(Exception):
     pass
@@ -45,6 +47,14 @@ def resolve_ref(memory_root: Path, ref: str) -> Path:
     """``ref`` 是 knowledge 內的既存路徑則直接用；否則視為 slice_id，於 knowledge 目錄下唯一比對檔名。"""
     candidate = Path(ref)
     return candidate if _is_note(memory_root, candidate) else _resolve_id(memory_root, ref)
+
+
+def read_note(memory_root: Path, path: Path) -> str:
+    """讀取 ``resolve_ref`` 找到的筆記。邊界在開檔當下再驗一次：解析之後才被換成連到庫外的
+    symlink 時丟例外（ValueError／OSError），不回傳外部內容。"""
+    root = (memory_root / "knowledge").resolve()
+    with open(paths.open_beneath(root, path.resolve().relative_to(root)), encoding="utf-8") as stream:
+        return stream.read()
 
 
 def _resolve_id(memory_root: Path, ref: str) -> Path:
@@ -101,15 +111,15 @@ def related_view(memory_root: Path, fm: dict) -> str:
             ).fetchall()
     except sqlite3.Error:
         return ""
-    from paulsha_hippo.hooks._shortlist_common import _summary
+    from paulsha_hippo.hooks._shortlist_common import _summary_of
 
     lines = []
     for sid, title in rows:
         try:
-            path = _resolve_id(memory_root, sid)  # 索引路徑可能指向搬移前的舊 root
-        except ShowError:
+            text = read_note(memory_root, _resolve_id(memory_root, sid))  # 索引路徑可能指向搬移前的舊 root
+        except (ShowError, OSError, ValueError):
             continue
-        lines.append(f"- [{title}] — {_summary(str(path), title)} — {sid}")
+        lines.append(f"- [{title}] — {_summary_of(text, title)} — {sid}")
     if not lines:
         return ""
     return "\n".join(["---", "相關筆記（背景不足時，用同一個 show 指令換成下列 slice_id 續讀）：", *lines]) + "\n"

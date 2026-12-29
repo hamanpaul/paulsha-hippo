@@ -569,17 +569,7 @@ def _read_beneath_knowledge(memory_root: Path, raw_path: str) -> tuple[bytes, os
     if not relative.parts or candidate.suffix.lower() != ".md":
         raise TaskMemoryProviderError("scope-mismatch")
 
-    directory_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
-    file_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-    dir_fd = os.open(root, directory_flags)
-    try:
-        for component in relative.parts[:-1]:
-            next_fd = os.open(component, directory_flags, dir_fd=dir_fd)
-            os.close(dir_fd)
-            dir_fd = next_fd
-        note_fd = os.open(relative.parts[-1], file_flags, dir_fd=dir_fd)
-    finally:
-        os.close(dir_fd)
+    note_fd = paths.open_beneath(root, relative)
     try:
         info = os.fstat(note_fd)
         if not stat.S_ISREG(info.st_mode):

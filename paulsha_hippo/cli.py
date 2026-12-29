@@ -2010,7 +2010,7 @@ def _show(args: argparse.Namespace) -> int:
         print("show: --tool 與 --session-id 必須同時提供", file=sys.stderr)
         return 2
     try:
-        text = path.read_text(encoding="utf-8")
+        text = show_mod.read_note(root, path)
         fm, body = _fio.read(text)
         if args.agent:
             text = show_mod.render_agent_view(fm, body, fallback_title=path.stem)
