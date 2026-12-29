@@ -783,9 +783,11 @@ def _search_db(path: Path, query: str, *, project: str | None, limit: int, inclu
 
         ranked = sorted(rows, key=_sort_key)
     if shared_root is not None:
-        # 別台可能在建索引後才撤下筆記。逐筆取到湊滿為止，不對全部命中做 stat。
+        # 別台可能在建索引後才撤下筆記，或換成 symlink（索引裡存的都是已解析的路徑）。
+        # 逐筆取到湊滿為止，不對全部命中做檢查。
         prefix = f"{shared_root}{os.sep}"
-        ranked = islice((r for r in ranked if not r[6].startswith(prefix) or os.path.isfile(r[6])), max(limit, 0))
+        ranked = islice((r for r in ranked if not r[6].startswith(prefix)
+                         or (os.path.isfile(r[6]) and os.path.realpath(r[6]) == r[6])), max(limit, 0))
     else:
         ranked = ranked[:limit]
     return [{"slice_id": r[0], "project": r[1], "title": r[2], "score": r[3], "path": r[6],

@@ -108,6 +108,39 @@ def test_overlap_is_refused(env, tmp_path, case):
     assert root is None and warning
 
 
+def test_export_never_writes_through_a_symlink(env, tmp_path):
+    """子資料夾裡的暫存檔或副本若是 symlink，不得改到它指向的檔案。"""
+    memory, shared = env
+    local_note(memory)
+    own = shared / "host-a"
+    own.mkdir()
+    victims = [tmp_path / "victim-tmp.md", tmp_path / "victim-copy.md"]
+    for victim in victims:
+        victim.write_text("original", encoding="utf-8")
+    (own / f".{LOCAL}.md.tmp").symlink_to(victims[0])
+    (own / f"{LOCAL}.md").symlink_to(victims[1])
+    _stats, warnings = refresh(memory)
+    assert warnings == [] and [v.read_text(encoding="utf-8") for v in victims] == ["original"] * 2
+    assert [p.name for p in own.iterdir()] == [f"{LOCAL}.md"] and not (own / f"{LOCAL}.md").is_symlink()
+
+
+@pytest.mark.parametrize("swap", ["file", "folder"])
+def test_note_swapped_for_a_symlink_after_indexing_is_not_offered(env, tmp_path, swap):
+    memory, shared = env
+    local_note(memory)
+    other_note(shared)
+    refresh(memory)
+    assert sorted(find(memory)) == [LOCAL, OTHER]
+    outside = tmp_path / "outside"
+    (shared / "host-b").rename(outside)
+    if swap == "folder":
+        (shared / "host-b").symlink_to(outside)
+    else:
+        (shared / "host-b").mkdir()
+        (shared / "host-b" / f"{OTHER}.md").symlink_to(outside / f"{OTHER}.md")
+    assert find(memory) == [LOCAL]
+
+
 def test_own_folder_must_not_be_a_symlink(env):
     """指向別台子資料夾時，清理會刪掉別台的檔案。"""
     memory, shared = env

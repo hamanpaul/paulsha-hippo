@@ -24,7 +24,9 @@ def export_notes(memory_root: Path, root: Path) -> dict[str, int]:
             continue
         # 暫存檔名不是筆記 id，就算被同步出去，別台也不會讀。不逐檔 fsync：副本可重建，下一輪會補正。
         tmp = own / f".{name}.tmp"
-        tmp.write_bytes(data)
+        tmp.unlink(missing_ok=True)
+        with tmp.open("xb") as handle:  # 不跟隨同名的 symlink，否則會覆寫它指向的檔案
+            handle.write(data)
         tmp.replace(target)
         written += 1
     for path in own.glob("*.md"):
