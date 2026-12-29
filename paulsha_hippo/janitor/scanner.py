@@ -240,8 +240,10 @@ def run_scan(
         usage_now_dt = usage_ledger.parse_ts(usage_now) or datetime.now(timezone.utc)
     else:
         usage_now_dt = datetime.now(timezone.utc)
+    # 不限讀取範圍：期限從專案最後開啟日往前算，由 rules 判斷；在這裡先截斷，
+    # 會漏掉搜尋加分用的 30 天以外、但仍在期限內的讀取（#226）。
     last_read_map_raw, usage_diag, _usage_stats = usage_ledger.collect_usage_reads(
-        memory_root, usage_now_dt
+        memory_root, usage_now_dt, window_days=None
     )
     last_read_map = {sid: last_read for sid, (_count, last_read) in last_read_map_raw.items()}
     nonzero_usage_diag = {key: count for key, count in usage_diag.items() if count > 0}

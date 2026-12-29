@@ -55,7 +55,7 @@ STAT_KEYS = (
 
 # Usage-boost read_count/last_read_at aggregation only considers reads within
 # this many days of "now" — older reads still exist in the ledger but do not
-# feed the search ranking boost or the janitor retention base.
+# feed the search ranking boost. Janitor retention passes ``window_days=None``.
 USAGE_BOOST_WINDOW_DAYS = 30
 
 USAGE_BOOST_CAP = 0.04
@@ -170,14 +170,15 @@ def _is_index_page(path: object) -> bool:
 
 
 def collect_usage_reads(
-    memory_root: Path, now: datetime, window_days: int = USAGE_BOOST_WINDOW_DAYS,
+    memory_root: Path, now: datetime, window_days: int | None = USAGE_BOOST_WINDOW_DAYS,
 ) -> "tuple[dict[str, tuple[int, str]], dict[str, int], dict[str, int]]":
     """Aggregate per-slice ``(read_count, last_read_at)`` for ranking/retention.
 
     v5 requirement #2: ``read_count`` only counts a read when the same
     ``(tool, session_id, slice_id)`` triple has a *strictly prior* ``offered``
     event, the usage event has ``source == "read"`` and ``kind != "applied"``,
-    and the read timestamp is within ``[now - window_days, now]``. That keeps
+    and the read timestamp is within ``[now - window_days, now]`` (``None``
+    removes the lower bound). That keeps
     the search usage boost aligned with the funnel's read-through
     conversion-rate semantics.
 
@@ -201,7 +202,8 @@ def collect_usage_reads(
     led = memory_root / "runtime" / "ledger"
     diagnostics = new_diagnostics()
     stats = new_stats()
-    window_start = now - timedelta(days=window_days)
+    window_start = (datetime.min.replace(tzinfo=timezone.utc) if window_days is None
+                    else now - timedelta(days=window_days))
 
     offered_index: dict[tuple[str, str, str], datetime] = {}
     for event in iter_ledger_events(led / "offered.jsonl", diagnostics):

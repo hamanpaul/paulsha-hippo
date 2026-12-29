@@ -145,6 +145,30 @@ class ScannerTests(unittest.TestCase):
                                           config_hash="h", now="2026-05-31T00:00:00Z")
                 self.assertEqual(result["summary"]["decayed"], expected)
 
+    def test_reads_extend_retention_up_to_the_expiry_limit(self):
+        """採計的讀取由期限決定，不是搜尋加分用的 30 天（#226）；筆記日期為 2020-01-01。"""
+        cases = {
+            "31 天前讀過": ("2026-06-30", "2026-05-30", 0),
+            "期限內最後一天": ("2026-06-30", "2025-07-05", 0),
+            "超過期限才讀過": ("2026-06-30", "2025-06-20", 1),
+            # 專案已閒置三年多：從最後開啟日往前算，讀取仍在期限內
+            "閒置專案": ("2023-03-01", "2022-12-01", 0),
+        }
+        for name, (opened, read, decayed) in cases.items():
+            with self.subTest(name), TemporaryDirectory() as tmp:
+                root, kroot = _setup(tmp)
+                _opened(root, "paulshaclaw", f"{opened}T00:00:00Z")
+                (root / "runtime" / "ledger" / "memory_usage.jsonl").write_text(json.dumps({
+                    "tool": "claude-code", "session_id": "s", "sl_id": "sl-1", "source": "read",
+                    "ts": f"{read}T00:00:00Z"}) + "\n", encoding="utf-8")
+                cfg, cfg_hash = janitor_config.load_config(override_path=None)
+                result = scanner.run_scan(
+                    root, knowledge_root=kroot, config=cfg, config_hash=cfg_hash,
+                    now="2026-06-30T00:00:00Z", usage_now="2026-06-30T00:00:00Z",
+                    source_path_exists=lambda record: True)
+                self.assertEqual(result["summary"]["decayed"], decayed)
+                self.assertEqual(result["warnings"], [])
+
     def test_reevaluation_restores_once_and_does_not_flap(self):
         with TemporaryDirectory() as tmp:
             root, kroot = _setup(tmp)
