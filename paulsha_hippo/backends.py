@@ -75,10 +75,11 @@ PRESETS: dict[str, BackendPreset] = {
     ),
     "agy-headless": BackendPreset(
         name="agy-headless",
-        argv_template=["agy", "--mode", "plan", "--sandbox", "--print"],
-        required_executable="agy",
-        doctor_probe=["agy", "--version"],
+        argv_template=["agy-headless", "--headless", "--stdin"],
+        required_executable="agy-headless",
+        doctor_probe=None,  # launcher 不接受 --version
         capabilities=frozenset({"argv-stdin"}),
+        available=False,
     ),
     "cg-headless": BackendPreset(
         name="cg-headless",

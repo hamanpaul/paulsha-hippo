@@ -23,9 +23,7 @@ FIXTURE = Path(__file__).resolve().parent / "fixtures" / "atomizer" / "raw" / "s
 
 _LIVE_TIMEOUT_SECONDS = 300
 
-_MATRIX_PRESETS = (
-    "claude-headless", "codex-headless", "agy-headless",
-)
+_MATRIX_PRESETS = ("claude-headless", "codex-headless")
 
 
 class SmokeMatrixCoverageTests(unittest.TestCase):

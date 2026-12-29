@@ -8,7 +8,7 @@ provider client，也不保存 API key、OAuth、provider URL 或 credential env
 |---|---|---|---|---|---|
 | 1 | `claude` | judge、reasoner / atomization、title | `sonnet` / `high` | `claude --model {MODEL} --effort {EFFORT} --safe-mode ... --tools '' ... --system-prompt <輸出契約> --print` | 內建 tools/MCP/customizations 停用；`--system-prompt` 取代預設（要求 Markdown 排版的）系統提示；仍須 service-effective live probe |
 | 1 | `codex` | judge、reasoner / atomization、title | `gpt-5.6-sol` / `high` | `codex exec --model {MODEL} -c model_reasoning_effort=high ... --ignore-user-config --disable shell_tool -` | 預設 model 已以本機 external CLI real probe 驗證；model 仍由 profile 自訂，其他 effort 必須在 argv 明確映射後再 probe |
-| 2 | `agy` | fast、responsive / title | `default` / `medium` | `agy --model {MODEL} --effort {EFFORT} --mode plan --sandbox --print` | 原生 CLI 無可證明的 zero-tool flag，預設不進 Dream atomization eligible set |
+| 2 | `agy` | fast、responsive / title | `default` / `medium` | `agy-headless --model {MODEL} --effort {EFFORT} --headless --stdin` | 預設 disabled；須先安裝 launcher（見下節）。原生 CLI 無可證明的 zero-tool flag，啟用後仍不進 Dream atomization eligible set |
 | 2 | `cg` | heavy-implementation、fast / atomization、title | `default` / `high` | `cg --model {MODEL} --effort {EFFORT} --headless --stdin` | 預設 disabled；alias-only 或 zero-tool 契約未證實時不得啟用 |
 | 3 | `co-gem` | low-cost、fallback / atomization、title | `local` / `low` | `co-gem --model {MODEL} --effort {EFFORT} --headless --stdin` | 預設 disabled；本機 launcher headless smoke 通過後才可啟用 |
 | 3 | `claude-gem` | low-cost、fallback / atomization、title | `local` / `low` | `claude-gem --model {MODEL} --effort {EFFORT} --headless --stdin` | 預設 disabled；本機 executable/契約驗證後才可啟用 |
@@ -18,6 +18,22 @@ Router 依 `(tier, priority, profile id)` 決定順序，整個 session 使用�
 prompt；每次最多 6 attempts / 6 agent calls、每 chunk 300 秒，失敗 profile 進
 circuit cooldown。只允許明確的失敗類別 fallback；安全設定錯誤不會降級繞過。成功
 但使用 Tier 2/3 時 provenance 會記 `degraded-success` 與先前 attempts。
+
+### 啟用 `agy`
+
+agy 的 `--print` 必須直接帶 prompt，不會從 stdin 讀，所以內建 profile 呼叫的是
+[`contrib/local-harness/launchers/agy-headless`](../contrib/local-harness/launchers/agy-headless)。
+它把 stdin 轉成 `--print` 的值，在 `bwrap` 內執行 agy，並把 model `default` 對應到 agy
+接受的模型（此時 `effort` 不生效）。launcher 不隨套件安裝，因此內建 profile 預設停用，
+`hippo init --backend agy-headless` 也不接受這個選項。啟用步驟：
+
+1. 安裝 `bwrap`，並依 [`contrib/local-harness/README.md`](../contrib/local-harness/README.md) 部署 launcher。
+2. 在 `~/.config/paulsha-hippo/config.yaml` 把 `agy` profile 改為 `enabled: true`。
+3. 執行 `hippo doctor --fix-backend`。服務的 PATH 找不到 launcher 時，它會把 argv 改成絕對路徑。
+
+升級與 `hippo init` 都不會改寫既有的 `config.yaml`。1.0.2（含）以前產生的設定裡，`agy`
+可能仍是 `enabled: true`、argv 以 `--print` 結尾，一執行就會失敗。請自行改為
+`enabled: false`，或安裝 launcher 後比照 `paulsha_hippo/atomizer/atomizer.yaml` 更換 argv。
 
 ### 略過原因與持久退避（#157）
 

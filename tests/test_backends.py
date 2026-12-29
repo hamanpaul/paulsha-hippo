@@ -44,7 +44,7 @@ class RegistryContractTests(unittest.TestCase):
                 self.assertEqual(preset.argv_template, [])
 
     def test_argv_presets_use_stdin_mechanism(self):
-        for name in ("claude-headless", "codex-headless", "agy-headless"):
+        for name in ("claude-headless", "codex-headless"):
             with self.subTest(preset=name):
                 preset = backends.PRESETS[name]
                 self.assertTrue(preset.available)
@@ -63,10 +63,12 @@ class RegistryContractTests(unittest.TestCase):
             ["codex", "exec", "--skip-git-repo-check",
              "--sandbox", "read-only", "--color", "never", "-"])
         self.assertFalse(backends.PRESETS["copilot-headless"].available)
-        self.assertEqual(
-            backends.PRESETS["agy-headless"].argv_template,
-            ["agy", "--mode", "plan", "--sandbox", "--print"],
-        )
+        # 議題 212：agy 不從 stdin 讀 prompt，須經 contrib 的同名 launcher；launcher
+        # 不隨套件安裝，故與 cg／co-gem 一樣標 unavailable。
+        agy = backends.PRESETS["agy-headless"]
+        self.assertFalse(agy.available)
+        self.assertEqual(agy.argv_template, ["agy-headless", "--headless", "--stdin"])
+        self.assertEqual(agy.required_executable, "agy-headless")
         # gemini-headless：候選 argv 未經 round-trip 實證，不入 registry
         # template（unavailable；升級前提見 docs/backend-matrix.md）。
 
@@ -106,12 +108,12 @@ class ProbeTests(unittest.TestCase):
 
     def test_probe_failure_reports_rc_and_stderr(self):
         # rc=41 情境取材自 gemini 實測；gemini-headless 已標 unavailable（probe
-        # 宣告層短路），故以 available 的 agy-headless stub 驗證 rc/stderr 回報。
+        # 宣告層短路），故以 available 的 codex-headless stub 驗證 rc/stderr 回報。
         with TemporaryDirectory() as tmp:
             bin_dir = Path(tmp)
-            self._make_bin(bin_dir, "agy", "#!/bin/sh\necho auth broken >&2\nexit 41\n")
+            self._make_bin(bin_dir, "codex", "#!/bin/sh\necho auth broken >&2\nexit 41\n")
             result = backends.probe_preset(
-                backends.PRESETS["agy-headless"],
+                backends.PRESETS["codex-headless"],
                 env={"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": tmp}, live=True)
         self.assertFalse(result.ok)
         self.assertIn("rc=41", result.detail)
@@ -121,11 +123,23 @@ class ProbeTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             with mock.patch.dict(os.environ, {"PATH": tmp}):
                 result = backends.probe_preset(
-                    backends.PRESETS["agy-headless"],
+                    backends.PRESETS["codex-headless"],
                     env={"PATH": tmp, "HOME": tmp})
         self.assertFalse(result.ok)
         self.assertIsNone(result.executable)
         self.assertIn("未安裝", result.detail)
+
+    def test_probe_does_not_report_agy_as_usable(self):
+        # 議題 212：主機上有 agy 本體，不代表 Hippo 能經 stdin 使用它。
+        with TemporaryDirectory() as tmp:
+            self._make_bin(Path(tmp), "agy", "#!/bin/sh\necho 1.0\n")
+            for live in (False, True):
+                with self.subTest(live=live):
+                    result = backends.probe_preset(
+                        backends.PRESETS["agy-headless"],
+                        env={"PATH": tmp, "HOME": tmp}, live=live)
+                    self.assertFalse(result.available)
+                    self.assertIsNone(result.ok)
 
     def test_probe_notes_user_only_path_visibility(self):
         with TemporaryDirectory() as tmp:

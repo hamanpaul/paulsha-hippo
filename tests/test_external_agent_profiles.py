@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from paulsha_hippo import backends
 from paulsha_hippo.agent_profiles import (
     AgentProfile,
     ExternalAgentRouter,
@@ -284,9 +285,7 @@ def test_default_profiles_have_three_deterministic_tiers_and_traits():
     assert "--reasoning-effort" not in codex.argv
     assert "model_reasoning_effort=high" in codex.argv
     assert "atomization" not in agy.task_classes
-    assert [profile.id for profile in profiles if profile.enabled] == [
-        "claude", "codex", "agy"
-    ]
+    assert [profile.id for profile in profiles if profile.enabled] == ["claude", "codex"]
     assert codex.supported_efforts == ("high",)
 
 
@@ -399,6 +398,150 @@ def test_packaged_config_template_max_session_chunks_matches_canonical_defaults(
         for entry in document["external_agents"]["profiles"]
     }
     assert shipped == {profile.id: profile.max_session_chunks for profile in default_profiles()}
+
+
+def _packaged_profiles() -> dict[str, dict]:
+    import yaml
+
+    template_path = (
+        Path(__file__).resolve().parents[1] / "paulsha_hippo" / "atomizer" / "atomizer.yaml"
+    )
+    document = yaml.safe_load(template_path.read_text(encoding="utf-8"))
+    return {entry["id"]: entry for entry in document["external_agents"]["profiles"]}
+
+
+def test_packaged_config_template_enabled_matches_canonical_defaults():
+    shipped = {profile_id: entry["enabled"] for profile_id, entry in _packaged_profiles().items()}
+    assert shipped == {profile.id: profile.enabled for profile in default_profiles()}
+
+
+# 各執行檔可以放在 argv 最後的 token。旗標必須先確認不帶值才能列入：prompt 只走
+# stdin，帶值旗標放在最後必定失敗。是否帶值因 CLI 而異（``--print`` 在 claude 不帶值，
+# 在 agy 要直接帶 prompt），所以依執行檔分開列；沒列到的一律視為不合格。
+_FINAL_TOKENS_WITHOUT_VALUE = {
+    "claude": {"--print", "-p"},
+    "codex": {"-"},
+    "copilot": {"--no-color"},
+    "agy-headless": {"--stdin"},
+    "cg": {"--stdin"},
+    "co-gem": {"--stdin"},
+    "claude-gem": {"--stdin"},
+}
+
+
+def _ends_without_missing_value(argv) -> bool:
+    return argv[-1] in _FINAL_TOKENS_WITHOUT_VALUE.get(Path(argv[0]).name, set())
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        *(pytest.param(profile.argv, id=f"default:{profile.id}") for profile in default_profiles()),
+        *(pytest.param(entry["argv"], id=f"template:{profile_id}")
+          for profile_id, entry in _packaged_profiles().items()),
+        *(pytest.param(preset.argv_template, id=f"preset:{name}")
+          for name, preset in backends.PRESETS.items() if preset.argv_template),
+    ],
+)
+def test_builtin_argv_does_not_end_with_a_flag_that_needs_a_value(argv):
+    """議題 212：內建 agy argv 以帶值的 ``--print`` 結尾，一執行就失敗。"""
+    assert _ends_without_missing_value(argv), argv
+
+
+def test_final_flag_check_is_specific_to_the_executable():
+    assert not _ends_without_missing_value(("agy", "--sandbox", "--print"))
+    assert _ends_without_missing_value(("claude", "--tools", "", "--print"))
+
+
+def _fake_cli(directory: Path, name: str, body: str) -> Path:
+    path = directory / name
+    path.write_text(f"#!{sys.executable}\n{body}", encoding="utf-8")
+    path.chmod(0o755)
+    return path
+
+
+def test_enabled_builtin_agy_without_launcher_is_not_eligible(tmp_path):
+    """只有 agy 本體、沒有 launcher 時，手動啟用內建 profile 也不得顯示為可用。"""
+    agy = next(profile for profile in default_profiles() if profile.id == "agy")
+    enabled = AgentProfile.from_mapping({**vars(agy), "enabled": True})
+    _fake_cli(tmp_path, "agy", "")
+    assert enabled.eligible(task_class="title", path=str(tmp_path)) == (False, "executable")
+    _fake_cli(tmp_path, "agy-headless", "")
+    assert enabled.eligible(task_class="title", path=str(tmp_path)) == (True, "eligible")
+
+
+def test_default_title_chain_reports_the_real_failure_when_tier_one_is_exhausted(tmp_path):
+    """Claude 與 Codex 都失敗時，錯誤要指向它們，不得再被內建 agy 的必敗呼叫蓋掉。"""
+    for name in ("claude", "codex", "agy", "agy-headless"):
+        _fake_cli(tmp_path, name, "")
+
+    def execute(profile, prompt, call):
+        raise AgentRunError(
+            f"{profile.id} down", category="quota", stderr=f"{profile.id} quota", exit_code=1
+        )
+
+    router = ExternalAgentRouter(
+        default_profiles(), task_class="title", executor=execute, execution_path=str(tmp_path)
+    )
+    with pytest.raises(AgentRunError) as caught:
+        router.run("title")
+    assert [attempt.profile_id for attempt in router.attempts] == ["claude", "codex"]
+    assert (caught.value.category, caught.value.profile_id) == ("quota", "codex")
+    assert "claude quota" in str(caught.value) and "codex quota" in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        # 既有安裝的 config.yaml 可能仍是 `hippo init` 寫入的舊 argv：不改寫、不拒絕。
+        ["agy", "--model", "{MODEL}", "--effort", "{EFFORT}", "--mode", "plan", "--sandbox", "--print"],
+        ["agy", "--model", "{MODEL}", "--own-flag", "own value"],
+    ],
+)
+def test_operator_defined_agy_profile_is_used_exactly_as_declared(tmp_path, argv):
+    """使用者自訂、同樣叫 ``agy`` 的 profile 不受內建預設值影響。"""
+    import yaml
+
+    from paulsha_hippo import paths
+    from paulsha_hippo.atomizer.config import load_config
+
+    canonical = paths.atomizer_config_path()
+    assert tmp_path in canonical.parents
+    document = yaml.safe_load(canonical.read_text(encoding="utf-8"))
+    declared = {
+        "id": "agy", "enabled": True, "tier": 2, "priority": 10, "traits": ["mine"],
+        "task_classes": ["title", "atomization"], "model": "own-model",
+        "supported_models": ["own-model"], "effort": "high", "supported_efforts": ["high"],
+        "argv": argv,
+    }
+    profiles = document["external_agents"]["profiles"]
+    document["external_agents"]["profiles"] = [
+        declared if profile["id"] == "agy" else profile for profile in profiles
+    ]
+    canonical.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+
+    config, _ = load_config()
+    loaded = next(profile for profile in config.external_profiles if profile.id == "agy")
+    assert {key: getattr(loaded, key) for key in declared} == {
+        key: tuple(value) if isinstance(value, list) else value for key, value in declared.items()
+    }
+
+    seen = tmp_path / "seen.json"
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    _fake_cli(bin_dir, "agy", (
+        "import json, sys\n"
+        f"json.dump([sys.argv[1:], sys.stdin.read()], open({str(seen)!r}, 'w'))\n"
+        "print('from operator agy')\n"
+    ))
+    for task_class in ("title", "atomization"):
+        router = ExternalAgentRouter(
+            config.external_profiles, task_class=task_class, execution_path=str(bin_dir)
+        )
+        assert router.run("PAYLOAD").strip() == "from operator agy"
+        assert router.last_result.profile_id == "agy"
+        rendered = [{"{MODEL}": "own-model", "{EFFORT}": "high"}.get(token, token) for token in argv]
+        assert json.loads(seen.read_text(encoding="utf-8")) == [rendered[1:], "PAYLOAD"]
 
 
 @pytest.mark.parametrize("category", ["policy", "config", "schema", "unsafe", "not-a-category"])

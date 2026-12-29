@@ -66,7 +66,9 @@ external_agents:
       supported_efforts: [high]
       argv: [codex, exec, --model, "{MODEL}", -c, model_reasoning_effort=high, --sandbox, read-only, --skip-git-repo-check, --ephemeral, --ignore-user-config, --ignore-rules, --disable, shell_tool, -]
     - id: agy
-      enabled: true
+      # 議題 212: agy 不從 stdin 讀 prompt，argv 因此指向 contrib/local-harness 的
+      # launcher；launcher 不隨套件安裝，裝好後再改為 true。
+      enabled: false
       tier: 2
       priority: 10
       traits: [fast, responsive]
@@ -75,7 +77,7 @@ external_agents:
       supported_models: [default]
       effort: medium
       supported_efforts: [low, medium, high]
-      argv: [agy, --model, "{MODEL}", --effort, "{EFFORT}", --mode, plan, --sandbox, --print]
+      argv: [agy-headless, --model, "{MODEL}", --effort, "{EFFORT}", --headless, --stdin]
     - id: cg
       enabled: false
       tier: 2

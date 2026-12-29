@@ -150,7 +150,7 @@ class InitTests(unittest.TestCase):
 
     def test_init_each_argv_preset_configures_canonical_profile(self):
         from paulsha_hippo import backends
-        for name in ("claude-headless", "codex-headless", "agy-headless"):
+        for name in ("claude-headless", "codex-headless"):
             with self.subTest(backend=name), TemporaryDirectory() as tmp:
                 env = {
                     "HIPPO_CONFIG_ROOT": f"{tmp}/hippo-cfg",
@@ -168,7 +168,6 @@ class InitTests(unittest.TestCase):
                 expected = {
                     "claude-headless": "claude",
                     "codex-headless": "codex",
-                    "agy-headless": "agy",
                 }[name]
                 self.assertNotIn("selected_profile", data["external_agents"])
                 configured = next(
@@ -180,6 +179,22 @@ class InitTests(unittest.TestCase):
                     (Path(tmp) / "legacy" / ".config" / "paulshaclaw"
                      / "atomizer.override.yaml").exists()
                 )
+
+    def test_init_rejects_agy_headless_without_writing_config(self):
+        # 議題 212：即使 agy 與 launcher 都解析得到，init 也不得宣稱已設定好 agy。
+        with TemporaryDirectory() as tmp:
+            env = {
+                "HIPPO_CONFIG_ROOT": f"{tmp}/hippo-cfg",
+                "PSC_CONFIG_ROOT": f"{tmp}/legacy/.config/paulshaclaw",
+                "HIPPO_MEMORY_ROOT": f"{tmp}/memory",
+            }
+            with mock.patch.dict("os.environ", env), \
+                 mock.patch.object(ops.shutil, "which",
+                                   side_effect=lambda cmd, path=None: f"/fake/bin/{cmd}"):
+                rc = ops.run_init(memory_root=None, backend="agy-headless",
+                                  model=None, assume_yes=True)
+            self.assertEqual(rc, 2)
+            self.assertFalse((Path(tmp) / "hippo-cfg" / "config.yaml").exists())
 
     def test_init_argv_preset_includes_model_when_given(self):
         with TemporaryDirectory() as tmp:
@@ -1326,6 +1341,22 @@ class FixBackendMigrationTests(unittest.TestCase):
 
             self.assertEqual(code, 0)
             service_path.assert_called_once_with()
+
+    def test_fix_backend_accepts_packaged_config_without_agy_installed(self):
+        # 議題 212：內建 agy 曾預設啟用，只裝 claude／codex 的主機因此遷移失敗。
+        with TemporaryDirectory() as tmp:
+            canonical = Path(tmp) / "hippo-cfg" / "config.yaml"
+            canonical.parent.mkdir(parents=True)
+            canonical.write_bytes((Path(ops._PKG_ROOT) / "atomizer" / "atomizer.yaml").read_bytes())
+
+            def fake_which(cmd, path=None):
+                return f"/fake/bin/{cmd}" if cmd in {"claude", "codex"} else None
+
+            with mock.patch.dict("os.environ", self._env(tmp)), \
+                 mock.patch.object(ops, "_service_manager_environment",
+                                   return_value={"PATH": "/fake/bin"}), \
+                 mock.patch.object(ops.shutil, "which", side_effect=fake_which):
+                self.assertEqual(ops._fix_backend_config()[0], 0)
 
     def test_fix_backend_without_canonical_config_fails_closed(self):
         with TemporaryDirectory() as tmp:
