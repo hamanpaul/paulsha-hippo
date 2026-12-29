@@ -71,7 +71,7 @@ def _build_import_index(
           that carry new evidence and may legitimately reactivate a decayed
           record. ``hash-duplicate``/``stale-skip`` add nothing and are ignored.
         - Dict mapping project to the ISO time of its last captured session.
-          Every status counts except ``self-skip`` (hippo's own agent calls).
+          ``self-skip``/``trivial-skip`` are hippo's own agent calls and do not count.
         - Count of skipped malformed/blank lines.
     """
     import_path = memory_root / "runtime" / "ledger" / "import.jsonl"
@@ -83,7 +83,7 @@ def _build_import_index(
         project = rec.get("project")
         opened_at = rec.get("captured_at") or rec.get("recorded_at")
         opened = usage_ledger.parse_ts(opened_at) if isinstance(opened_at, str) else None
-        if project and opened and rec.get("status") != "self-skip":
+        if project and opened and rec.get("status") not in ("self-skip", "trivial-skip"):
             if project not in last_opened or opened > last_opened[project][0]:
                 last_opened[project] = (opened, opened_at)
 
@@ -219,7 +219,7 @@ def run_scan(
     try:
         import_index, project_last_opened, import_bad_line_count = _build_import_index(memory_root)
     except ValueError as exc:
-        import_index, project_last_opened = {}, {}
+        import_index, project_last_opened = {}, None
         import_bad_line_count = 0
         warnings.append(f"import.jsonl unreadable; reactivation signals skipped: {exc}")
     if import_bad_line_count:

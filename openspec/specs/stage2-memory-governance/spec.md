@@ -48,6 +48,7 @@ Stage 2 SHALL treat `decayed` and `reactivation` as first-class ledger events, n
 #### Scenario: Expiry policy change restores notes that are no longer expired
 - **WHEN** a record decayed with reason `ttl_expired` is not expired under the current TTL rule, judged by its original `captured_at` and ignoring reads
 - **THEN** a `reactivation` event with reason `ttl_reevaluated` MUST fire, unless the record is superseded or its source is invalid
+- **THEN** no such event MUST fire when the import ledger is unreadable, because the project's last opening is unknown
 - **THEN** the TTL base of that record MUST remain its original date rather than the reactivation time
 - **THEN** the wiki MOC faceout section MUST NOT list the record while it is active
 

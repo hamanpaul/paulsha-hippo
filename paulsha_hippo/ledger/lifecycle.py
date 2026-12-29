@@ -265,8 +265,8 @@ def fold_lifecycle(events: List[LifecycleEvent]) -> Dict[str, Dict[str, Any]]:
             }
 
         rec = result[record_id]
-        rec["last_event_ts"] = ts
         if event_type != "accessed":
+            rec["last_event_ts"] = ts
             rec["last_reason"] = event.get("reason")
         
         if event_type in {"created", "imported", "updated", "restored", "reactivation"}:

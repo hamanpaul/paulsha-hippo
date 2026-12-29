@@ -192,6 +192,7 @@ class LifecycleLedgerTest(unittest.TestCase):
         result = fold_lifecycle(events)
         self.assertEqual(result["rec-001"]["last_state"], "active")
         self.assertEqual(result["rec-001"]["last_access_ts"], "2024-01-02T00:00:00")
+        self.assertEqual(result["rec-001"]["last_event_ts"], "2024-01-01T00:00:00")
 
     def test_fold_lifecycle_superseded(self):
         events = [

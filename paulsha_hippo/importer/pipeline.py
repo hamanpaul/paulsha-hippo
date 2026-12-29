@@ -583,6 +583,10 @@ def _preview_queue_item_unlocked(queue_item: str | Path, *, memory_root: str | P
             capture_scope=result.capture_scope,
             recorded=(_load_logical_records(root, logical_key) or [None])[-1],
         )
+        if skip_status == "empty-skip":
+            # 沒有內容但仍是使用者開啟了專案；janitor 以此推算筆記到期日。自捕捉則不是。
+            decision["project"] = resolve_session_project(
+                result.session, session, remote_url=remote_url, memory_root=str(root), sanitize=sanitize)
         decision["skip_reason"] = skip_status
         decision["rendered"] = ""
         return decision

@@ -297,7 +297,8 @@ def plan_scan(
         source_commit_exists: Callable to check if the recorded provenance
             commit still exists (``check_provenance_commit``); ``None`` (no
             checker) or an unknown result never decays a record.
-        project_last_opened: project -> ISO time of its last captured session.
+        project_last_opened: project -> ISO time of its last captured session;
+            ``None`` means unknown, in which case expired records are not re-evaluated.
 
     Returns:
         List of event dictionaries (decayed or reactivation)
@@ -341,12 +342,17 @@ def plan_scan(
         else:
             # Evaluate reactivation
             decision = _decide_reactivation(record, import_index, lc_info)
-            # 期限改變後，到期淡出的筆記以原本的日期重算。不帶讀取紀錄：讀取不能讓筆記恢復。
-            if (decision is None and state == "decayed" and lc_info.get("reason") == "ttl_expired"
-                    and _decide_decay(record, superseded_by, config, now_dt, {}, source_path_exists, None,
-                                      source_commit_exists, last_opened.get(record.project)) is None):
-                decision = {"reason": TTL_REEVALUATED,
-                            "detail": {"threshold_days": config.default_decay_age_days}}
+            reevaluate = (decision is None and project_last_opened is not None
+                          and state == "decayed" and lc_info.get("reason") == "ttl_expired")
+            if decision or reevaluate:
+                # 以原本的日期重算；不帶讀取紀錄：讀取不能讓筆記恢復。
+                expired = _decide_decay(record, superseded_by, config, now_dt, {}, source_path_exists, None,
+                                        source_commit_exists, last_opened.get(record.project))
+                if reevaluate and expired is None:
+                    decision = {"reason": TTL_REEVALUATED,
+                                "detail": {"threshold_days": config.default_decay_age_days}}
+                elif expired and expired["reason"] != "ttl_expired":
+                    decision = None  # 被取代或來源失效：恢復後下一輪又會淡出
             if decision:
                 events.append(_reactivation_event(record, decision, now, config_hash))
     

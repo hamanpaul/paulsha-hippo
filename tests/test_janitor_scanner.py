@@ -136,7 +136,7 @@ class ScannerTests(unittest.TestCase):
             self.assertEqual(events[0]["reason"], "ttl_expired")
 
     def test_expiry_uses_the_last_captured_session_of_the_project(self):
-        for status, expected in (("empty-skip", 1), ("self-skip", 0)):
+        for status, expected in (("empty-skip", 1), ("self-skip", 0), ("trivial-skip", 0)):
             with self.subTest(status=status), TemporaryDirectory() as tmp:
                 root, kroot = _setup(tmp)
                 _opened(root, "paulshaclaw", "2026-05-30T00:00:00Z", status=status)
@@ -156,6 +156,19 @@ class ScannerTests(unittest.TestCase):
                                            config_hash="h", now=f"2026-05-{day}T00:00:00Z")["summary"]
                 counts.append((summary["reactivated"], summary["decayed"]))
             self.assertEqual(counts, [(1, 0), (0, 0), (0, 0)])
+
+    def test_unreadable_import_ledger_does_not_restore_notes(self):
+        # 開啟日不明時若照常重算，已淡出的筆記會恢復，下一輪又淡出。
+        with TemporaryDirectory() as tmp:
+            root, kroot = _setup(tmp)
+            ledger = root / "runtime" / "ledger"
+            lifecycle.append_event(ledger / "lifecycle.jsonl", "sl-1", "decayed",
+                                   "janitor", "ttl_expired", "janitor", ts="2026-05-01T00:00:00Z")
+            (ledger / "import.jsonl").write_bytes(b"\xff\xfe\n")
+            result = scanner.run_scan(root, knowledge_root=kroot, config=_CFG_COMMIT_OFF,
+                                      config_hash="h", now="2026-05-31T00:00:00Z")
+            self.assertIn("import.jsonl unreadable", " ".join(result["warnings"]))
+            self.assertEqual(result["summary"]["reactivated"], 0)
 
     def test_idempotent_second_run_emits_nothing(self):
         with TemporaryDirectory() as tmp:

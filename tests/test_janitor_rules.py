@@ -98,6 +98,18 @@ class ReactivationRuleTests(unittest.TestCase):
         self.assertEqual(events[0]["agent_ref"], "claude:s1")
         self.assertEqual(events[0]["detail"]["import_ts"], "2026-04-01T00:00:00Z")
 
+    def test_reimport_does_not_restore_superseded_or_sourceless_notes(self):
+        # 恢復後下一輪就會再淡出，中間還會被推薦出去。
+        lc_state = {"sl-1": {"state": "decayed", "since_ts": "2026-03-01T00:00:00Z", "reason": "ttl_expired"}}
+        import_index = {"claude:s1": [{"status": "updated", "recorded_at": "2026-04-01T00:00:00Z"}]}
+        newer = _rec(rid="sl-7", supersedes=("sl-1",), source="claude:s7")
+        for name, records, path_exists in (("superseded", [_rec(), newer], _PATH_OK),
+                                           ("source_invalid", [_rec()], lambda record: False)):
+            with self.subTest(name):
+                events = rules.plan_scan(records, import_index, lc_state, CFG, NOW, HASH,
+                                         source_path_exists=path_exists)
+                self.assertEqual([e for e in events if e["event_type"] == "reactivation"], [])
+
     def test_reimport_before_decay_does_not_reactivate(self):
         lc_state = {"sl-1": {"state": "decayed", "since_ts": "2026-05-01T00:00:00Z"}}
         import_index = {"claude:s1": [{"status": "written", "recorded_at": "2026-01-01T00:00:00Z"}]}
@@ -252,7 +264,7 @@ class ProjectClockRuleTests(unittest.TestCase):
         self.assertEqual(self._scan(records, project_last_opened={"": "2098-01-01T00:00:00Z"}), [])
 
     def test_ttl_decayed_note_returns_when_it_is_no_longer_expired(self):
-        events = self._scan([_rec(captured="2026-04-01T00:00:00Z")], self.TTL_DECAYED)
+        events = self._scan([_rec(captured="2026-04-01T00:00:00Z")], self.TTL_DECAYED, project_last_opened={})
         self.assertEqual([(e["event_type"], e["reason"]) for e in events],
                          [("reactivation", "ttl_reevaluated")])
 
@@ -262,12 +274,12 @@ class ProjectClockRuleTests(unittest.TestCase):
                           last_read_map={"sl-1": "2026-05-30T00:00:00Z"})
         superseded = self._scan([_rec(captured="2026-04-01T00:00:00Z"),
                                  _rec(rid="sl-7", supersedes=("sl-1",), captured="2026-05-30T00:00:00Z")],
-                                self.TTL_DECAYED)
+                                self.TTL_DECAYED, project_last_opened={})
         self.assertEqual((read, superseded), ([], []))
 
     def test_other_decay_reasons_are_not_reevaluated(self):
         lc = {"sl-1": {"state": "decayed", "since_ts": "2026-05-01T00:00:00Z", "reason": "superseded"}}
-        self.assertEqual(self._scan([_rec(captured="2026-04-01T00:00:00Z")], lc), [])
+        self.assertEqual(self._scan([_rec(captured="2026-04-01T00:00:00Z")], lc, project_last_opened={}), [])
 
     def test_reevaluated_note_keeps_its_original_date(self):
         # 恢復不是新證據，不能讓筆記從恢復那天重新起算。
@@ -329,7 +341,7 @@ class UsageRetentionRuleTests(unittest.TestCase):
 
     def test_read_does_not_reactivate_a_decayed_record(self):
         # v5 requirement #9: a fresh last_read_at must never reactivate an
-        # already-decayed slice; only reimport events (_decide_reactivation)
+        # already-decayed slice; only a reimport or a ttl re-evaluation that ignores reads
         # may do that. plan_scan only consults last_read_map for active
         # records, so a decayed record stays decayed regardless of reads.
         lc_state = {"sl-1": {"state": "decayed", "since_ts": "2026-03-01T00:00:00Z"}}
