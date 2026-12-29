@@ -190,6 +190,16 @@ class ClassifierDivergenceTests(unittest.TestCase):
                        "classify_noise", "corpus_for_roots", "build_corpus"):
             self.assertNotIn(banned, src)
 
+    def test_generic_title_rule_matches_production_copy(self):
+        from paulsha_hippo.noise import is_generic_title
+
+        for title in ("overview", "Review Summary", "task", "todo_cleanup", "report-testpilot",
+                      "Task-Cockpit-Swap", " todo__cleanup ", "report-", "task\tnotes", "",  None,
+                      "Task 邊界越界回退", "task-跨卡重複交付", "TODO list", "subtask-routing"):
+            self.assertEqual(census._census_generic_title(title), is_generic_title(title), title)
+        self.assertTrue(census._census_generic_title("task-cockpit-swap"))
+        self.assertFalse(census._census_generic_title("Task 邊界越界回退"))
+
     def test_census_catches_pool_classifier_bug_injected_into_index_path(self):
         # 模擬生產 pool classifier 壞掉：review record 不再被排除 → 被索引。
         with TemporaryDirectory() as tmp:

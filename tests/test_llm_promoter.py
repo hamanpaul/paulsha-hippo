@@ -96,6 +96,37 @@ class LLMPromoterTests(unittest.TestCase):
         self.assertEqual(len(slices), 1)
         self.assertEqual(slices[0].frontmatter["source_fragments"], [0, 1])
 
+    def _promote_with_titles(self, first: str, *repairs: str):
+        replies = [_MERGE.replace('"title":"m"', f'"title":"{first}"'), *repairs]
+        prompts: list[str] = []
+
+        class ScriptedAgent(FakeAgentClient):
+            def run(self, prompt: str) -> str:
+                prompts.append(prompt)
+                return replies[len(prompts) - 1]
+
+        promoter = llm_promoter.LLMPromoter(
+            ScriptedAgent(""), skill_text="SKILL", known_projects=["paulshaclaw"])
+        return promoter, prompts
+
+    def test_specific_title_starting_with_task_is_kept_without_repair(self):
+        title = "Task Memory 跨卡重複交付無關筆記"
+        promoter, prompts = self._promote_with_titles(title)
+        slices = promoter.promote([_frag(0), _frag(1)], CFG)
+        self.assertEqual([s.frontmatter["title"] for s in slices], [title])
+        self.assertEqual(len(prompts), 1)
+
+    def test_generic_title_accepts_repair_that_starts_with_task(self):
+        promoter, prompts = self._promote_with_titles("overview", "Task 邊界越界回退")
+        slices = promoter.promote([_frag(0), _frag(1)], CFG)
+        self.assertEqual([s.frontmatter["title"] for s in slices], ["Task 邊界越界回退"])
+        self.assertEqual(len(prompts), 2)
+
+    def test_repair_that_stays_generic_still_fails_closed(self):
+        promoter, _ = self._promote_with_titles("overview", "task-cockpit-swap")
+        with self.assertRaisesRegex(llm_promoter.PromoteError, "did not produce a specific title"):
+            promoter.promote([_frag(0), _frag(1)], CFG)
+
     def test_relations_are_preserved(self):
         slices = _promoter(_WITH_RELATIONS).promote([_frag(0), _frag(1)], CFG)
         self.assertEqual(slices[0].relations, ({"type": "mentions", "entity": "MTK"},))
