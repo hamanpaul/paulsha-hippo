@@ -33,7 +33,7 @@
 dream 的維護成本、`runtime/cache/` 衍生快取與採用率基準見 `docs/dream-performance.md`。
 
 唯讀 7／30 天記憶 KPI 稽核可使用 repo-local `custom-skills/hippo-memory-kpi/`；它分開呈現 session→atomic note、machine-valid/searchable 與嚴格 `offer → read → applied` 漏斗，另含 `followups` 區塊統計每個 window 的 open／resolved-in-source 筆數，且不呼叫 `hippo recall` 污染分母。
-蒸餾失敗顯性化：backend 不可用／重試超限的 session 進 `parked`（證據在 `runtime/queue/_failed/`），修復後 `hippo requeue` 恢復；`dream run` 以 global lock 保證單一 writer，並發第二實例記 log 後跳過。
+蒸餾失敗顯性化：backend 不可用／重試超限的 session 進 `parked`（證據在 `runtime/queue/_failed/`），修復後 `hippo requeue` 恢復；同一 session 只有部分筆記的標題修正後仍空泛時，僅那幾則不發布，記在 processing ledger 該 session 的 `dropped_findings`（最近一輪的數量另見 `hippo dream status` 的 `last_run.passes.atomize.title_dropped`）；`dream run` 以 global lock 保證單一 writer，並發第二實例記 log 後跳過。
 維運：`hippo doctor`（含 dream lock 持鎖狀態與 dream/supervise 進程健康報告——PID/start/cmdline、非 canonical 標記，只報告不自動 kill）；`hippo locks cleanup-legacy --memory-root <root> [--apply]`（legacy per-session lock 一次性清理，預設 dry-run，僅維護窗口使用）。
 Store 佈局（#151）：`memory_root` 請放在持續同步／被掃描的目錄（如 Obsidian vault）**外**，只把 `knowledge/` 以 symlink 借回 vault；落在同步樹內時 `hippo doctor`、`hippo dream run`、`hippo init` 會警示（偵測可用 `HIPPO_SYNC_MARKERS`／`HIPPO_SYNC_ROOTS` 設定）。`hippo archive gc --memory-root <root> [--retention-days N] [--include-no-findings] [--list-out FILE] [--apply]` 以 processing ledger 為準回收已落成 knowledge 之 session 的 atomizer 衍生副本（`archive/sessions`、`archive/fragments`；預設 dry-run、冪等；`archive/queue` raw capture 是 recovery／backfill 來源，一律保留）。遷移與回滾步驟見 `docs/storage-layout.md`。
 

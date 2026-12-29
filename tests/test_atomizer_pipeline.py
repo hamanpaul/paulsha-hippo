@@ -9,6 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
+from paulsha_hippo import requeue
 from paulsha_hippo.atomizer import config as atomizer_config
 from paulsha_hippo.atomizer import agent_exec
 from paulsha_hippo.atomizer import llm_promoter, pipeline, slice_frontmatter
@@ -1391,6 +1392,270 @@ class LLMPromoteEndToEndTests(unittest.TestCase):
             self.assertEqual(list((root / "knowledge").rglob("*.md")), [])
             self.assertEqual(result["summary"]["slices"], 0)
             self.assertTrue(any("parked" in warning for warning in result["warnings"]))
+
+
+class TitleRepairAgent(agent_exec.AgentClient):
+    """依 prompt 內容回應：標題修正回 repairs[原標題]，其餘回該 session 的 findings。
+
+    值為 Exception 時丟出，模擬呼叫模型失敗。
+    """
+
+    def __init__(self, findings: dict[str, list[dict]], repairs: dict[str, str | Exception]) -> None:
+        self.findings = findings
+        self.repairs = repairs
+        self.calls = 0
+
+    def run(self, prompt: str) -> str:
+        self.calls += 1
+        if prompt.startswith("只輸出一個具體的繁體中文知識原子標題"):
+            original = prompt.split("原標題：", 1)[1].split("\n", 1)[0]
+            reply = self.repairs[original]
+        else:
+            reply = json.dumps(next(v for marker, v in self.findings.items() if marker in prompt))
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+
+def _finding(title: str, body: str, *, index: int = 0, relates_to: tuple[str, ...] = ()) -> dict:
+    return {
+        "title": title, "artifact_kind": "report", "project": "paulshaclaw", "tags": [],
+        "body": body, "source_fragment_indices": [index],
+        "relations": [{"type": "relates_to", "target_title": target} for target in relates_to],
+    }
+
+
+class DropUnrepairableTitleTests(unittest.TestCase):
+    """議題 210：標題修正後仍不合格時只丟那一則，不擱置整個 session。"""
+
+    def _promoter(self, root: Path, agent: TitleRepairAgent) -> llm_promoter.LLMPromoter:
+        return llm_promoter.LLMPromoter(
+            agent_exec.CachingAgentClient(agent, root / "runtime" / "cache" / "atomize"),
+            skill_text="DROP-TITLE-SKILL", known_projects=["paulshaclaw"], model="fake-llm",
+        )
+
+    def _run(self, root: Path, promoter, *, now: str = "2026-05-31T03:00:00Z", dry_run: bool = False):
+        cfg, h = atomizer_config.load_config(override_path=None)
+        return pipeline.run(
+            root, config=cfg, config_hash=h, now=now, promoter=promoter, dry_run=dry_run)
+
+    def _titles(self, root: Path) -> list[str]:
+        return sorted(
+            fio.read(path.read_text(encoding="utf-8"))[0]["title"]
+            for path in (root / "knowledge").rglob("*.md")
+        )
+
+    def test_only_the_bad_title_is_dropped_and_recorded(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _seed_raw(root)
+            agent = TitleRepairAgent(
+                {"alpha body": [
+                    _finding("第一則具體標題", "alpha body one"),
+                    _finding("overview", "beta body dropped", index=1),
+                    _finding("todo", "beta body repaired", index=1),
+                ]},
+                {"overview": "task-cockpit-swap", "todo": "修正後的具體標題"},
+            )
+
+            result = self._run(root, self._promoter(root, agent))
+
+            self.assertEqual(self._titles(root), ["修正後的具體標題", "第一則具體標題"])
+            event = processing.fold_events(root)["claude:s1"]
+            self.assertEqual(event["state"], "promoted")
+            self.assertEqual(event["accepted_slices"], 2)
+            self.assertEqual(event["dropped_findings"], [{
+                "title": "overview", "repaired_title": "task-cockpit-swap",
+                "reason": "generic-title", "source_fragments": [1],
+            }])
+            self.assertNotIn("beta body dropped", processing.processing_path(root).read_text(encoding="utf-8"))
+            self.assertEqual(result["summary"]["slices"], 2)
+            self.assertEqual(result["summary"]["title_dropped"], 1)
+            self.assertEqual(len(result["warnings"]), 1)
+            self.assertIn("claude:s1: dropped 1 finding(s)", result["warnings"][0])
+            self.assertEqual(list((root / "inbox" / "_slices").rglob("*.md")), [])
+
+    def test_blank_repair_is_dropped_too(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _seed_raw(root)
+            agent = TitleRepairAgent(
+                {"alpha body": [_finding("具體標題", "alpha body"), _finding("overview", "beta body")]},
+                {"overview": '{"name":"no title field"}'},
+            )
+
+            self._run(root, self._promoter(root, agent))
+
+            self.assertEqual(self._titles(root), ["具體標題"])
+            event = processing.fold_events(root)["claude:s1"]
+            self.assertEqual([d["repaired_title"] for d in event["dropped_findings"]], [""])
+
+    def test_clean_session_event_has_no_dropped_field(self):
+        """同一個 promoter 會處理多個 session，前一個的紀錄不得帶到下一個。"""
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _seed_raw(root)
+            _seed_raw_s2(root)
+            agent = TitleRepairAgent(
+                {"alpha body": [_finding("具體標題", "alpha body"), _finding("overview", "beta body")],
+                 "gamma body": [_finding("另一則標題", "gamma body")]},
+                {"overview": "task"},
+            )
+
+            result = self._run(root, self._promoter(root, agent))
+
+            events = processing.fold_events(root)
+            self.assertEqual(len(events["claude:s1"]["dropped_findings"]), 1)
+            self.assertEqual(events["claude:s2"]["state"], "promoted")
+            self.assertNotIn("dropped_findings", events["claude:s2"])
+            self.assertEqual(result["summary"]["title_dropped"], 1)
+
+    def test_relation_to_dropped_finding_leaves_no_edge(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _seed_raw(root)
+            agent = TitleRepairAgent(
+                {"alpha body": [
+                    _finding("甲筆記", "alpha body one", relates_to=("overview", "乙筆記")),
+                    _finding("overview", "beta body dropped", index=1, relates_to=("甲筆記",)),
+                    _finding("乙筆記", "beta body two", index=1),
+                ]},
+                {"overview": "report"},
+            )
+
+            self._run(root, self._promoter(root, agent))
+
+            self.assertEqual(processing.state_of(root, "claude:s1"), "promoted")
+            published = {
+                f"slice:{fio.read(path.read_text(encoding='utf-8'))[0]['slice_id']}"
+                for path in (root / "knowledge").rglob("*.md")
+            }
+            edges = relations.read_edges(root)
+            self.assertEqual(len([e for e in edges if e["type"] == "relates_to"]), 1)
+            slice_nodes = {
+                node for e in edges for node in (e["from"], e["to"]) if node.startswith("slice:")}
+            self.assertEqual(slice_nodes, published)
+
+    def test_session_with_only_bad_titles_is_parked(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _seed_raw(root)
+            agent = TitleRepairAgent(
+                {"alpha body": [_finding("overview", "alpha body"), _finding("todo", "beta body")]},
+                {"overview": "report", "todo": "task"},
+            )
+
+            result = self._run(root, self._promoter(root, agent))
+
+            event = processing.fold_events(root)["claude:s1"]
+            self.assertEqual(event["state"], "parked")
+            self.assertEqual(event["failure_category"], "invalid_output")
+            self.assertEqual(event["error"], "generic title repair did not produce a specific title")
+            self.assertEqual(self._titles(root), [])
+            self.assertEqual(len(list((root / "inbox" / "_slices").rglob("*.md"))), 2)
+            self.assertEqual(result["summary"]["title_dropped"], 0)
+
+    def test_repair_call_failure_parks_then_requeue_publishes(self):
+        """呼叫模型失敗可重試，不得當成標題不合格；requeue 後已判定的那一則結果不變。"""
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _seed_raw(root)
+            agent = TitleRepairAgent(
+                {"alpha body": [
+                    _finding("overview", "alpha body dropped"),
+                    _finding("todo", "beta body repaired", index=1),
+                    _finding("具體標題", "beta body fine", index=1),
+                ]},
+                {"overview": "report", "todo": agent_exec.AgentTransientError("agent timed out")},
+            )
+            promoter = self._promoter(root, agent)
+
+            result = self._run(root, promoter)
+
+            event = processing.fold_events(root)["claude:s1"]
+            self.assertEqual(event["state"], "parked")
+            self.assertEqual(event["failure_category"], "transient")
+            self.assertEqual(event["error"], "generic title repair failed: AgentTransientError")
+            self.assertEqual(self._titles(root), [])
+            self.assertEqual(result["summary"]["title_dropped"], 0)
+
+            agent.repairs = {"overview": "不應再問一次", "todo": "修正後的具體標題"}
+            requeue.requeue(root, session_key="claude:s1", now="2026-05-31T04:00:00Z")
+            self._run(root, promoter, now="2026-05-31T05:00:00Z")
+
+            event = processing.fold_events(root)["claude:s1"]
+            self.assertEqual(event["state"], "promoted")
+            self.assertEqual(
+                [(d["title"], d["repaired_title"]) for d in event["dropped_findings"]],
+                [("overview", "report")])
+            self.assertEqual(self._titles(root), ["修正後的具體標題", "具體標題"])
+
+    def test_rerun_from_cache_gives_the_same_result(self):
+        """發布前中斷後重跑：全部命中快取，丟棄與修正結果都相同。"""
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _seed_raw(root)
+            agent = TitleRepairAgent(
+                {"alpha body": [
+                    _finding("overview", "alpha body dropped"),
+                    _finding("todo", "beta body repaired", index=1),
+                    _finding("report", "beta body dropped", index=1),
+                ]},
+                {"overview": "task", "todo": "修正後的具體標題", "report": "untitled"},
+            )
+            with mock.patch.object(pipeline, "_publish_session", side_effect=RuntimeError("crash")):
+                with self.assertRaises(RuntimeError):
+                    self._run(root, self._promoter(root, agent))
+            calls = agent.calls
+            self.assertEqual(calls, 4)
+
+            result = self._run(root, self._promoter(root, agent), now="2026-05-31T04:00:00Z")
+
+            self.assertEqual(agent.calls, calls)
+            self.assertEqual(self._titles(root), ["修正後的具體標題"])
+            self.assertEqual(
+                [(d["title"], d["repaired_title"]) for d in
+                 processing.fold_events(root)["claude:s1"]["dropped_findings"]],
+                [("overview", "task"), ("report", "untitled")])
+            self.assertEqual(result["summary"]["title_dropped"], 2)
+
+    def test_dry_run_counts_without_writing_ledger(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _seed_raw(root)
+            agent = TitleRepairAgent(
+                {"alpha body": [_finding("具體標題", "alpha body"), _finding("overview", "beta body")]},
+                {"overview": "report"},
+            )
+
+            result = self._run(root, self._promoter(root, agent), dry_run=True)
+
+            self.assertEqual(result["summary"]["slices"], 1)
+            self.assertEqual(result["summary"]["title_dropped"], 1)
+            self.assertFalse(processing.processing_path(root).exists())
+            # 有內容損失就要有警告，dream 才會判為 partial；預覽沒寫 ledger，不得叫人去查 ledger
+            dropped = [w for w in result["warnings"] if "stayed generic after repair" in w]
+            self.assertEqual(len(dropped), 1)
+            self.assertTrue(dropped[0].startswith("dry_run "))
+            self.assertNotIn("ledger", dropped[0])
+
+    def test_dropped_titles_are_redacted_in_ledgers(self):
+        secret = "ghp_" + "A1b2C3d4" * 5
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _seed_raw(root)
+            title = f"task-{secret}"
+            agent = TitleRepairAgent(
+                {"alpha body": [_finding("具體標題", "alpha body"), _finding(title, "beta body")]},
+                {title: "report"},
+            )
+
+            result = self._run(root, self._promoter(root, agent))
+
+            self.assertEqual(result["summary"]["title_dropped"], 1)
+            for ledger in (root / "runtime" / "ledger").glob("*.jsonl"):
+                self.assertNotIn(secret, ledger.read_text(encoding="utf-8"), ledger.name)
+            self.assertNotIn(secret, "".join(result["warnings"]))
 
 
 class ReimportOverwriteTests(unittest.TestCase):

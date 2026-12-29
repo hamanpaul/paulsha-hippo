@@ -434,6 +434,18 @@ def _promoter_metadata(promoter: Promoter) -> dict[str, Any]:
     return {}
 
 
+def _dropped_findings(promoter: Promoter) -> list[dict[str, Any]]:
+    """標題不合格而未發布的 findings；標題是模型輸出，落 ledger 前一律去敏並限長。"""
+    return [
+        {
+            **item,
+            "title": processing.sanitize_error_text(item["title"]),
+            "repaired_title": processing.sanitize_error_text(item["repaired_title"]),
+        }
+        for item in getattr(promoter, "dropped_findings", ())
+    ]
+
+
 def _fragment_refs_for_slice(
     slice_: slice_frontmatter.Slice,
     fragments_by_index: dict[int, tuple[Path, Fragment]],
@@ -946,9 +958,10 @@ def _promote_pass(memory_root: Path, config: AtomizerConfig, config_hash: str, n
                   dry_run: bool, promoter: Promoter, warnings: list[str],
                   dry_run_fragments: dict[str, list[Fragment]],
                   doc_corpus: "DocCorpus | None" = None,
-                  run_id: str | None = None) -> tuple[int, int, list[str]]:
+                  run_id: str | None = None) -> tuple[int, int, int, list[str]]:
     slices_written = 0
     noise_dropped = 0
+    title_dropped = 0
     produced_slice_ids: list[str] = []
 
     # In dry_run mode, only preview freshly split raw sessions. Existing split backlog
@@ -975,6 +988,13 @@ def _promote_pass(memory_root: Path, config: AtomizerConfig, config_hash: str, n
                     break
             if has_error:
                 continue
+            dropped_findings = _dropped_findings(promoter)
+            if dropped_findings:
+                title_dropped += len(dropped_findings)
+                warnings.append(
+                    f"dry_run {session_key}: would drop {len(dropped_findings)} finding(s) whose title "
+                    "stayed generic after repair"
+                )
             for slice_ in promoted:
                 verdict = classify_noise(slice_.frontmatter, slice_.body, doc_corpus=doc_corpus)
                 if verdict.is_noise:
@@ -983,7 +1003,7 @@ def _promote_pass(memory_root: Path, config: AtomizerConfig, config_hash: str, n
                     continue
                 slices_written += 1
                 produced_slice_ids.append(slice_.slice_id)
-        return slices_written, noise_dropped, produced_slice_ids
+        return slices_written, noise_dropped, title_dropped, produced_slice_ids
 
     events = processing.fold_events(memory_root)
     fragment_files = _fragment_files(memory_root)
@@ -1176,6 +1196,7 @@ def _promote_pass(memory_root: Path, config: AtomizerConfig, config_hash: str, n
             for slice_, _ in accepted_writes
             if slice_.title is not None
         }
+        dropped_findings = _dropped_findings(promoter)
         publication_id = _publish_session(
             memory_root,
             session_key=session_key,
@@ -1194,10 +1215,17 @@ def _promote_pass(memory_root: Path, config: AtomizerConfig, config_hash: str, n
                     if isinstance(promoter, LLMPromoter)
                     else []
                 ),
+                **({"dropped_findings": dropped_findings} if dropped_findings else {}),
                 **_promoter_metadata(promoter),
             },
             run_id=run_id,
         )
+        if dropped_findings:
+            title_dropped += len(dropped_findings)
+            warnings.append(
+                f"{session_key}: dropped {len(dropped_findings)} finding(s) whose title stayed "
+                "generic after repair; see dropped_findings in the processing ledger"
+            )
         slices_written += len(accepted_writes)
         produced_slice_ids.extend(slice_.slice_id for slice_, _ in accepted_writes)
         _archive_fragments(memory_root, [frag_path for frag_path, _ in fragments], now)
@@ -1205,7 +1233,7 @@ def _promote_pass(memory_root: Path, config: AtomizerConfig, config_hash: str, n
             promoter.clear_last_chunk_caches()
         _clear_cache_key(memory_root, cache_key)
         _clear_retry_counter(memory_root, cache_key)
-    return slices_written, noise_dropped, produced_slice_ids
+    return slices_written, noise_dropped, title_dropped, produced_slice_ids
 
 
 def run(memory_root: Path, *, config: AtomizerConfig, config_hash: str, now: str,
@@ -1222,7 +1250,7 @@ def run(memory_root: Path, *, config: AtomizerConfig, config_hash: str, now: str
     split, dry_run_fragments, skipped_already_processed = _split_pass(
         memory_root, config, config_hash, now, dry_run, warnings
     )
-    slices, noise_dropped, produced_slice_ids = _promote_pass(
+    slices, noise_dropped, title_dropped, produced_slice_ids = _promote_pass(
         memory_root, config, config_hash, now, dry_run, promoter, warnings,
         dry_run_fragments, doc_corpus, run_id,
     )
@@ -1231,6 +1259,7 @@ def run(memory_root: Path, *, config: AtomizerConfig, config_hash: str, now: str
         "summary": {"run_id": run_id, "split_sessions": split, "slices": slices, "skipped": len(warnings),
                     "skipped_already_processed": skipped_already_processed,
                     "noise_dropped": noise_dropped,
+                    "title_dropped": title_dropped,
                     "config_hash": config_hash, "backend_identity": "external-cli" if not isinstance(promoter, IdentityPromoter) else "identity",
                     "dry_run": dry_run},
         "warnings": warnings,

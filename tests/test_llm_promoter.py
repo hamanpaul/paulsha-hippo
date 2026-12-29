@@ -127,6 +127,47 @@ class LLMPromoterTests(unittest.TestCase):
         with self.assertRaisesRegex(llm_promoter.PromoteError, "did not produce a specific title"):
             promoter.promote([_frag(0), _frag(1)], CFG)
 
+    def test_no_findings_chunk_plus_only_bad_titles_is_not_no_findings(self):
+        replies = iter([
+            '{"schema_version":1,"disposition":"no_findings",'
+            '"reason":"only acknowledgements","findings":[]}',
+            _MERGE.replace('"title":"m"', '"title":"overview"').replace("merged body", "body b"),
+            "report",
+        ])
+
+        class ScriptedAgent(FakeAgentClient):
+            def run(self, prompt: str) -> str:
+                return next(replies)
+
+        promoter = llm_promoter.LLMPromoter(
+            ScriptedAgent(""), skill_text="SKILL", known_projects=["paulshaclaw"])
+        with mock.patch.object(
+            llm_promoter.budget, "pack_prompt_chunks", return_value=self._two_chunks()
+        ):
+            with self.assertRaisesRegex(llm_promoter.PromoteError, "did not produce a specific title"):
+                promoter.promote([_frag(0), _frag(1)], CFG)
+        self.assertEqual(promoter.last_disposition, "findings")
+
+    def test_bad_title_in_one_chunk_keeps_the_other_chunk(self):
+        replies = iter([
+            _MERGE.replace('"title":"m"', '"title":"overview"').replace("merged body", "body a"),
+            _MERGE.replace("merged body", "body b"),
+            "report",
+        ])
+
+        class ScriptedAgent(FakeAgentClient):
+            def run(self, prompt: str) -> str:
+                return next(replies)
+
+        promoter = llm_promoter.LLMPromoter(
+            ScriptedAgent(""), skill_text="SKILL", known_projects=["paulshaclaw"])
+        with mock.patch.object(
+            llm_promoter.budget, "pack_prompt_chunks", return_value=self._two_chunks()
+        ):
+            slices = promoter.promote([_frag(0), _frag(1)], CFG)
+        self.assertEqual([s.title for s in slices], ["m"])
+        self.assertEqual([d["title"] for d in promoter.dropped_findings], ["overview"])
+
     def test_relations_are_preserved(self):
         slices = _promoter(_WITH_RELATIONS).promote([_frag(0), _frag(1)], CFG)
         self.assertEqual(slices[0].relations, ({"type": "mentions", "entity": "MTK"},))
