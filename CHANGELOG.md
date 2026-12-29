@@ -7,6 +7,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- `contrib/local-harness` 的 `agy-headless`：不再使用 `--mode plan`（agy 可能改回待核可的計畫，而不是要求的輸出），去除回覆外層的 Markdown fence，預設模型改為 `gemini-4-neon-high`（agy 已不接受原本的 `gemini-3.6-flash-high`）。
+
 ### Docs
 
 - 1.0.2 的發版證據（不含於 `v1.0.2` tag）：readiness matrix 重綁到 candidate `f96223a` 並逐項重新取證，AR-11 列為 pending；新增 `reports/verify/release-1.0.2-closeout.md`，README 與 `docs/release-readiness.md` 改為已發布狀態，並說明 1.0.1 收回的原因。
