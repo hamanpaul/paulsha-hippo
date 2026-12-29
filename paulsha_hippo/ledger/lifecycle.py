@@ -233,6 +233,7 @@ def fold_lifecycle(events: List[LifecycleEvent]) -> Dict[str, Dict[str, Any]]:
             - last_state: current lifecycle state
             - last_event_ts: timestamp of most recent state-affecting event
               (audit-only MOC dedup traces do not advance it)
+            - last_reason: reason of the most recent state-changing event
             - last_access_ts: timestamp of most recent access (if any)
             - archive_reason: reason for archival (if archived)
             - superseded_by: record_id that supersedes this one (if superseded)
@@ -256,6 +257,7 @@ def fold_lifecycle(events: List[LifecycleEvent]) -> Dict[str, Dict[str, Any]]:
             result[record_id] = {
                 "last_state": None,
                 "last_event_ts": None,
+                "last_reason": None,
                 "last_access_ts": None,
                 "archive_reason": None,
                 "superseded_by": None,
@@ -263,7 +265,9 @@ def fold_lifecycle(events: List[LifecycleEvent]) -> Dict[str, Dict[str, Any]]:
             }
 
         rec = result[record_id]
-        rec["last_event_ts"] = ts
+        if event_type != "accessed":
+            rec["last_event_ts"] = ts
+            rec["last_reason"] = event.get("reason")
         
         if event_type in {"created", "imported", "updated", "restored", "reactivation"}:
             rec["last_state"] = "active"

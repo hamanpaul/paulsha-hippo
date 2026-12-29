@@ -34,6 +34,7 @@ def _build_lc_state(memory_root: Path) -> dict[str, dict[str, str]]:
     Converts fold_lifecycle output to rules-compatible format:
     - last_state -> state
     - last_event_ts -> since_ts
+    - last_reason -> reason
     """
     lc_path = _lifecycle_path(memory_root)
     events = lifecycle.read_events(lc_path)
@@ -47,13 +48,16 @@ def _build_lc_state(memory_root: Path) -> dict[str, dict[str, str]]:
         since_ts = rec.get("last_event_ts", "")
         result[record_id] = {
             "state": state,
-            "since_ts": since_ts if since_ts else ""
+            "since_ts": since_ts if since_ts else "",
+            "reason": rec.get("last_reason") or "",
         }
     
     return result
 
 
-def _build_import_index(memory_root: Path) -> tuple[dict[str, list[dict[str, str]]], int]:
+def _build_import_index(
+    memory_root: Path,
+) -> tuple[dict[str, list[dict[str, str]]], dict[str, str], int]:
     """
     Build import index mapping source_key -> import events.
     
@@ -66,13 +70,23 @@ def _build_import_index(memory_root: Path) -> tuple[dict[str, list[dict[str, str
           Only ``written``/``updated`` imports are indexed: those are the events
           that carry new evidence and may legitimately reactivate a decayed
           record. ``hash-duplicate``/``stale-skip`` add nothing and are ignored.
+        - Dict mapping project to the ISO time of its last captured session.
+          ``self-skip``/``trivial-skip`` are hippo's own agent calls and do not count.
         - Count of skipped malformed/blank lines.
     """
     import_path = memory_root / "runtime" / "ledger" / "import.jsonl"
     records, bad_line_count = import_log.read_import_records_tolerant(import_path)
 
     index: dict[str, list[dict[str, str]]] = {}
+    last_opened: dict[str, tuple[datetime, str]] = {}
     for rec in records:
+        project = rec.get("project")
+        opened_at = rec.get("captured_at") or rec.get("recorded_at")
+        opened = usage_ledger.parse_ts(opened_at) if isinstance(opened_at, str) else None
+        if project and opened and rec.get("status") not in ("self-skip", "trivial-skip"):
+            if project not in last_opened or opened > last_opened[project][0]:
+                last_opened[project] = (opened, opened_at)
+
         # Extract source_key from idempotency_key
         source_key = rec.get("idempotency_key")
         if not source_key:
@@ -92,7 +106,7 @@ def _build_import_index(memory_root: Path) -> tuple[dict[str, list[dict[str, str
             "recorded_at": recorded_at
         })
 
-    return index, bad_line_count
+    return index, {project: ts for project, (_, ts) in last_opened.items()}, bad_line_count
 
 
 def _roots_by_project(memory_root: Path) -> dict[str, tuple[str, ...]]:
@@ -203,9 +217,9 @@ def run_scan(
     # Build import index. import.jsonl is an auxiliary reactivation signal, so a
     # corrupt line degrades (skip reactivation) rather than aborting the scan.
     try:
-        import_index, import_bad_line_count = _build_import_index(memory_root)
+        import_index, project_last_opened, import_bad_line_count = _build_import_index(memory_root)
     except ValueError as exc:
-        import_index = {}
+        import_index, project_last_opened = {}, None
         import_bad_line_count = 0
         warnings.append(f"import.jsonl unreadable; reactivation signals skipped: {exc}")
     if import_bad_line_count:
@@ -272,12 +286,14 @@ def run_scan(
             records, import_index, lc_state, config, now, config_hash,
             last_read_map=last_read_map,
             source_commit_exists=source_commit_exists,
+            project_last_opened=project_last_opened,
         )
     else:
         events = rules.plan_scan(
             records, import_index, lc_state, config, now, config_hash, source_path_exists,
             last_read_map=last_read_map,
             source_commit_exists=source_commit_exists,
+            project_last_opened=project_last_opened,
         )
     lint_findings = rules.plan_lint(records)
     for finding in lint_findings:

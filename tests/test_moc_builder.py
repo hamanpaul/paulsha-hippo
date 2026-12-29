@@ -66,6 +66,19 @@ class MocBuilderTests(unittest.TestCase):
             self.assertTrue((root / "knowledge" / "p" / "alpha--sl-1.md").exists())  # not deleted
 
 
+    def test_faceout_omits_notes_that_came_back(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _slice(root, "sl-1", "p", "alpha")
+            moc_builder.build_mocs(root, now="2026-06-03T00:00:00Z")
+            for event_type, reason in (("decayed", "ttl_expired"), ("reactivation", "ttl_reevaluated")):
+                lifecycle.append_event(root / "runtime" / "ledger" / "lifecycle.jsonl", "sl-1",
+                                       event_type, "janitor", reason, "janitor")
+            faceout.mark_faceout(root)
+            wiki = (root / "knowledge" / "wiki-moc.md").read_text(encoding="utf-8")
+            self.assertNotIn("decayed:", wiki)
+
+
 class MocTwoLayerTests(unittest.TestCase):
     def test_atoms_nested_under_session_title(self):
         with TemporaryDirectory() as tmp:

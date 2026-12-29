@@ -152,6 +152,26 @@ class ImporterSkipTests(unittest.TestCase):
         self.assertEqual(decision["status"], "empty-skip")
         self.assertFalse(list(self.queue.glob("*.json")))
 
+    def test_only_user_sessions_count_as_opening_the_project(self):
+        # janitor 以 import.jsonl 判斷專案最後開啟日；自捕捉不是使用者開啟專案。
+        from paulsha_hippo.importer import title
+        from paulsha_hippo.janitor.scanner import _build_import_index
+
+        empty = dict(turn_count=1, user_prompts=[], assistant_summary="", touched_files=[])
+        cases = {
+            "empty-skip": empty,
+            "trivial-skip": dict(empty, user_prompts=[title._PROMPT.format(prompt="需求", summary="結論")]),
+            "self-skip": dict(user_prompts=["# Atomize Knowledge Slice"]),
+        }
+        for status, overrides in cases.items():
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp) / "memory"
+                (root / "runtime" / "queue").mkdir(parents=True)
+                queued = root / "runtime" / "queue" / "s.json"
+                queued.write_text(json.dumps(_base_payload(session_id="s", **overrides)), encoding="utf-8")
+                self.assertEqual(ingest_queue_item(queued, memory_root=root)["status"], status)
+                self.assertEqual(len(_build_import_index(root)[1]), 1 if status == "empty-skip" else 0)
+
     def test_real_session_still_written(self):
         payload = _base_payload(session_id="real-1")
         decision = ingest_queue_item(self._write("real-1", payload), memory_root=self.root)

@@ -79,6 +79,20 @@ janitor `scan` SHALL 維持 `superseded`、`source_invalid`、`ttl` 的決策優
 - **WHEN** slice 同時觸發 `superseded` 與 `ttl`、或有 `source_invalid`
 - **THEN** `superseded` / `source_invalid` 優先於 `ttl`，`read` 不得 re-activate 已 decayed 的 slice；`ttl` 計算源自 `max(captured_at, active_since_ts, valid last_read_at)`，future/malformed `last_read_at` fail-closed，detail 記錄 `ttl_base` 與 `source`。
 
+### Requirement: ttl 由專案最後一次開啟往前推算
+
+`ttl` SHALL 以該筆記所屬專案最後一次開啟的時間減去 `ttl_base` 計算，預設上限 360 天，不以掃描當下的時間計算；閒置的專案其筆記 SHALL NOT 因時間經過而淡出。最後一次開啟的時間 SHALL 取 import ledger 中該專案最近一筆 session（`self-skip`、`trivial-skip` 為 hippo 自身的呼叫，不計）與該專案最新筆記的 `captured_at` 較晚者，未來時間不採計。
+
+#### Scenario: 閒置專案的筆記不淡出
+
+- **WHEN** 專案最後一次開啟距離筆記的 `ttl_base` 未超過上限，即使距今已超過
+- **THEN** 該筆記 SHALL 維持 active
+
+#### Scenario: 其他電腦的活動由同步的筆記得知
+
+- **WHEN** 本機 import ledger 沒有某專案的近期 session，但該專案有較新的筆記
+- **THEN** SHALL 以較新筆記的 `captured_at` 作為最後一次開啟的時間，detail 記錄 `project_last_opened`
+
 ### Requirement: scanner 可觀測性與零值噪訊
 
 Scanner SHALL 只在 counter > 0 時輸出 warning，對零值維持靜默。

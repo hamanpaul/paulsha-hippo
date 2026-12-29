@@ -28,7 +28,8 @@ _PATH_OK = lambda rec: True
 
 class DecayRuleTests(unittest.TestCase):
     def test_ttl_expired_decays(self):
-        events = rules.plan_scan([_rec(captured="2020-01-01T00:00:00Z")], {}, {}, CFG, NOW, HASH, source_path_exists=_PATH_OK)
+        events = rules.plan_scan([_rec(captured="2020-01-01T00:00:00Z")], {}, {}, CFG, NOW, HASH,
+                                 source_path_exists=_PATH_OK, project_last_opened={"": NOW})
         self.assertEqual(len(events), 1)
         self.assertEqual(events[0]["event_type"], "decayed")
         self.assertEqual(events[0]["reason"], "ttl_expired")
@@ -69,7 +70,8 @@ class DecayRuleTests(unittest.TestCase):
         self.assertEqual(events, [])  # decayed records only evaluate reactivation
 
     def test_decayed_event_carries_original_ref(self):
-        events = rules.plan_scan([_rec(captured="2020-01-01T00:00:00Z")], {}, {}, CFG, NOW, HASH, source_path_exists=_PATH_OK)
+        events = rules.plan_scan([_rec(captured="2020-01-01T00:00:00Z")], {}, {}, CFG, NOW, HASH,
+                                 source_path_exists=_PATH_OK, project_last_opened={"": NOW})
         self.assertEqual(events[0]["original_ref"]["slice_id"], "sl-1")
         self.assertEqual(events[0]["original_ref"]["source_key"], "claude:s1")
 
@@ -95,6 +97,18 @@ class ReactivationRuleTests(unittest.TestCase):
         self.assertEqual(events[0]["event_type"], "reactivation")
         self.assertEqual(events[0]["agent_ref"], "claude:s1")
         self.assertEqual(events[0]["detail"]["import_ts"], "2026-04-01T00:00:00Z")
+
+    def test_reimport_does_not_restore_superseded_or_sourceless_notes(self):
+        # 恢復後下一輪就會再淡出，中間還會被推薦出去。
+        lc_state = {"sl-1": {"state": "decayed", "since_ts": "2026-03-01T00:00:00Z", "reason": "ttl_expired"}}
+        import_index = {"claude:s1": [{"status": "updated", "recorded_at": "2026-04-01T00:00:00Z"}]}
+        newer = _rec(rid="sl-7", supersedes=("sl-1",), source="claude:s7")
+        for name, records, path_exists in (("superseded", [_rec(), newer], _PATH_OK),
+                                           ("source_invalid", [_rec()], lambda record: False)):
+            with self.subTest(name):
+                events = rules.plan_scan(records, import_index, lc_state, CFG, NOW, HASH,
+                                         source_path_exists=path_exists)
+                self.assertEqual([e for e in events if e["event_type"] == "reactivation"], [])
 
     def test_reimport_before_decay_does_not_reactivate(self):
         lc_state = {"sl-1": {"state": "decayed", "since_ts": "2026-05-01T00:00:00Z"}}
@@ -218,6 +232,62 @@ class LintFieldExtractionTests(unittest.TestCase):
         self.assertEqual(rules.plan_lint([record]), [])
 
 
+class ProjectClockRuleTests(unittest.TestCase):
+    """到期日由專案最後一次開啟往前推算，不是由今天。"""
+
+    TTL_DECAYED = {"sl-1": {"state": "decayed", "since_ts": "2026-05-01T00:00:00Z", "reason": "ttl_expired"}}
+
+    def _scan(self, records, lc_state=None, **kwargs):
+        return rules.plan_scan(records, {}, lc_state or {}, CFG, NOW, HASH,
+                               source_path_exists=_PATH_OK, **kwargs)
+
+    def test_notes_of_an_idle_project_do_not_expire(self):
+        old = _rec(captured="2020-01-01T00:00:00Z")
+        self.assertEqual(self._scan([old], project_last_opened={"": "2020-02-01T00:00:00Z"}), [])
+
+    def test_note_expires_once_the_project_is_opened_past_the_threshold(self):
+        old = _rec(captured="2020-01-01T00:00:00Z")
+        events = self._scan([old], project_last_opened={"": "2020-06-01T00:00:00Z"})
+        self.assertEqual([e["reason"] for e in events], ["ttl_expired"])
+        self.assertEqual(events[0]["detail"]["project_last_opened"], "2020-06-01T00:00:00+00:00")
+
+    def test_newest_note_counts_as_opening_the_project(self):
+        # 別台電腦的 session 不在本機帳本，但它的筆記會同步過來。
+        records = [_rec(rid="sl-1", captured="2020-01-01T00:00:00Z"),
+                   _rec(rid="sl-2", captured="2020-06-01T00:00:00Z")]
+        events = self._scan(records, project_last_opened={"": "2020-01-15T00:00:00Z"})
+        self.assertEqual([e["record_id"] for e in events], ["sl-1"])
+
+    def test_future_dates_do_not_count_as_opening_the_project(self):
+        records = [_rec(rid="sl-1", captured="2026-05-01T00:00:00Z"),
+                   _rec(rid="sl-2", captured="2099-01-01T00:00:00Z")]
+        self.assertEqual(self._scan(records, project_last_opened={"": "2098-01-01T00:00:00Z"}), [])
+
+    def test_ttl_decayed_note_returns_when_it_is_no_longer_expired(self):
+        events = self._scan([_rec(captured="2026-04-01T00:00:00Z")], self.TTL_DECAYED, project_last_opened={})
+        self.assertEqual([(e["event_type"], e["reason"]) for e in events],
+                         [("reactivation", "ttl_reevaluated")])
+
+    def test_ttl_decayed_note_stays_decayed_when_superseded_or_only_read(self):
+        old = _rec(captured="2020-01-01T00:00:00Z")
+        read = self._scan([old], self.TTL_DECAYED, project_last_opened={"": NOW},
+                          last_read_map={"sl-1": "2026-05-30T00:00:00Z"})
+        superseded = self._scan([_rec(captured="2026-04-01T00:00:00Z"),
+                                 _rec(rid="sl-7", supersedes=("sl-1",), captured="2026-05-30T00:00:00Z")],
+                                self.TTL_DECAYED, project_last_opened={})
+        self.assertEqual((read, superseded), ([], []))
+
+    def test_other_decay_reasons_are_not_reevaluated(self):
+        lc = {"sl-1": {"state": "decayed", "since_ts": "2026-05-01T00:00:00Z", "reason": "superseded"}}
+        self.assertEqual(self._scan([_rec(captured="2026-04-01T00:00:00Z")], lc, project_last_opened={}), [])
+
+    def test_reevaluated_note_keeps_its_original_date(self):
+        # 恢復不是新證據，不能讓筆記從恢復那天重新起算。
+        lc = {"sl-1": {"state": "active", "since_ts": "2026-05-30T00:00:00Z", "reason": "ttl_reevaluated"}}
+        events = self._scan([_rec(captured="2020-01-01T00:00:00Z")], lc, project_last_opened={"": NOW})
+        self.assertEqual([e["reason"] for e in events], ["ttl_expired"])
+
+
 class UsageRetentionRuleTests(unittest.TestCase):
     """v5 requirement #9: ttl_base = max(captured_at, active_since_ts, valid last_read_at)."""
 
@@ -243,6 +313,7 @@ class UsageRetentionRuleTests(unittest.TestCase):
             HASH,
             source_path_exists=_PATH_OK,
             last_read_map={"sl-1": "2027-01-01T00:00:00Z"},
+            project_last_opened={"": NOW},
         )
 
         self.assertEqual(len(events), 1)
@@ -261,7 +332,7 @@ class UsageRetentionRuleTests(unittest.TestCase):
     def test_ttl_expired_detail_records_ttl_base_and_source(self):
         events = rules.plan_scan(
             [_rec(captured="2020-01-01T00:00:00Z")], {}, {}, CFG, NOW, HASH,
-            source_path_exists=_PATH_OK, last_read_map={"sl-1": "2020-06-01T00:00:00Z"},
+            project_last_opened={"": NOW}, source_path_exists=_PATH_OK, last_read_map={"sl-1": "2020-06-01T00:00:00Z"},
         )
         self.assertEqual(len(events), 1)
         detail = events[0]["detail"]
@@ -270,7 +341,7 @@ class UsageRetentionRuleTests(unittest.TestCase):
 
     def test_read_does_not_reactivate_a_decayed_record(self):
         # v5 requirement #9: a fresh last_read_at must never reactivate an
-        # already-decayed slice; only reimport events (_decide_reactivation)
+        # already-decayed slice; only a reimport or a ttl re-evaluation that ignores reads
         # may do that. plan_scan only consults last_read_map for active
         # records, so a decayed record stays decayed regardless of reads.
         lc_state = {"sl-1": {"state": "decayed", "since_ts": "2026-03-01T00:00:00Z"}}
