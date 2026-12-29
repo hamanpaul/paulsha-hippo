@@ -18,6 +18,7 @@
 
 ### Fixed
 
+- session 開場提示的 `hippo show` 指令補上 `--tool` 與 `--session-id`，照著讀筆記會留下讀取紀錄，不再低估採用率（議題 225）。
 - `hippo show` 只輸出 `knowledge` 之內的筆記；`knowledge` 本身是 symlink 時，任務記憶 provider 不再每則都讀取失敗。另修正「目前狀態」被誤判為 session 狀態、引用不支援 `.ts`／`.go`／`.rs` 等副檔名，以及 janitor 對同一個 commit 重複查詢 git（議題 138）。
 - 以「Task」「Report」「Todo」開頭的一般標題不再被判為空泛，避免整個 session 因此被擱置。字首規則改為只套用在 slug（純 ASCII、不含空白），例如 `task-cockpit-swap`。
 - 一個 session 裡有筆記的標題修正後仍空泛時，只有那一則不發布，其他筆記照常發布；被擋下的筆記記在 processing ledger 的 `dropped_findings`（議題 210）。
