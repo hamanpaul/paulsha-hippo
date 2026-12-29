@@ -2,6 +2,10 @@
 from __future__ import annotations
 
 import json
+import os
+import re
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -52,12 +56,25 @@ def test_enabled_through_symlinked_memory_root(env, tmp_path):
     assert SK.shared_root(alias) == shared.resolve()
 
 
-def test_other_memory_root_is_ignored(env, tmp_path, monkeypatch):
-    """用環境變數指向複本時，不得把正式共用資料夾當成自己的。"""
-    copy = tmp_path / "copy"
-    copy.mkdir()
-    monkeypatch.setenv("HIPPO_MEMORY_ROOT", str(copy))
+@pytest.mark.parametrize("name", ["HIPPO_MEMORY_ROOT", "HIPPO_AGENTS_ROOT", "PSC_AGENTS_ROOT"])
+def test_memory_root_from_environment_is_ignored(env, tmp_path, monkeypatch, name):
+    """用環境變數指向複本時，不得把正式共用資料夾當成自己的；設定檔沒寫 memory_root 時也一樣。"""
+    config = paths.atomizer_config_path()
+    config.write_text(re.sub(r"(?m)^memory_root:.*$", "", config.read_text(encoding="utf-8")), encoding="utf-8")
+    copy = tmp_path / "copy" / "memory"
+    copy.mkdir(parents=True)
+    monkeypatch.setenv(name, str(copy if name.endswith("MEMORY_ROOT") else copy.parent))
+    assert paths.memory_root() == copy
     assert SK.locate(copy) == (None, "")
+
+
+def test_default_memory_root_is_accepted(env, tmp_path, monkeypatch):
+    config = paths.atomizer_config_path()
+    config.write_text(re.sub(r"(?m)^memory_root:.*$", "", config.read_text(encoding="utf-8")), encoding="utf-8")
+    monkeypatch.setattr(paths, "home_root", lambda: tmp_path / "home")
+    default = tmp_path / "home" / ".agents" / "memory"
+    default.mkdir(parents=True)
+    assert SK.shared_root(default) == env[1].resolve()
 
 
 def test_missing_folder_warns(env):
@@ -89,6 +106,40 @@ def test_overlap_is_refused(env, tmp_path, case):
     configure(shared_knowledge=target)
     root, warning = SK.locate(memory)
     assert root is None and warning
+
+
+def test_own_folder_must_not_be_a_symlink(env):
+    """指向別台子資料夾時，清理會刪掉別台的檔案。"""
+    memory, shared = env
+    other_note(shared)
+    (shared / "host-a").symlink_to(shared / "host-b")
+    before = snapshot(shared / "host-b")
+    local_note(memory)
+    _stats, warnings = refresh(memory)
+    assert len(warnings) == 1 and snapshot(shared / "host-b") == before
+
+
+@pytest.mark.parametrize("case", ["unknown-user", "relative", "no-permission"])
+def test_unusable_path_keeps_local_results(env, tmp_path, monkeypatch, case):
+    memory, shared = env
+    local_note(memory)
+    other_note(shared)
+    refresh(memory)
+    if case == "no-permission":
+        if os.geteuid() == 0:
+            pytest.skip("root 不受權限限制")
+        shared.parent.chmod(0)
+    elif case == "relative":
+        monkeypatch.chdir(tmp_path)  # 相對路徑在這裡剛好存在，換個工作目錄就找不到
+        configure(shared_knowledge="vault/shared")
+    else:
+        configure(shared_knowledge="~no-such-user-for-test/shared")
+    try:
+        assert find(memory) == [LOCAL]
+        root, warning = SK.locate(memory)
+        assert root is None and warning.startswith("shared_knowledge disabled")
+    finally:
+        shared.parent.chmod(0o755)
 
 
 @pytest.mark.parametrize("name", ["", ".", "..", "a/b"])
@@ -328,17 +379,16 @@ def test_falls_back_to_local_index(env, case):
     assert find(memory) == [LOCAL]
 
 
-def test_truncated_index_falls_back_during_query(env):
-    """開得起來、但查詢途中才發現損壞時，仍要回本機結果。"""
+def test_damage_found_during_query_falls_back(env):
+    """索引開得起來、查詢途中才發現損壞時，仍要回本機結果。"""
     memory, shared = env
     local_note(memory)
-    for i in range(200):
-        other_note(shared, f"sl-{i:016x}", body="SerialWrap 執行 " * 40)
+    other_note(shared)
     refresh(memory)
-    mixed = SI.index_path(memory)
-    data = bytearray(mixed.read_bytes())
-    data[8192:] = b"\x5a" * (len(data) - 8192)
-    mixed.write_bytes(bytes(data))
+    with closing(sqlite3.connect(SI.index_path(memory))) as conn:
+        conn.execute("UPDATE slices_fts_data SET block = x'5a5a5a5a' WHERE id > 10")
+        conn.commit()
+    assert SI.query_target(memory, "proj") is not None
     assert find(memory) == [LOCAL]
 
 
@@ -352,13 +402,14 @@ def test_local_index_is_untouched(env):
     assert S.index_path(memory).read_bytes() == before
 
 
-def test_sync_reports_failure_as_warning(env, monkeypatch):
+def test_failed_export_warns_but_still_receives(env, monkeypatch):
     memory, shared = env
     local_note(memory)
-    S.build_index(memory, link_weights={})
+    other_note(shared)
     monkeypatch.setattr(SI, "export_notes", lambda *a: (_ for _ in ()).throw(OSError("disk full")))
-    stats, warnings = SI.sync(memory)
-    assert stats == {} and len(warnings) == 1 and "disk full" in warnings[0]
+    _stats, warnings = refresh(memory)
+    assert len(warnings) == 1 and "disk full" in warnings[0]
+    assert sorted(find(memory)) == [LOCAL, OTHER]
 
 
 # --- 接到 dream ---

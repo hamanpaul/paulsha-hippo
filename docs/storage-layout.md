@@ -204,7 +204,8 @@ shared_knowledge: ~/vault/hippo-shared
 **使用前確認**
 
 - 各台主機名不可重複。
-- 資料夾要先建好，而且不能放在 `memory_root` 或 `knowledge` 裡面，也不能包住它們；否則不啟用，該輪 dream 會是 `partial` 並附上原因。
+- `memory_root` 要寫在 `config.yaml`，或使用預設的 `~/.agents/memory`；只用環境變數指定時不會啟用，避免對複本執行 dream 時動到正式的共用資料夾。
+- 路徑要用絕對路徑或 `~/` 開頭。資料夾要先建好，而且不能放在 `memory_root` 或 `knowledge` 裡面，也不能包住它們；否則不啟用，該輪 dream 會是 `partial` 並附上原因。
 - 已設定 decision model 時，別台的筆記也會送去重排。送出前以這一台的禁送字詞清單檢查，各台清單不會同步。
 - 同步這個 vault 的每台裝置都會收到副本。
 

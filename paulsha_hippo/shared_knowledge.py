@@ -39,13 +39,19 @@ def locate(memory_root: Path) -> tuple[Path | None, str]:
     host = host_name()
     if host in ("", ".", "..") or "/" in host:
         return None, "shared_knowledge disabled: host name is not usable as a folder name"
-    root = Path(value).expanduser().resolve()
-    if not root.is_dir():
-        return None, "shared_knowledge disabled: folder does not exist"
-    # 子資料夾也要解析：它若是指向 knowledge 的 symlink，清理副本時會刪到原本的筆記。
-    for private in (memory, (memory / "knowledge").resolve()):
-        if _overlap(root, private) or _overlap((root / host).resolve(), private):
+    try:
+        root = Path(value).expanduser()
+        if not root.is_absolute():
+            return None, "shared_knowledge disabled: path is not absolute"
+        root = root.resolve()
+        if not root.is_dir():
+            return None, "shared_knowledge disabled: folder does not exist"
+        if (root / host).is_symlink():  # 清理副本時會刪到連結目標（knowledge 或別台）的檔案
+            return None, "shared_knowledge disabled: own subfolder is a symlink"
+        if _overlap(root, memory) or _overlap(root, (memory / "knowledge").resolve()):
             return None, "shared_knowledge disabled: folder overlaps the memory root"
+    except (OSError, RuntimeError) as exc:  # 掛載斷線、沒有權限、~使用者不存在：本機推薦照常
+        return None, f"shared_knowledge disabled: {type(exc).__name__}"
     return root, ""
 
 

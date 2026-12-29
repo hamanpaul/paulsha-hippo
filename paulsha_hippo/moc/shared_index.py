@@ -22,7 +22,7 @@ def export_notes(memory_root: Path, root: Path) -> dict[str, int]:
         data, target = source.read_bytes(), own / name
         if target.is_file() and target.read_bytes() == data:
             continue
-        # 點開頭的暫存檔不會被同步出去。不逐檔 fsync：副本可重建，下一輪會比對內容補正。
+        # 暫存檔名不是筆記 id，就算被同步出去，別台也不會讀。不逐檔 fsync：副本可重建，下一輪會補正。
         tmp = own / f".{name}.tmp"
         tmp.write_bytes(data)
         tmp.replace(target)
@@ -124,7 +124,7 @@ def query_target(memory_root: Path, project: str) -> tuple[Path, str, Path] | No
 
 
 def sync(memory_root: Path) -> tuple[dict[str, int], list[str]]:
-    """本機索引建好後執行：先複製出去，再重建混合索引。回傳（統計, 警告），不丟例外。
+    """本機索引建好後執行。先重建混合索引，複製失敗時仍收得到別台的筆記。回傳（統計, 警告），不丟例外。
 
     警告會讓該輪 dream 成為 partial，只用於本機自己的問題；別台檔案的問題只計入 skipped。
     """
@@ -133,7 +133,7 @@ def sync(memory_root: Path) -> tuple[dict[str, int], list[str]]:
         return {}, [warning] if warning else []
     try:
         with search._index_write_lock(memory_root):
-            return {**export_notes(memory_root, root), **build_index(memory_root, root)}, []
+            return {**build_index(memory_root, root), **export_notes(memory_root, root)}, []
     except Exception as exc:  # noqa: BLE001 - 共用是加值功能，失敗時本機推薦照常
         return {}, [f"shared knowledge sync failed: {type(exc).__name__}: {exc}"]
 

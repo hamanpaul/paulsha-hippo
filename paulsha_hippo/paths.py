@@ -80,12 +80,13 @@ def agents_path(*parts: PathPart) -> Path:
 
 
 def memory_root() -> Path:
-    return _dual_env("HIPPO_MEMORY_ROOT", "PSC_MEMORY_ROOT") or configured_memory_root()
+    return (_dual_env("HIPPO_MEMORY_ROOT", "PSC_MEMORY_ROOT") or _config_yaml_memory_root()
+            or agents_path("memory"))
 
 
 def configured_memory_root() -> Path:
     """設定檔指定（或預設）的記憶庫，不看環境變數；環境變數可能只是暫時指向複本。"""
-    return _config_yaml_memory_root() or agents_path("memory")
+    return _config_yaml_memory_root() or home_root() / ".agents" / "memory"
 
 
 def notes_root() -> Path:
