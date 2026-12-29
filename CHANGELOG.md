@@ -3,7 +3,7 @@
 本專案所有重大變更都會記錄在此檔案。
 
 格式基於 [Keep a Changelog 1.1.0](https://keepachangelog.com/zh-TW/1.1.0/)，
-本專案遵循 hamanpaul project policy v1.0.17。
+本專案遵循 hamanpaul project policy v1.0.20。
 
 ## [Unreleased]
 
@@ -19,6 +19,10 @@
 - 一個 session 裡有筆記的標題修正後仍空泛時，只有那一則不發布，其他筆記照常發布；被擋下的筆記記在 processing ledger 的 `dropped_findings`（議題 210）。
 - `contrib/local-harness` 的 `agy-headless`：不再使用 `--mode plan`（agy 可能改回待核可的計畫，而不是要求的輸出），去除回覆外層的 Markdown fence，預設模型改為 `gemini-4-neon-high`（agy 已不接受原本的 `gemini-3.6-flash-high`）。
 - 內建的 `agy` 蒸餾設定改用 `agy-headless` launcher 並預設停用；原本的 argv 一執行就失敗，`hippo doctor` 卻顯示可用（議題 212）。
+
+### Changed
+
+- 同步 project policy 1.0.17 → 1.0.20：只引用不關閉 issue 的 PR 改為警告，機密掃描改看 PR 內每個 commit；PR 標題、內文或 label 變動時會重跑檢查。
 
 ### Docs
 
