@@ -1,15 +1,15 @@
-<!-- managed-by: hamanpaul/paulsha-conventions@v1.0.17 -->
+<!-- managed-by: hamanpaul/paulsha-conventions@v1.0.20 -->
 <!-- 此為 canonical 真檔；AGENTS.md / GEMINI.md / .github/copilot-instructions.md 為指向本檔的 symlink，只維護本檔 -->
-policy_version: 1.0.17
+policy_version: 1.0.20
 
 # Agent Policy Checklist
 
-本 repo 受 hamanpaul project policy v1.0.17 管轄。
+本 repo 受 hamanpaul project policy v1.0.20 管轄。
 所有 agent 進入 session 時，必須依下列 checklist 行動。
 
 ## 本 repo 的 profile
 - policy_profile: `flat` （見 `.project-policy.yml`）
-- policy_version: `1.0.17`
+- policy_version: `1.0.20`
 
 ## 動工前
 - [ ] 確認當前分支不是 `main`
@@ -61,9 +61,9 @@ policy_version: 1.0.17
 ## v1.0.1 新增規則（issue 連結 / docs 對齊 / 語言）
 > 本段於 policy 1.0.1 隨 R-17 / R-18 與語言規範新增。
 
-- **R-17（PR↔issue，FAIL gate）**：PR body 引用 issue（`#N`）時必須為 closing-keyword 形式（`Closes` / `Fixes` / `Resolves #N`），merge 由 GitHub 原生自動關閉 issue 並留下 cross-reference；只引用不關閉時上 `policy-exempt:issue-link`。
+- **R-17（PR↔issue；1.0.20 起為 WARN，不擋 merge）**：PR body 引用 issue（`#N`）時必須為 closing-keyword 形式（`Closes` / `Fixes` / `Resolves #N`），merge 由 GitHub 原生自動關閉 issue 並留下 cross-reference；只引用不關閉時上 `policy-exempt:issue-link`。
 - **R-18（docs 對齊，WARN，不擋 merge）**：`code_paths` 有變動但 `README.md` / `docs/**` 未同步時提醒；純內部變動可上 `policy-exempt:docs-sync`。
-- **語言規範（checklist）**：依 repo 來源決定語言——`github.com/hamanpaul/*`、`github.com/paulc-arc/*` → zh-tw；arcadyan GitLab → en_US。涵蓋 PR 標題／內文與所有 comment。本 repo 屬 `hamanpaul` → zh-tw。
+- **語言規範（checklist）**：依 repo 來源決定語言——`github.com/hamanpaul/*`、`github.com/paulc-arc/*` → zh-tw；其他 git 主機 → en_US。涵蓋 PR 標題／內文與所有 comment。本 repo 屬 `hamanpaul` → zh-tw。
 - **動工前（軟性，不打斷流程）**：若任務對應某 issue，`gh issue view <N>` 核對相關性後分支可命名 `feature/<N>-<slug>`，開 PR 於 body 寫 `Closes #N`；查無對應 issue 照常進行，不另開、不停。
 - **Exemption 白名單新增**：`policy-exempt:issue-link`（R-17）、`policy-exempt:docs-sync`（R-18）。
 
@@ -104,3 +104,12 @@ policy_version: 1.0.17
 - **R-24（moc-alignment，opt-in，FAIL/WARN）**：repo 於 `.project-policy.yml` 宣告 `moc`（`static` / `map` / `triggers`）後生效（未宣告 → not-applicable）。三瓣：靜態鮮度（`moc.triggers` 命中但 `moc.static` 未同步 → WARN）／動態連結懸空（`moc.map` 連到不存在的受治理產物 `openspec/changes/**`・`docs/superpowers/{specs,plans}/**`，本次新破壞 FAIL、陳年 WARN）／動態連結孤兒（active openspec change・plan・spec 未被連結 → WARN，永不 FAIL）。內容跟著專案走（留各專案 repo），引擎只出規則；platform-agnostic（純 git-level，不依賴 GitHub/GitLab）。
 - **MOC 狀態語意對齊（advisory）**：`moc.map` 上某 stage 宣稱 done 是否真 done、被 postpone 的 stage 是否還誤掛 done，屬語意層，由 Copilot reviewer 留言提醒，不入確定性規則。
 - **Exemption 白名單新增**：`policy-exempt:moc-alignment`（R-24）。
+
+## v1.0.18–1.0.20 新增規則（分支前綴 / 診斷碼 / 掃描範圍）
+> 本段於 policy 1.0.20 同步時新增。1.0.8–1.0.17 的變更（例如選用的 R-25、R-26，本 repo 未宣告）沒有逐版記在這裡，見上游 CHANGELOG。
+
+- **R-12（1.0.18，opt-in）**：`.project-policy.yml` 可用 `branch_source.allowed_prefixes: [feature, fix]` 允許 `fix/<slug>`。本 repo 未宣告，仍只收 `feature/<slug>` 與 `wt/<feature>/<subtask>`。
+- **R-27（1.0.19，opt-in）**：宣告 `diagnostic_codes` 後，抽取命令列出的診斷碼都要在文件中有意義與處置。本 repo 未宣告。
+- **R-17（1.0.20）**：由 FAIL 降為 WARN。只引用、不關閉 issue 時直接寫 `#N`，不再需要 `policy-exempt:issue-link`（label 仍可用）。
+- **R-21（1.0.20）**：PR 會掃描 base..head 每個 commit 新增的內容、檔名、commit 訊息與作者身分。後續 commit 刪掉不算修好，須改寫分支歷史；測試用的假憑證要以字串相加組成。
+- **本機檢查**：引擎版本必須與 `policy_version` 相同才會執行。commit 前可用 `python3 -m policy_check --repo . --worktree` 納入未 commit 的檔案。

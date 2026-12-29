@@ -20,6 +20,10 @@
 - `contrib/local-harness` 的 `agy-headless`：不再使用 `--mode plan`（agy 可能改回待核可的計畫，而不是要求的輸出），去除回覆外層的 Markdown fence，預設模型改為 `gemini-4-neon-high`（agy 已不接受原本的 `gemini-3.6-flash-high`）。
 - 內建的 `agy` 蒸餾設定改用 `agy-headless` launcher 並預設停用；原本的 argv 一執行就失敗，`hippo doctor` 卻顯示可用（議題 212）。
 
+### Changed
+
+- 同步 project policy 1.0.17 → 1.0.20：只引用不關閉 issue 的 PR 改為警告，機密掃描改看 PR 內每個 commit；PR 標題、內文或 label 變動時會重跑檢查。
+
 ### Docs
 
 - 1.0.2 的發版證據（不含於 `v1.0.2` tag）：readiness matrix 重綁到 candidate `f96223a` 並逐項重新取證，AR-11 列為 pending；新增 `reports/verify/release-1.0.2-closeout.md`，README 與 `docs/release-readiness.md` 改為已發布狀態，並說明 1.0.1 收回的原因。

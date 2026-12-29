@@ -56,7 +56,7 @@ pipeline：hooks ingress → raw → atomize 蒸餾 → ledger/moc → dream（�
 
 目前版本為 `1.0.2`（各 client 的驗證範圍見 [Release 說明](https://github.com/hamanpaul/paulsha-hippo/releases/tag/v1.0.2)）。版本記錄見 [CHANGELOG.md](CHANGELOG.md)；
 發版採 semver，主 repo 以 commit SHA pin 依賴（tag 僅人讀標記）。
-Repo policy 由 canonical `.project-policy.yml` 宣告，並 pin paulsha-conventions v1.0.17。
+Repo policy 由 canonical `.project-policy.yml` 宣告，並 pin paulsha-conventions v1.0.20。
 
 ## 家族
 
