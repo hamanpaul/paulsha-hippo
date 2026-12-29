@@ -10,6 +10,7 @@
 ### Security
 
 - `contrib/local-harness` 的 `agy-headless` 改在 `bwrap` 內執行 agy：看不到使用者的家目錄與其他主機檔案，登入憑證唯讀，並以獨立設定拒絕所有指令與檔案工具，不再受使用者全域 `permissions.allow` 影響。缺少 `bwrap` 時直接失敗。
+- importer 寫入 inbox 前會套用 `policy.override.yaml` 的自訂遮蔽規則；先前只有讀取端套用，也沒有提示。設定檔無法完整套用時會報錯並保留佇列檔，不再略過寫錯的規則（議題 131）。
 
 ### Fixed
 

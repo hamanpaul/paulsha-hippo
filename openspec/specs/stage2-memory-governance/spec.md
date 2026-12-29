@@ -190,6 +190,43 @@ Stage 2 SHALL support audited local override through `~/.config/paulshaclaw/poli
 - **THEN** dry-run for another session MUST still apply `rule-x`
 - **THEN** audit output MUST include an override event without secret text
 
+#### Scenario: Dry-run reports the override that was loaded
+
+- **WHEN** dry-run or replay evaluates a payload
+- **THEN** `override_path` MUST be the override file that was actually loaded, or null when none was loaded
+
+### Requirement: Importer uses the effective policy
+
+The importer field sanitizer and the policy boundary API MUST use the same effective policy, including the local override. The importer MUST load it anew for every session. The policy loader MUST reject an override it cannot fully apply; it MUST NOT skip the invalid part or treat the override as absent.
+
+#### Scenario: Importer applies local override rules
+
+- **WHEN** local override appends a regex rule and a session with a matching line is ingested
+- **THEN** every session-derived text field in the inbox artifact (title, summary, conversation, prompts, cwd, branch, touched files, referenced artifacts) MUST contain the redacted line placeholder instead of the matched line
+
+#### Scenario: Title is redacted after it is produced
+
+- **WHEN** the importer takes a session title from the title backend, the title cache, or the fallback text
+- **THEN** the title MUST be redacted with the policy already loaded for that session before it is cut to its maximum length, written to the title cache, or written to the inbox
+
+#### Scenario: Project attribution does not expose redacted content
+
+- **WHEN** a rule matches the `cwd` of a session
+- **THEN** the importer MUST keep the project name when the session belongs to a registered project; otherwise it MUST write `_unknown`, because a name derived from the directory or remote can be part of the redacted content
+- **THEN** a project name or `provenance.repo` value that itself matches a rule MUST be written as `_unknown`
+
+#### Scenario: Invalid override is rejected
+
+- **WHEN** an override exists but is unreadable, is not a mapping, or contains a duplicate field, an unsupported top-level field, a duplicate rule id, a rule or project default entry of the wrong type, an invalid regex, or an unsupported detector
+- **THEN** loading the policy MUST fail
+
+#### Scenario: Broken override withholds output and keeps the queue item
+
+- **WHEN** the importer cannot load the local override
+- **THEN** it MUST NOT write inbox, archive, ledger, or title cache output, and MUST exit non-zero
+- **THEN** the queue item MUST stay unchanged in `runtime/queue/` so it can be ingested again after the override is fixed; the unlink rule in "Policy failure behavior" does not apply, because no redaction was attempted
+- **THEN** `log/hooks.log` MUST record the queue item, the error class, and the override path, and MUST NOT include override content or session text
+
 ### Requirement: Consumer policy API enforcement
 
 Stage 2 SHALL provide `paulshaclaw.memory.policy` as the only supported policy execution API. Memory consumers MUST NOT parse policy YAML directly, implement their own detector, or write policy audit records by hand. The repository SHALL include CI lint that fails when a memory consumer writes or emits memory across a declared boundary without calling the policy boundary API.

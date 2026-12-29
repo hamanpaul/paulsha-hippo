@@ -766,7 +766,6 @@ def _dry_run_policy(args: argparse.Namespace) -> int:
             session_ref=args.session_id,
             boundary=BOUNDARY,
         ),
-        override_path=args.override,
     )
     print(json.dumps(summary, sort_keys=True))
     return 0
@@ -788,7 +787,6 @@ def _replay(args: argparse.Namespace) -> int:
             session_ref=args.session,
             boundary=BOUNDARY,
         ),
-        override_path=args.override,
     )
     summary["out"] = str(out)
     print(json.dumps(summary, sort_keys=True))
@@ -2201,7 +2199,7 @@ def _check(text: str, *, session_ref: str, project_slug: str, policy):
     )
 
 
-def _summary(result, *, skipped_overrides: list[dict[str, object]], override_path: str | None) -> dict[str, object]:
+def _summary(result, *, skipped_overrides: list[dict[str, object]]) -> dict[str, object]:
     metadata = dict(result.ledger_metadata)
     metadata.update(
         {
@@ -2210,7 +2208,7 @@ def _summary(result, *, skipped_overrides: list[dict[str, object]], override_pat
             "policy_version": result.policy.policy_version,
             "effective_policy_hash": result.policy.effective_policy_hash,
             "skipped_overrides": skipped_overrides,
-            "override_path": str(override_path) if override_path else None,
+            "override_path": str(result.policy.override_path) if result.policy.override_path else None,
         }
     )
     return metadata

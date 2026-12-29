@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import tempfile
 import unittest
@@ -51,6 +52,8 @@ class ImporterCliTest(unittest.TestCase):
             check=False,
             capture_output=True,
             text=True,
+            # 不讀這台機器真正的 policy.override.yaml
+            env={**os.environ, "PSC_CONFIG_ROOT": str(self.root)},
         )
 
     def test_dry_run_prints_decision_and_rendered_document_without_writing_files(self):

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Mapping
 
 
@@ -65,3 +66,4 @@ class EffectivePolicy:
     disabled_rules: frozenset[str]
     disabled_rules_for_session: Mapping[str, frozenset[str]]
     effective_policy_hash: str
+    override_path: Path | None = None  # 實際載入的 override 檔；沒有載入時為 None

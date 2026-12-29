@@ -7,6 +7,7 @@ import os
 import re
 import tempfile
 from pathlib import Path, PurePosixPath
+from typing import Any, Callable, Mapping
 from urllib.parse import urlsplit
 
 from . import _git
@@ -236,3 +237,34 @@ def resolve_project(
             return _ephemeral_unknown(cwd)
         return Path(cwd).name or UNKNOWN_PROJECT
     return UNKNOWN_PROJECT
+
+
+def withhold_redacted(identity: str, sanitize: Callable[[str], str]) -> str:
+    """專案名稱、remote 這類識別值命中遮蔽規則時改記 `_unknown`，不寫佔位字串。"""
+    return identity if sanitize(identity) == identity else UNKNOWN_PROJECT
+
+
+def resolve_session_project(
+    raw: Mapping[str, Any],
+    session: Mapping[str, Any],
+    *,
+    remote_url: str | None,
+    memory_root: str | Path,
+    sanitize: Callable[[str], str],
+) -> str:
+    """以淨化前的 `raw` 判定專案，回傳可以寫出的名稱。
+
+    cwd 被遮蔽時只採用已登錄的 slug：由目錄名或 remote 推得的名稱可能是被遮蔽內容的
+    一部分，單獨拿出來不一定還會命中規則。
+    """
+    projects = load_union_projects_config(
+        default_projects_path(memory_root), default_registry_path(memory_root)
+    )
+    project = resolve_project(
+        cwd=raw.get("cwd"), git_toplevel=raw.get("repo"), remote_url=remote_url, projects=projects
+    )
+    if raw.get("cwd") != session.get("cwd") and project not in {
+        item.slug for item in projects.projects
+    }:
+        return UNKNOWN_PROJECT
+    return withhold_redacted(project, sanitize)

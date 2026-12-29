@@ -224,7 +224,7 @@ def test_sanitizer_failure_keeps_raw_queue_and_writes_no_derived_artifact(tmp_pa
     item.write_text(json.dumps(_payload()), encoding="utf-8")
     monkeypatch.setattr(
         "paulsha_hippo.importer.pipeline.sanitize_session",
-        lambda session: (_ for _ in ()).throw(SanitizationError("sanitizer down")),
+        lambda *_args: (_ for _ in ()).throw(SanitizationError("sanitizer down")),
     )
 
     with pytest.raises(pipeline.PipelineError):
