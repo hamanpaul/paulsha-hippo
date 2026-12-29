@@ -423,6 +423,10 @@ def build_orientation(memory_root, project: str, *, retrieval_hint: str | None =
             # rglob for parity with build_index's knowledge walk (count is approximate, "約").
             n += sum(1 for p in pdir.rglob("*.md") if not p.name.endswith("-moc.md"))
     if n == 0:
+        from ..moc import shared_index
+
+        n = shared_index.count_notes(_Path(memory_root), project)  # 只有別台做過的專案
+    if n == 0:
         return ""
     if retrieval_hint is not None:
         hint = retrieval_hint

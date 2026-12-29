@@ -13,7 +13,7 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
-from . import paths
+from . import paths, shared_knowledge
 
 
 class ShowError(Exception):
@@ -44,15 +44,18 @@ def _indexed_path(memory_root: Path, slice_id: str) -> Path | None:
 
 
 def resolve_ref(memory_root: Path, ref: str) -> Path:
-    """``ref`` 是 knowledge 內的既存路徑則直接用；否則視為 slice_id，於 knowledge 目錄下唯一比對檔名。"""
+    """``ref`` 是 knowledge 內或別台共用的既存筆記路徑則直接用；否則視為 slice_id，先於 knowledge
+    目錄下唯一比對檔名，找不到再看別台共用的筆記。"""
     candidate = Path(ref)
-    return candidate if _is_note(memory_root, candidate) else _resolve_id(memory_root, ref)
+    if _is_note(memory_root, candidate) or shared_knowledge.root_of(memory_root, candidate):
+        return candidate
+    return _resolve_id(memory_root, ref)
 
 
 def read_note(memory_root: Path, path: Path) -> str:
     """讀取 ``resolve_ref`` 找到的筆記。邊界在開檔當下再驗一次：解析之後才被換成連到庫外的
     symlink 時丟例外（ValueError／OSError），不回傳外部內容。"""
-    root = (memory_root / "knowledge").resolve()
+    root = shared_knowledge.root_of(memory_root, path) or (memory_root / "knowledge").resolve()
     with open(paths.open_beneath(root, path.resolve().relative_to(root)), encoding="utf-8") as stream:
         return stream.read()
 
@@ -67,6 +70,8 @@ def _resolve_id(memory_root: Path, ref: str) -> Path:
         if (memory_root / "knowledge").is_dir()
         else []
     )
+    if not hits and (shared := shared_knowledge.find_note(memory_root, ref)) is not None:
+        return shared
     if len(hits) != 1:
         raise ShowError(
             f"show: {ref}: {'not found' if not hits else 'ambiguous'} ({len(hits)} match)"

@@ -184,7 +184,7 @@ def rank(root: Path, *, tool: str, session_id: str, project: str, prompt: str,
 def _rank(root: Path, project: str, prompt: str, pool: list, settings: Settings) -> tuple[list[str], dict, int]:
     if not settings.allows(project):
         raise _Fallback("out-of-scope")
-    from paulsha_hippo import h2_bench, h2_offline
+    from paulsha_hippo import h2_bench, h2_offline, shared_knowledge
     from paulsha_hippo.task_memory_payload import redact_secret_text
     from paulsha_hippo.task_memory_provider import _read_note
 
@@ -199,10 +199,10 @@ def _rank(root: Path, project: str, prompt: str, pool: list, settings: Settings)
     query = redact_secret_text(prompt).replace(str(Path.home()), "~")[:MAX_PROMPT_CHARS]
     if h2_offline.deny_scan(query, deny):
         raise _Fallback("blocked")
-    cards, unreadable = [], 0
+    cards, unreadable, shared = [], 0, shared_knowledge.shared_root(Path(root))
     for position, hit in enumerate(pool, start=1):
         try:
-            note = _read_note(Path(root), hit)
+            note = _read_note(Path(root), hit, shared_root=shared)
             title, view = str(note["summary"]), note["content"].strip()[: h2_offline.BODY_VIEW_CHARS]
             blocked = bool(h2_offline.deny_scan(f"{title}\n{view}", deny))
         except Exception:  # noqa: BLE001 - 讀不到的筆記不送出，留在原位

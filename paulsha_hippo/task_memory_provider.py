@@ -509,12 +509,13 @@ def _validate_fetch_manifest(
     return found
 
 
-def _read_note(memory_root: Path, hit: Mapping[str, Any]) -> dict[str, str]:
+def _read_note(memory_root: Path, hit: Mapping[str, Any], *, shared_root: Path | None = None) -> dict[str, str]:
+    """``shared_root`` 只供短清單重排讀別台共用的筆記；task-memory 不傳，仍只接受本機 knowledge。"""
     raw_path = hit.get("path")
     if not isinstance(raw_path, str) or not raw_path:
         raise TaskMemoryProviderError("scope-mismatch")
     try:
-        raw_bytes, metadata = _read_beneath_knowledge(memory_root, raw_path)
+        raw_bytes, metadata = _read_beneath_knowledge(memory_root, raw_path, shared_root)
         text = raw_bytes.decode("utf-8")
     except PermissionError:
         raise TaskMemoryProviderError("permission-denied") from None
@@ -552,7 +553,8 @@ def _read_note(memory_root: Path, hit: Mapping[str, Any]) -> dict[str, str]:
     }
 
 
-def _read_beneath_knowledge(memory_root: Path, raw_path: str) -> tuple[bytes, os.stat_result]:
+def _read_beneath_knowledge(memory_root: Path, raw_path: str,
+                            shared_root: Path | None = None) -> tuple[bytes, os.stat_result]:
     # knowledge 這一層由使用者的佈局決定，可以是 symlink（docs/storage-layout.md），先解析再開；
     # 它底下的每一層仍以 O_NOFOLLOW 逐層開啟。
     root = (memory_root / "knowledge").resolve()
@@ -562,6 +564,8 @@ def _read_beneath_knowledge(memory_root: Path, raw_path: str) -> tuple[bytes, os
     # The index may retain the configured memory-root alias. Never resolve a
     # hit's own components, which must still pass the no-follow walk below.
     prefixes = (memory_root.absolute() / "knowledge", memory_root.resolve() / "knowledge", root)
+    if shared_root is not None and candidate.is_relative_to(shared_root):
+        root, prefixes = shared_root, (shared_root,)
     prefix = next((p for p in prefixes if candidate.is_relative_to(p)), None)
     if prefix is None:
         raise TaskMemoryProviderError("scope-mismatch")

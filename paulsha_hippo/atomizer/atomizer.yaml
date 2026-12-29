@@ -130,3 +130,4 @@ shortlist:
 followups:
   enabled: true               # follow-up ledger 抽取／verify／brief 一行（fix 5）
 episodic_filter: true         # session 狀態句 slice 降層 episodic（fix 4）
+# shared_knowledge: ~/vault/hippo-shared   # #222：跨電腦共用筆記，預設不啟用（docs/storage-layout.md）

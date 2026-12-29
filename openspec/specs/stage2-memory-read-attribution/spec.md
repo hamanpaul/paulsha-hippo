@@ -6,7 +6,7 @@
 ## Requirements
 ### Requirement: read-based usage 歸因（PostToolUse）
 
-系統 SHALL 提供一個註冊於 PostToolUse、matcher 為 `Read` 的 hook。當該次 Read 的目標路徑位於 memory knowledge 層（`<memory_root>/knowledge/` 之下）時，hook SHALL append 一筆 read-based `used` 事件至 `runtime/ledger/memory_usage.jsonl`，含 `ts`、`session_id`、`tool`、`project`、`sl_id`、`path`、`source:"read"`、`offered`(bool)；`offered=true` 當該路徑命中本 session 的 offered 映射，否則 `offered=false`（agent 自行找到）。hook SHALL 為 best-effort：路徑不在 knowledge 層、offered 映射缺失或任何例外時，MUST NOT 寫事件、MUST NOT 干擾 Read 本身，且 exit 0。
+系統 SHALL 提供一個註冊於 PostToolUse、matcher 為 `Read` 的 hook。當該次 Read 的目標路徑位於 memory knowledge 層（`<memory_root>/knowledge/` 之下）或為別台共用的筆記時，hook SHALL append 一筆 read-based `used` 事件至 `runtime/ledger/memory_usage.jsonl`，含 `ts`、`session_id`、`tool`、`project`、`sl_id`、`path`、`source:"read"`、`offered`(bool)；`offered=true` 當該路徑命中本 session 的 offered 映射，否則 `offered=false`（agent 自行找到）。hook SHALL 為 best-effort：路徑不在 knowledge 層、offered 映射缺失或任何例外時，MUST NOT 寫事件、MUST NOT 干擾 Read 本身，且 exit 0。
 
 #### Scenario: Read 被推送的 knowledge 路徑記為 used(offered)
 - **WHEN** agent 對某個曾於本 session 短清單中被 offered 的 knowledge 絕對路徑執行 Read
@@ -37,7 +37,7 @@ read 歸因對齊 SHALL 以絕對路徑（realpath）為主鍵比對 offered 映
 系統 SHALL 提供 `hippo show <slice_id|path> [--memory-root <root>] [--agent] [--tool <tool> --session-id <sid>]`。`--agent` 輸出 SHALL 只含 ≤ 8 行 header（title、slice_id、project、captured_at、artifact_kind、supersedes、`commit (commit_source)`、cites）與 slice body，MUST NOT 含 `distiller`、`checksum`、`publication_id`、attempts 或其他 provenance 機器欄位；header SHOULD ≤ 400 bytes；標題或 cites 較長時 MUST 完整輸出，不得為此截斷。唯一例外見下方「附上 applied 回報指引」場景。
 
 #### Scenario: knowledge 之外的檔案不輸出
-- **WHEN** ref 是 `<root>/knowledge` 以外的既存檔案（含 `<root>` 內其他目錄），或 knowledge 內連到外部的 symlink
+- **WHEN** ref 是 `<root>/knowledge` 以外的既存檔案（含 `<root>` 內其他目錄；已啟用之共用資料夾內的筆記除外），或 knowledge 內連到外部的 symlink
 - **THEN** `show` SHALL exit 1、stdout 為空，且 MUST NOT 寫 read 事件；範圍以解析 symlink 後的 `<root>/knowledge` 實體目錄為準，`<root>` 或 `<root>/knowledge` 本身是 symlink 時 SHALL 照常可讀
 
 #### Scenario: 精簡輸出的閱讀事件
