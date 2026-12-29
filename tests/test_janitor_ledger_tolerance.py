@@ -48,10 +48,13 @@ class JanitorLedgerToleranceTests(unittest.TestCase):
                 source_path_exists=lambda record: True,
             )
 
-            scanner.run_scan(root, now="2026-05-31T00:00:00Z", **kwargs)
-
             import_path = root / "runtime" / "ledger" / "import.jsonl"
             import_path.parent.mkdir(parents=True, exist_ok=True)
+            import_path.write_text(json.dumps({"idempotency_key": "claude:open", "status": "empty-skip",
+                                               "project": "paulshaclaw", "recorded_at": "2026-05-30T00:00:00Z"})
+                                   + "\n", encoding="utf-8")
+            scanner.run_scan(root, now="2026-05-31T00:00:00Z", **kwargs)
+
             import_path.write_text(
                 "\n".join(
                     [

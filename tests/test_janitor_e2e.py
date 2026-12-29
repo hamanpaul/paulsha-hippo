@@ -22,7 +22,13 @@ def _seed_import(root: Path, key: str, status: str, ts: str) -> None:
     path = root / "runtime" / "ledger" / "import.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps({"idempotency_key": key, "status": status, "recorded_at": ts}) + "\n")
+        handle.write(json.dumps({"idempotency_key": key, "status": status, "recorded_at": ts,
+                                 "project": "paulshaclaw"}) + "\n")
+
+
+def _open_project(root: Path) -> None:
+    """專案最近開啟過；到期日由此往前推算。"""
+    _seed_import(root, "claude:open", "empty-skip", "2026-05-30T00:00:00Z")
 
 
 class JanitorE2ETests(unittest.TestCase):
@@ -31,6 +37,7 @@ class JanitorE2ETests(unittest.TestCase):
             root = Path(tmp)
             kroot = root / "knowledge"
             shutil.copytree(FIXTURES / "ttl", kroot)
+            _open_project(root)
             cfg, h = _cfg()
             scanner.run_scan(root, knowledge_root=kroot, config=cfg, config_hash=h,
                              now="2026-05-31T00:00:00Z", source_path_exists=PATH_OK)
@@ -56,7 +63,7 @@ class JanitorE2ETests(unittest.TestCase):
             shutil.copytree(FIXTURES / "ttl", kroot)
             cfg, h = _cfg()
             scanner.run_scan(root, knowledge_root=kroot, config=cfg, config_hash=h,
-                             now="2020-02-01T00:00:00Z",  # before TTL (captured 2020-01-01 + 90d)
+                             now="2020-02-01T00:00:00Z",  # before TTL
                              source_path_exists=lambda record: False)
             decayed = lifecycle.read_events(root)
             self.assertEqual(decayed[0]["reason"], "source_invalid")
@@ -66,6 +73,7 @@ class JanitorE2ETests(unittest.TestCase):
             root = Path(tmp)
             kroot = root / "knowledge"
             shutil.copytree(FIXTURES / "ttl", kroot)
+            _open_project(root)
             cfg, h = _cfg()
             kwargs = dict(knowledge_root=kroot, config=cfg, config_hash=h, source_path_exists=PATH_OK)
             scanner.run_scan(root, now="2026-05-31T00:00:00Z", **kwargs)  # decays
@@ -82,6 +90,7 @@ class JanitorE2ETests(unittest.TestCase):
             root = Path(tmp)
             kroot = root / "knowledge"
             shutil.copytree(FIXTURES / "ttl", kroot)
+            _open_project(root)
             cfg, h = _cfg()
             kwargs = dict(knowledge_root=kroot, config=cfg, config_hash=h,
                           now="2026-05-31T00:00:00Z", source_path_exists=PATH_OK)
@@ -94,6 +103,7 @@ class JanitorE2ETests(unittest.TestCase):
             root = Path(tmp)
             kroot = root / "knowledge"
             shutil.copytree(FIXTURES / "ttl", kroot)
+            _open_project(root)
             cfg, h = _cfg()
             kwargs = dict(knowledge_root=kroot, config=cfg, config_hash=h, source_path_exists=PATH_OK)
             scanner.run_scan(root, now="2026-05-31T00:00:00Z", **kwargs)
@@ -109,6 +119,7 @@ class JanitorE2ETests(unittest.TestCase):
             root = Path(tmp)
             kroot = root / "knowledge"
             shutil.copytree(FIXTURES / "ttl", kroot)
+            _open_project(root)
             cfg, h = _cfg()
             scanner.run_scan(root, knowledge_root=kroot, config=cfg, config_hash=h,
                              now="2026-05-31T00:00:00Z", source_path_exists=PATH_OK)
@@ -122,6 +133,7 @@ class JanitorE2ETests(unittest.TestCase):
             root = Path(tmp)
             kroot = root / "knowledge"
             shutil.copytree(FIXTURES / "ttl", kroot)
+            _open_project(root)
             cfg, h = _cfg()
             scanner.run_scan(root, knowledge_root=kroot, config=cfg, config_hash=h,
                              now="2099-01-01T00:00:00Z", source_path_exists=PATH_OK)
@@ -135,6 +147,7 @@ class JanitorE2ETests(unittest.TestCase):
             root = Path(tmp)
             kroot = root / "knowledge"
             shutil.copytree(FIXTURES / "ttl", kroot)
+            _open_project(root)
             cfg, h = _cfg()
             kwargs = dict(knowledge_root=kroot, config=cfg, config_hash=h, source_path_exists=PATH_OK)
             scanner.run_scan(root, now="2026-05-31T00:00:00Z", **kwargs)  # decays
