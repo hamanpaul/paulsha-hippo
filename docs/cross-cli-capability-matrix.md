@@ -21,7 +21,7 @@
   由實際 Read tool 產生且落在觀測窗口內的事件；session citation 是由此
   attribution 派生的 session-level 指標。`applied` 仍只是 agent 的顯式
   acknowledgement，不是 read，也不是 citation proxy。
-- retrieval index rebuild 預設只聚合最近 30 天的合法 read；operator 或
+- retrieval index rebuild 預設只聚合最近 30 天的合法 read（筆記到期淡出的判斷不受此限）；operator 或
   測試可對 build 注入 UTC `usage_now` 與 `usage_window_days`，以相同
   clock/window 重現同一份 index metadata。
 - ranking 使用

@@ -79,6 +79,11 @@ janitor `scan` SHALL 維持 `superseded`、`source_invalid`、`ttl` 的決策優
 - **WHEN** slice 同時觸發 `superseded` 與 `ttl`、或有 `source_invalid`
 - **THEN** `superseded` / `source_invalid` 優先於 `ttl`，`read` 不得 re-activate 已 decayed 的 slice；`ttl` 計算源自 `max(captured_at, active_since_ts, valid last_read_at)`，future/malformed `last_read_at` fail-closed，detail 記錄 `ttl_base` 與 `source`。
 
+#### Scenario: 採計的讀取不受搜尋加分的範圍限制
+
+- **WHEN** 筆記的 `captured_at` 已超過期限，但最後一次讀取距專案最後開啟仍在期限內（不論距今幾天）
+- **THEN** janitor MUST NOT 以 `ttl_expired` 淡出；搜尋排名使用的 `read_count` 與 `last_read_at` SHALL 維持原本的 30 天範圍。
+
 ### Requirement: ttl 由專案最後一次開啟往前推算
 
 `ttl` SHALL 以該筆記所屬專案最後一次開啟的時間減去 `ttl_base` 計算，預設上限 360 天，不以掃描當下的時間計算；閒置的專案其筆記 SHALL NOT 因時間經過而淡出。最後一次開啟的時間 SHALL 取 import ledger 中該專案最近一筆 session（`self-skip`、`trivial-skip` 為 hippo 自身的呼叫，不計）與該專案最新筆記的 `captured_at` 較晚者，未來時間不採計。
