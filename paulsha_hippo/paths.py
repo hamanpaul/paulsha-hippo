@@ -80,13 +80,12 @@ def agents_path(*parts: PathPart) -> Path:
 
 
 def memory_root() -> Path:
-    env = _dual_env("HIPPO_MEMORY_ROOT", "PSC_MEMORY_ROOT")
-    if env is not None:
-        return env
-    from_config = _config_yaml_memory_root()
-    if from_config is not None:
-        return from_config
-    return agents_path("memory")
+    return _dual_env("HIPPO_MEMORY_ROOT", "PSC_MEMORY_ROOT") or configured_memory_root()
+
+
+def configured_memory_root() -> Path:
+    """設定檔指定（或預設）的記憶庫，不看環境變數；環境變數可能只是暫時指向複本。"""
+    return _config_yaml_memory_root() or agents_path("memory")
 
 
 def notes_root() -> Path:
