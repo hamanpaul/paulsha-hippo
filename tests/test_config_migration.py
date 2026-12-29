@@ -110,6 +110,18 @@ def test_migration_retires_old_transport_and_rolls_back_hash_bound(tmp_path):
     assert restored["distiller"]["backend"] == "openai-compatible"
 
 
+def test_migration_keeps_operator_defined_agy_profile(tmp_path):
+    """議題 212：內建 agy 改為停用，不得經由升級時的設定遷移影響使用者的 ``agy``。"""
+    import yaml
+
+    canonical = tmp_path / "config.yaml"
+    profiles = [{"id": "agy", "enabled": True, "argv": ["agy", "--own-flag", "--print"]}]
+    _write(canonical, yaml.safe_dump({"external_agents": {"profiles": profiles}}))
+    apply_migration(plan_migration(canonical))
+    migrated = yaml.safe_load(canonical.read_text(encoding="utf-8"))
+    assert migrated["external_agents"]["profiles"] == profiles
+
+
 def test_migration_rollback_blocks_concurrent_canonical_edit(tmp_path):
     canonical = tmp_path / "config.yaml"
     _write(canonical, "memory_root: /safe\n")

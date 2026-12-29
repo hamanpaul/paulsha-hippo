@@ -31,8 +31,9 @@ agy 的 `--print` 必須直接帶 prompt，不會從 stdin 讀，所以內建 pr
 2. 在 `~/.config/paulsha-hippo/config.yaml` 把 `agy` profile 改為 `enabled: true`。
 3. 執行 `hippo doctor --fix-backend`。服務的 PATH 找不到 launcher 時，它會把 argv 改成絕對路徑。
 
-升級與 `hippo init` 都不會改寫既有的 `config.yaml`。1.0.2（含）以前產生的設定裡，`agy`
-可能仍是 `enabled: true`、argv 以 `--print` 結尾，一執行就會失敗。請自行改為
+升級不會更動既有 `config.yaml` 裡 `agy` 的 `enabled` 與旗標。1.0.2（含）以前產生的設定，
+`agy` 可能仍是 `enabled: true`、argv 以 `--print` 結尾，一執行就會失敗；主機沒有安裝 agy
+時，`hippo doctor --fix-backend` 與 `hippo install all` 也會因此中止。請自行改為
 `enabled: false`，或安裝 launcher 後比照 `paulsha_hippo/atomizer/atomizer.yaml` 更換 argv。
 
 ### 略過原因與持久退避（#157）
