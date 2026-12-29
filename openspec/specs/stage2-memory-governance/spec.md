@@ -1144,6 +1144,7 @@ continue returning `lint` fields `untitled` and `raw_remote_key`, with
 #### Scenario: git repo 內的 session 帶 commit
 - **WHEN** SessionEnd hook 的 `payload["cwd"]` 是一個 git repo
 - **THEN** queue payload SHALL 含 40-hex `commit`、`git_branch`、`git_dirty`，importer 產出的 inbox frontmatter `provenance.commit` SHALL 等於該 HEAD 且 `commit_source: hook`
+- **THEN** `git_dirty` SHALL 以 `--untracked-files=normal` 判定，未追蹤且未被忽略的檔案（例如建置產物）也計入；讀取端 MUST NOT 把 `true` 解讀為一定有未提交的程式修改
 
 #### Scenario: 非 repo 或 git 不可用時不寫鍵且不阻斷
 - **WHEN** cwd 不是 git repo、`git` 不在 PATH、或子程序超過 2 s

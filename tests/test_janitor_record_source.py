@@ -213,7 +213,7 @@ provenance:
   repo: paulshaclaw
   commit: deadbeef
   path: docs/x.md
-  commit_source: git
+  commit_source: hook
   branch: main
   dirty: "false"
 ---
@@ -253,7 +253,7 @@ def test_provenance_key_whitelist_matches_file_key_count(tmp_path):
         "repo": "paulshaclaw",
         "commit": "deadbeef",
         "path": "docs/x.md",
-        "commit_source": "git",
+        "commit_source": "hook",
         "branch": "main",
         "dirty": "false",
     }
