@@ -1,8 +1,11 @@
-"""agy-headless 的契約測試：以假的 agy 取代真 CLI，只驗橋接行為。"""
+"""agy-headless 的契約測試：以假的 agy 取代真 CLI，驗證橋接行為與 bwrap 隔離。"""
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
+
+import pytest
 
 LAUNCHER = Path(__file__).resolve().parent.parent / "launchers" / "agy-headless"
 
@@ -14,17 +17,59 @@ sys.exit(int(os.environ.get("AGY_RC", "0")))
 """
 
 
-def _run(tmp_path, *args, prompt="PROMPT", reply='{"ok": 1}\n', rc=0):
-    fake = tmp_path / ".local" / "bin" / "agy"
-    fake.parent.mkdir(parents=True)
-    fake.write_text(FAKE_AGY, encoding="utf-8")
-    fake.chmod(0o755)
-    seen = tmp_path / "argv.json"
-    done = subprocess.run(
-        ["bash", str(LAUNCHER), *args, "--headless", "--stdin"],
+# 取代 bwrap：記錄參數與注入的 agy 設定，再直接執行假的 agy。
+FAKE_BWRAP = """#!/usr/bin/env python3
+import json, os, sys
+args = sys.argv[1:]
+mount = args.index("/opt/agy")  # --ro-bind <agy> /opt/agy
+cut = args.index("/opt/agy", mount + 1)
+opts, command = args[:cut], args[cut + 1:]
+settings = os.fdopen(int(opts[opts.index("--ro-bind-data") + 1])).read()
+json.dump({"opts": opts, "settings": json.loads(settings)}, open(os.environ["BWRAP_SEEN"], "w"))
+os.execv(args[mount - 1], [args[mount - 1], *command])
+"""
+
+# 真 bwrap 測試用：嘗試碰觸 sandbox 外的檔案並回報結果。
+PROBE_AGY = """#!/bin/bash
+probe() { if "$@" >/dev/null 2>&1; then echo true; else echo false; fi; }
+printf '{"read_home": %s, "write_home": %s, "read_token": %s, "write_token": %s, "mnt": %s, "run": %s, "env": %s}' \
+  "$(probe cat "$HOME/private.txt")" "$(probe touch "$HOME/repo/new.txt")" \
+  "$(probe cat "$HOME/.gemini/antigravity-cli/antigravity-oauth-token")" \
+  "$(probe bash -c 'echo x > "$HOME/.gemini/antigravity-cli/antigravity-oauth-token"')" \
+  "$(probe ls /mnt)" "$(probe ls /run)" "$(probe test -n "$SECRET_ENV")"
+"""
+
+
+def _executable(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    path.chmod(0o755)
+
+
+def _home(tmp_path, agy=FAKE_AGY):
+    home = tmp_path / "home"
+    _executable(home / ".local" / "bin" / "agy", agy)
+    token = home / ".gemini" / "antigravity-cli" / "antigravity-oauth-token"
+    token.parent.mkdir(parents=True)
+    token.write_text("token", encoding="utf-8")
+    return home
+
+
+def _launch(home, *args, prompt="PROMPT", path=None, **env):
+    return subprocess.run(
+        [shutil.which("bash"), str(LAUNCHER), *args, "--headless", "--stdin"],
         input=prompt, capture_output=True, text=True, timeout=30,
-        env={"HOME": str(tmp_path), "PATH": os.environ["PATH"],
-             "AGY_ARGV": str(seen), "AGY_REPLY": reply, "AGY_RC": str(rc)},
+        env={"HOME": str(home), "PATH": path or os.environ["PATH"], **env},
+    )
+
+
+def _run(tmp_path, *args, prompt="PROMPT", reply='{"ok": 1}\n', rc=0):
+    home = _home(tmp_path)
+    _executable(tmp_path / "bin" / "bwrap", FAKE_BWRAP)
+    seen = tmp_path / "argv.json"
+    done = _launch(
+        home, *args, prompt=prompt, path=f"{tmp_path / 'bin'}:{os.environ['PATH']}",
+        AGY_ARGV=str(seen), AGY_REPLY=reply, AGY_RC=str(rc), BWRAP_SEEN=str(tmp_path / "bwrap.json"),
     )
     return done, json.loads(seen.read_text()) if seen.exists() else None
 
@@ -62,3 +107,42 @@ def test_empty_prompt_fails_before_calling_agy(tmp_path):
     done, argv = _run(tmp_path, prompt="")
     assert done.returncode == 2
     assert argv is None
+
+
+def test_agy_runs_with_every_tool_family_denied(tmp_path):
+    _run(tmp_path)
+    settings = json.loads((tmp_path / "bwrap.json").read_text())["settings"]
+    assert settings == {"permissions": {"allow": [], "deny": ["command(*)", "write_file(*)", "read_file(*)"]}}
+
+
+def test_missing_bwrap_fails_closed_without_calling_agy(tmp_path):
+    home = _home(tmp_path)
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    for name in ("bash", "cat", "python3", "env"):
+        (tools / name).symlink_to(shutil.which(name))
+    seen = tmp_path / "argv.json"
+    done = _launch(home, path=str(tools), AGY_ARGV=str(seen))
+    assert done.returncode == 3
+    assert "bwrap" in done.stderr
+    assert done.stdout == ""
+    assert not seen.exists()
+
+
+def _bwrap_works():
+    return shutil.which("bwrap") and subprocess.run(
+        ["bwrap", "--unshare-all", "--ro-bind", "/", "/", "true"], capture_output=True).returncode == 0
+
+
+@pytest.mark.skipif(not _bwrap_works(), reason="bwrap 不存在或主機不允許 user namespace")
+def test_real_sandbox_hides_home_and_keeps_token_read_only(tmp_path):
+    home = _home(tmp_path, agy=PROBE_AGY)
+    (home / "private.txt").write_text("private", encoding="utf-8")
+    (home / "repo").mkdir()
+    done = _launch(home, SECRET_ENV="secret")
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == {
+        "read_home": False, "write_home": False, "read_token": True, "write_token": False,
+        "mnt": False, "run": False, "env": False,
+    }
+    assert not (home / "repo" / "new.txt").exists()
