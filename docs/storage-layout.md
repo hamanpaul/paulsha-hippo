@@ -186,6 +186,41 @@ SH
 
 請先停在這裡另行規劃，確保舊存取路徑在遷移後仍能解析到同一批檔案，並先確認同步工具不會跟隨 vault 內的 symlink。可行方向例如：若是上層目錄經 symlink 進 vault，把該 symlink 改指到 vault 外；若 memory_root 直接設在 vault 內，需要一併處理歷史紀錄的路徑改寫。必要時開 issue 討論。
 
+## 跨電腦共用筆記
+
+多台電腦同步同一個 vault 時，可以讓每台都推薦到其他電腦蒸餾的筆記。在 vault 內建立一個專用資料夾，並在每台的 `~/.config/paulsha-hippo/config.yaml` 加上同一項設定：
+
+```yaml
+shared_knowledge: ~/vault/hippo-shared
+```
+
+之後每輪 dream 會：
+
+1. 把本機可推薦的筆記複製到 `<shared_knowledge>/<本機主機名>/`；不再可推薦的會移除。原本的筆記不動。
+2. 讀取其他子資料夾，另建 `runtime/indexes/shared.db`，供提問時的推薦、`hippo recall` 與 `hippo search --project` 使用。
+
+各台對同一個 repo 的命名可以不同，以名稱最後一段對應。結果記在 dream 紀錄 `moc` 階段的 `shared`：`exported` 是已複製出去的筆數，`notes` 是收到的筆數，`skipped` 是略過的檔案數。
+
+**使用前確認**
+
+- 各台主機名不可重複。
+- 資料夾要先建好，而且不能放在 `memory_root` 或 `knowledge` 裡面，也不能包住它們；否則不啟用，該輪 dream 會是 `partial` 並附上原因。
+- 已設定 decision model 時，別台的筆記也會送去重排。送出前以這一台的禁送字詞清單檢查，各台清單不會同步。
+- 同步這個 vault 的每台裝置都會收到副本。
+
+**停用、改主機名，或退回不支援共用的版本**
+
+1. 移除 `shared_knowledge` 設定；推薦與搜尋立即回到只用本機筆記。
+2. 等進行中的 dream 結束，刪除自己的 `<shared_knowledge>/<主機名>/`。
+3. 同步完成後，其他電腦就不再推薦這些筆記。
+
+**已知限制**
+
+- 別台的舊筆記是否過時，由原本那台決定；完成過時審查前，新舊做法可能同時被推薦。
+- 筆記到期淡出只看原本那台的使用紀錄。
+- `hippo show --agent` 讀共用筆記時，「相關筆記」只列得出本機也有的項目。
+- 不同擁有者的同名 repo 會視為同一專案。
+
 ## archive GC
 
 `archive/` 底下有三個子樹，會無界成長：

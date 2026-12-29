@@ -157,3 +157,31 @@ prompt-retrieval hook 在 `shortlist.collapse_same_topic`（預設 true）開啟
 #### Scenario: flag 關閉回到現行行為
 - **WHEN** `config.yaml` 設 `shortlist.collapse_same_topic: false`
 - **THEN** hook MUST NOT 折疊，offered 記錄 MUST NOT 含 `collapsed`
+
+### Requirement: 跨電腦共用筆記
+
+設定 `shared_knowledge` 後，dream SHALL 於本機索引建成功後，把可推薦的筆記單向複製到 `<shared_knowledge>/<本機主機名>/<slice_id>.md`，並另建只含有共用筆記之專案的混合索引；MUST NOT 改動其他子資料夾、本機索引或原本的筆記。只有短清單、`hippo recall` 與指定專案的 `hippo search` SHALL 使用混合索引。未設定時行為 SHALL 與沒有此功能相同。設定只對設定檔指定（或預設）的 `memory_root` 生效。
+
+#### Scenario: 別台的筆記可被推薦
+- **WHEN** 另一台電腦的子資料夾有同一個 repo 的筆記，即使兩台記錄的專案名稱不同（完整 remote 或簡稱）
+- **THEN** 短清單與 `hippo search --project` SHALL 能找到該筆記，`hippo show <slice_id>` SHALL 能讀取，讀取紀錄 SHALL 寫在本機
+
+#### Scenario: 停止推薦後撤下
+- **WHEN** 筆記在原本那台不再可推薦
+- **THEN** 下一輪 dream SHALL 從自己的子資料夾移除該檔；別台查詢時 SHALL 略過已不存在的檔案並補滿筆數
+
+#### Scenario: 本機索引失敗或資料夾不存在
+- **WHEN** 本機索引未建成功，或 `shared_knowledge` 指定的資料夾不存在
+- **THEN** 該輪 MUST NOT 增刪任何已複製的筆記
+
+#### Scenario: 混合索引不可用
+- **WHEN** 混合索引不存在、損壞、比本機索引舊、不含該專案，或設定已移除
+- **THEN** 推薦與搜尋 SHALL 改用本機索引，結果與未設定時相同
+
+#### Scenario: 不安全的資料夾
+- **WHEN** 共用資料夾或自己的子資料夾，解析 symlink 後與 `memory_root` 或 `knowledge` 互相包含
+- **THEN** 系統 MUST NOT 讀寫該資料夾，dream SHALL 記一則警告
+
+#### Scenario: 別台檔案有問題
+- **WHEN** 別台的檔案讀不到、格式不符、id 與檔名不同或重複
+- **THEN** 系統 SHALL 略過該檔並計數，MUST NOT 讓本機該輪 dream 降級；id 重複時本機優先
