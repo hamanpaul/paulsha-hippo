@@ -3,8 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .. import shared_knowledge
-from . import entity_hub, faceout, linker, moc_builder, naming, search
+from . import entity_hub, faceout, linker, moc_builder, naming, search, shared_index
 
 
 def run_moc(memory_root: Path, now: str) -> dict[str, Any]:
@@ -39,7 +38,7 @@ def run_moc(memory_root: Path, now: str) -> dict[str, Any]:
         warnings.append(f"search index skipped: {exc}")
         indexed = False
     # 只在本機索引建成功後同步；否則會依過期的索引增刪已複製出去的筆記。
-    shared, shared_warnings = shared_knowledge.sync(memory_root) if indexed else ({}, [])
+    shared, shared_warnings = shared_index.sync(memory_root) if indexed else ({}, [])
     warnings.extend(shared_warnings)
     return {"renamed": True, "linked": len(weights), "mocs": True,
             "entity_hubs": hub_summary,

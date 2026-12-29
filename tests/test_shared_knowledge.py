@@ -1,14 +1,18 @@
 """跨電腦共用筆記（議題 222）：單向複製、混合索引與各讀取端。"""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
 
-from paulsha_hippo import paths
+from paulsha_hippo import cli, decision_model, paths, task_memory_provider, usage_read
 from paulsha_hippo import shared_knowledge as SK
+from paulsha_hippo.hooks import _shortlist_common as SC
 from paulsha_hippo.moc import runner
 from paulsha_hippo.moc import search as S
+from paulsha_hippo.moc import shared_index as SI
+from paulsha_hippo.wakeup import builder
 
 NOW = "2026-06-03T00:00:00Z"
 
@@ -145,7 +149,7 @@ def test_export_copies_only_recommendable_notes(env):
     local_note(memory, "sl-00000000000000a2", title="已淡出")
     decay(memory, "sl-00000000000000a2")
     S.build_index(memory, link_weights={})
-    stats = SK.export_notes(memory, shared)
+    stats = SI.export_notes(memory, shared)
     assert stats == {"exported": 1, "written": 1, "removed": 0}
     assert [p.name for p in (shared / "host-a").iterdir()] == [f"{LOCAL}.md"]
     assert (shared / "host-a" / f"{LOCAL}.md").read_bytes() == kept.read_bytes()
@@ -155,9 +159,9 @@ def test_export_leaves_unchanged_files_alone(env):
     memory, shared = env
     local_note(memory)
     S.build_index(memory, link_weights={})
-    SK.export_notes(memory, shared)
+    SI.export_notes(memory, shared)
     before = snapshot(shared / "host-a")
-    assert SK.export_notes(memory, shared)["written"] == 0
+    assert SI.export_notes(memory, shared)["written"] == 0
     assert snapshot(shared / "host-a") == before
 
 
@@ -165,9 +169,9 @@ def test_export_updates_changed_note(env):
     memory, shared = env
     local_note(memory)
     S.build_index(memory, link_weights={})
-    SK.export_notes(memory, shared)
+    SI.export_notes(memory, shared)
     changed = local_note(memory, body="改寫後的內容")
-    assert SK.export_notes(memory, shared)["written"] == 1
+    assert SI.export_notes(memory, shared)["written"] == 1
     assert (shared / "host-a" / f"{LOCAL}.md").read_bytes() == changed.read_bytes()
 
 
@@ -178,7 +182,7 @@ def test_export_removes_withdrawn_notes_only(env):
     other_note(shared, "sl-00000000000000a9", host="host-a")
     (own / "README.md").write_text("使用者自己放的說明", encoding="utf-8")
     S.build_index(memory, link_weights={})
-    assert SK.export_notes(memory, shared)["removed"] == 1
+    assert SI.export_notes(memory, shared)["removed"] == 1
     assert sorted(p.name for p in own.iterdir()) == ["README.md", f"{LOCAL}.md"]
 
 
@@ -189,7 +193,7 @@ def test_export_never_touches_other_hosts(env):
     other_note(shared, LOCAL, body="別台的同 id 內容")
     before = snapshot(shared / "host-b")
     S.build_index(memory, link_weights={})
-    SK.export_notes(memory, shared)
+    SI.export_notes(memory, shared)
     assert snapshot(shared / "host-b") == before
 
 
@@ -203,7 +207,7 @@ def find(memory: Path, query="SerialWrap", project="proj", limit=10, shared=True
 def refresh(memory: Path, weights=None):
     """本機建索引後同步，等同 dream 的最後一步。"""
     S.build_index(memory, link_weights=weights or {})
-    return SK.sync(memory)
+    return SI.sync(memory)
 
 
 def test_shared_note_is_found_across_project_names(env):
@@ -312,7 +316,7 @@ def test_falls_back_to_local_index(env, case):
     other_note(shared)
     refresh(memory)
     assert OTHER in find(memory)
-    mixed = SK.index_path(memory)
+    mixed = SI.index_path(memory)
     if case == "corrupt":
         mixed.write_bytes(b"not a database" * 100)
     elif case == "older":
@@ -331,7 +335,7 @@ def test_truncated_index_falls_back_during_query(env):
     for i in range(200):
         other_note(shared, f"sl-{i:016x}", body="SerialWrap 執行 " * 40)
     refresh(memory)
-    mixed = SK.index_path(memory)
+    mixed = SI.index_path(memory)
     data = bytearray(mixed.read_bytes())
     data[8192:] = b"\x5a" * (len(data) - 8192)
     mixed.write_bytes(bytes(data))
@@ -344,7 +348,7 @@ def test_local_index_is_untouched(env):
     other_note(shared)
     S.build_index(memory, link_weights={})
     before = S.index_path(memory).read_bytes()
-    SK.sync(memory)
+    SI.sync(memory)
     assert S.index_path(memory).read_bytes() == before
 
 
@@ -352,8 +356,8 @@ def test_sync_reports_failure_as_warning(env, monkeypatch):
     memory, shared = env
     local_note(memory)
     S.build_index(memory, link_weights={})
-    monkeypatch.setattr(SK, "export_notes", lambda *a: (_ for _ in ()).throw(OSError("disk full")))
-    stats, warnings = SK.sync(memory)
+    monkeypatch.setattr(SI, "export_notes", lambda *a: (_ for _ in ()).throw(OSError("disk full")))
+    stats, warnings = SI.sync(memory)
     assert stats == {} and len(warnings) == 1 and "disk full" in warnings[0]
 
 
@@ -372,7 +376,7 @@ def test_run_moc_exports_and_reports(env):
 def test_run_moc_without_setting_is_unchanged(tmp_path):
     local_note(tmp_path)
     result = runner.run_moc(tmp_path, NOW)
-    assert "shared" not in result and not SK.index_path(tmp_path).exists()
+    assert "shared" not in result and not SI.index_path(tmp_path).exists()
 
 
 def test_failed_local_index_keeps_exported_copies(env, monkeypatch):
@@ -399,3 +403,164 @@ def test_missing_folder_is_reported_by_dream(env):
     shared.rmdir()
     result = runner.run_moc(memory, NOW)
     assert any("shared_knowledge" in w for w in result["warnings"]) and "shared" not in result
+
+
+# --- 讀取端 ---
+
+PROMPT = "SerialWrap 執行 注意事項"
+
+
+@pytest.fixture
+def project(monkeypatch):
+    monkeypatch.setattr(SC, "resolve_project", lambda cwd, memory_root: "proj")
+
+
+def shortlist(memory: Path, session="s1", **kwargs) -> str:
+    return SC.build_shortlist_and_record(memory, "claude-code", session, cwd="/x", prompt=PROMPT, **kwargs)
+
+
+def reads(memory: Path) -> list[dict]:
+    ledger = memory / "runtime" / "ledger" / "memory_usage.jsonl"
+    return [json.loads(line) for line in ledger.read_text(encoding="utf-8").splitlines()] if ledger.exists() else []
+
+
+def test_shortlist_offers_shared_note(env, project):
+    memory, shared = env
+    path = other_note(shared, body="先釋放序列埠再燒錄。")
+    refresh(memory)
+    out = shortlist(memory)
+    assert OTHER in out and str(path) in out and "先釋放序列埠再燒錄" in out
+
+
+def test_bounded_delivery_stays_local(env, project, monkeypatch):
+    memory, shared = env
+    monkeypatch.setenv("HIPPO_BOUNDED_DELIVERY_TIMEOUT_SECONDS", "5")
+    local_note(memory)
+    other_note(shared, related=9)
+    refresh(memory)
+    delivery = {"encode": SC.encode_claude_envelope, "wire_limit": 4096}
+    shortlist(memory, _delivery=delivery)
+    assert delivery["state"]["candidate_ids"] == [LOCAL]
+
+
+def test_search_command_uses_shared_only_with_project(env, capsys):
+    memory, shared = env
+    local_note(memory)
+    other_note(shared)
+    refresh(memory)
+
+    def ids(*extra):
+        assert cli.main(["search", "SerialWrap", "--memory-root", str(memory), *extra]) == 0
+        return sorted(hit["slice_id"] for hit in json.loads(capsys.readouterr().out)["results"])
+
+    assert ids("--project", "proj") == [LOCAL, OTHER]
+    assert ids() == [LOCAL]
+
+
+def show(memory: Path, ref: str, *extra) -> int:
+    return cli.main(["show", "--memory-root", str(memory), "--agent", *extra, ref])
+
+
+def test_show_reads_shared_note_and_records_read(env, project, capsys):
+    memory, shared = env
+    path = other_note(shared, body="先釋放序列埠再燒錄。")
+    refresh(memory)
+    shortlist(memory)
+    assert show(memory, OTHER, "--tool", "claude-code", "--session-id", "s1") == 0
+    assert "先釋放序列埠再燒錄" in capsys.readouterr().out
+    event, = reads(memory)
+    assert (event["sl_id"], event["path"], event["offered"]) == (OTHER, str(path), True)
+
+
+def test_show_accepts_shared_path_but_not_other_files(env, tmp_path, capsys):
+    memory, shared = env
+    path = other_note(shared, body="可以讀")
+    outside = note(tmp_path / "outside", OTHER, name=f"{OTHER}.md", body="不可以讀")
+    link = shared / "host-b" / "sl-00000000000000b2.md"
+    link.symlink_to(outside)
+    assert show(memory, str(path)) == 0 and "可以讀" in capsys.readouterr().out
+    path.unlink()
+    for ref in (str(outside), str(link), "sl-00000000000000b2", "../host-b/x", OTHER):
+        assert show(memory, ref) == 1
+        assert "不可以讀" not in capsys.readouterr().out
+
+
+def test_show_prefers_local_note(env, capsys):
+    memory, shared = env
+    local_note(memory, body="本機內容")
+    other_note(shared, LOCAL, body="別台內容")
+    refresh(memory)
+    assert show(memory, LOCAL) == 0
+    out = capsys.readouterr().out
+    assert "本機內容" in out and "別台內容" not in out
+
+
+def test_show_without_setting_does_not_look_elsewhere(env):
+    memory, shared = env
+    other_note(shared)
+    configure(shared_knowledge='""')
+    assert show(memory, OTHER) == 1
+
+
+def test_post_tool_read_of_shared_file_is_recorded(env, tmp_path):
+    memory, shared = env
+    path = other_note(shared)
+    usage_read.record_file_read(memory, "claude-code", "s1", str(path))
+    usage_read.record_file_read(memory, "claude-code", "s1", str(note(tmp_path / "outside", OTHER, name=f"{OTHER}.md")))
+    (shared / "host-b" / "README.md").write_text("說明", encoding="utf-8")
+    usage_read.record_file_read(memory, "claude-code", "s1", str(shared / "host-b" / "README.md"))
+    assert [(event["sl_id"], event["path"]) for event in reads(memory)] == [(OTHER, str(path))]
+
+
+def test_rerank_request_contains_shared_notes_except_denied(env, project, monkeypatch):
+    memory, shared = env
+    for i in range(5):
+        other_note(shared, f"sl-{i:016x}", title=f"SerialWrap 筆記 {i}", body=PROMPT + " 補充" * i
+                   + (" 禁送詞甲" if i == 4 else ""))
+    refresh(memory)
+    deny = paths.hippo_config_root() / "deny.txt"
+    deny.write_text("禁送詞甲\n", encoding="utf-8")
+    settings = paths.hippo_config_root() / "decision-model.env"
+    settings.write_text("HIPPO_DECISION_MODEL_URL=https://decision.example.test/v1\nHIPPO_DECISION_MODEL=model-x\n"
+                        "HIPPO_DECISION_MODEL_TOKEN=" + "synthetic" + "-value\nHIPPO_DECISION_MODEL_PROJECTS=*\n"
+                        f"HIPPO_DECISION_MODEL_DENY_TERMS={deny}\n", encoding="utf-8")
+    settings.chmod(0o600)
+    sent = []
+
+    def transport(url, headers, payload, timeout=None):
+        sent.append(payload["state"]["candidate_passage"]["title"])
+        return 200, {"answers": {"relevant": {"noul": 0.9 if sent[-1].endswith("3") else 0.1}},
+                     "usage": {"input_tokens": 1}}, {}
+
+    monkeypatch.setattr(decision_model, "_transport", transport)
+    out = shortlist(memory)
+    assert sorted(sent) == [f"SerialWrap 筆記 {i}" for i in range(4)]
+    assert out.index("sl-0000000000000003") == min(out.index(f"sl-{i:016x}") for i in range(5) if f"sl-{i:016x}" in out)
+
+
+def test_task_memory_refuses_shared_path(env):
+    memory, shared = env
+    hit = {"path": str(other_note(shared)), "slice_id": OTHER}
+    with pytest.raises(task_memory_provider.TaskMemoryProviderError) as error:
+        task_memory_provider._read_note(memory, hit)
+    assert error.value.code == "scope-mismatch"
+    assert task_memory_provider._read_note(memory, hit, shared_root=shared)["summary"] == "SerialWrap 用法"
+
+
+def test_orientation_appears_for_shared_only_project(env):
+    memory, shared = env
+    other_note(shared)
+    other_note(shared, "sl-00000000000000b2")
+    refresh(memory)
+    text = builder.build_orientation(memory, "proj")
+    assert "約 2 筆 knowledge" in text and "show" in text
+    assert builder.build_orientation(memory, "unrelated") == ""
+
+
+def test_orientation_is_unchanged_when_local_notes_exist(env):
+    memory, shared = env
+    local_note(memory)
+    before = builder.build_orientation(memory, "proj")
+    other_note(shared)
+    refresh(memory)
+    assert "約 1 筆 knowledge" in before and builder.build_orientation(memory, "proj") == before

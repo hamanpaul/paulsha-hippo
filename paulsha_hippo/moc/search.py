@@ -432,7 +432,7 @@ def build_index(
 
 
 def create_slice_tables(conn: sqlite3.Connection) -> None:
-    """本機索引與共用筆記的混合索引（``shared_knowledge``）共用同一份 schema。"""
+    """本機索引與共用筆記的混合索引（``shared_index``）共用同一份 schema。"""
     conn.execute("CREATE VIRTUAL TABLE slices_fts USING fts5("
                  "slice_id UNINDEXED, project, title, tags, body, tokenize='unicode61')")
     # read_count/last_read_at (v5): usage-boost aggregation for search()
@@ -712,9 +712,9 @@ def search(memory_root: Path, query: str, *, project: str | None, limit: int,
            include_decayed: bool, shared: bool = False) -> list[dict]:
     """``shared=True`` 且有指定專案時改查混合索引（議題 222）；它不可用時照舊查本機索引。"""
     if shared and project:
-        from .. import shared_knowledge
+        from . import shared_index
 
-        target = shared_knowledge.query_target(memory_root, project)
+        target = shared_index.query_target(memory_root, project)
         if target is not None:
             path, key, shared_root = target
             try:

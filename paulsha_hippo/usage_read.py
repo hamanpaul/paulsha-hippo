@@ -57,13 +57,15 @@ def _field(text: str, name: str) -> str:
 
 
 def record_file_read(root: Path, tool: str, session_id: str, file_path: object) -> None:
-    """PostToolUse：讀的是 knowledge 底下的筆記檔才記；目錄與其他路徑略過。"""
-    from paulsha_hippo import policy  # memory-consumer: boundary-aware
+    """PostToolUse：讀的是 knowledge 底下或別台共用的筆記檔才記；目錄與其他路徑略過。"""
+    from paulsha_hippo import policy, shared_knowledge  # memory-consumer: boundary-aware
 
     if not file_path:
         return
     path = Path(str(file_path)).resolve()
-    if (root / "knowledge").resolve() not in path.parents or not path.is_file():
+    if not path.is_file():
+        return
+    if (root / "knowledge").resolve() not in path.parents and not shared_knowledge.root_of(root, path):
         return
     # offered map 的鍵是 shortlist 當時給出的字面路徑；memory root 若是 symlink，
     # resolve 後會不同，故三種寫法都比對，避免把真正 offer 過的讀取記成 offered=False。

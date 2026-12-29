@@ -665,7 +665,8 @@ def build_shortlist_and_record(root: Path, tool: str, session_id: str,
             return ""
         try:
             hits = search_mod.search(root, query, project=project,
-                                     limit=SHORTLIST_FETCH_K, include_decayed=False)
+                                     limit=SHORTLIST_FETCH_K, include_decayed=False,
+                                     shared=_delivery is None)
         except search_mod.SearchIndexError:
             return ""
         if not hits:

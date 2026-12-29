@@ -11,7 +11,7 @@ def run(args: argparse.Namespace) -> int:
     tags = None  # facet tags handled by selector elsewhere; search is lexical
     try:
         hits = search.search(Path(args.memory_root), args.query, project=args.project,
-                             limit=args.limit, include_decayed=args.include_decayed)
+                             limit=args.limit, include_decayed=args.include_decayed, shared=True)
     except search.SearchIndexError as exc:
         print(json.dumps({"error": str(exc)}))
         return 1
