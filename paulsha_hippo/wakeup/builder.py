@@ -90,8 +90,8 @@ def build_brief(memory_root: Path, project: str, *, now: str, k: int = 8, char_b
     # the right MOC but mismatch every slice's frontmatter and exclude them all.
     project = (project or "").strip()
 
-    # issue #136 fix 5：Follow-ups 一行永遠附在整段結果末尾——先算出這行文字，最後
-    # 每個 return 點統一用 _finish() 補上。任何例外（flag 讀取失敗、open_count
+    # issue #136 fix 5：Follow-ups 一行附在 brief 末尾——先算出這行文字，最後由有內容的
+    # return 點用 _finish() 補上；專案沒有記憶時 brief 必須是空字串，不附。任何例外（flag 讀取失敗、open_count
     # 失敗…）一律不附行——fail-open，brief 本身的既有內容不受影響。
     followups_block = ""
     try:
@@ -131,7 +131,7 @@ def build_brief(memory_root: Path, project: str, *, now: str, k: int = 8, char_b
 
     # guard empty or unknown project
     if project in ("_unknown", ""):
-        return _finish("")
+        return ""
 
     # project is rich metadata (may contain '/'); sanitize for the on-disk paths,
     # matching where moc_builder/atomizer actually write per-project MOC and slices.
@@ -193,7 +193,7 @@ def build_brief(memory_root: Path, project: str, *, now: str, k: int = 8, char_b
 
     # Per spec: empty only when both MOC and active slices are absent
     if moc_body is None and not slices:
-        return _finish("")
+        return ""
 
     # Compute active slices and lifecycle state
     events = lifecycle.read_events(memory_root)
@@ -208,7 +208,7 @@ def build_brief(memory_root: Path, project: str, *, now: str, k: int = 8, char_b
     
     # Per spec: empty only when both MOC and active slices are absent
     if moc_body is None and not active_slices:
-        return _finish("")
+        return ""
 
     # Attach last_event_ts for sorting
     for s in active_slices:

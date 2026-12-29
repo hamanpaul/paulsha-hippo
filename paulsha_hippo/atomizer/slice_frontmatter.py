@@ -29,7 +29,7 @@ _SCALAR_ORDER = (
 # path:line 引用（issue #136 fix 1c）：negative lookbehind 避免咬到 URL host:port
 # （`http://x:80`）或更長路徑片段中間的 `:`；副檔名白名單排除時間戳
 # （`12:30`）之類假陽性。
-CITE_RE = re.compile(r"(?<![\w/.-])([\w./-]+\.(?:md|py|c|h|cpp|hpp|lds|syscfg|yml|yaml|sh|json|toml|cmake|txt)):(\d{1,6})\b")
+CITE_RE = re.compile(r"(?<![\w/.-])([\w./-]+\.(?:md|py|c|h|cpp|hpp|lds|syscfg|yml|yaml|sh|json|toml|cmake|txt|ts|js|go|rs|java|kt)):(\d{1,6})\b")
 
 
 def extract_cites(body: str, *, limit: int = 32) -> list[dict]:

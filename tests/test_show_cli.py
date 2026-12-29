@@ -1,6 +1,9 @@
 import io, json
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+
+import pytest
+
 from paulsha_hippo import cli
 
 _NOTE = (
@@ -294,3 +297,128 @@ def test_related_note_ignores_a_same_named_file_in_cwd(tmp_path, monkeypatch):
     Path("sl-bbbbbbbbbbbbbbbb").write_text("外部檔案的內容。", encoding="utf-8")
     out = _run(["show", "sl-aaaaaaaaaaaaaaaa", "--memory-root", str(tmp_path / "root"), "--agent"])[1]
     assert "持有 UART 時不可再開 tty。" in out and "外部檔案的內容" not in out
+
+
+_SID = "sl-aaaaaaaaaaaaaaaa"
+
+
+def _show(root, ref):
+    return _run_full(["show", str(ref), "--memory-root", str(root), "--agent",
+                      "--tool", "claude-code", "--session-id", "s1"])
+
+
+def _assert_refused(root, ref):
+    rc, out, err = _show(root, ref)
+    assert rc == 1 and out == "" and "not found" in err
+    assert not (root / "runtime" / "ledger" / "memory_usage.jsonl").exists()
+
+
+def test_path_ref_outside_knowledge_is_refused(tmp_path):
+    root = tmp_path / "memory"
+    _seed(root)
+    outside = tmp_path / "outside.md"
+    outside.write_text(_NOTE, encoding="utf-8")
+    raw = root / "inbox" / "raw.md"
+    raw.parent.mkdir()
+    raw.write_text(_NOTE, encoding="utf-8")
+    for ref in (outside, raw, root / "knowledge" / ".." / "inbox" / "raw.md"):
+        _assert_refused(root, ref)
+
+
+def test_note_symlinked_out_of_knowledge_is_refused(tmp_path):
+    root = tmp_path / "memory"
+    note = _seed(root)
+    outside = tmp_path / "outside.md"
+    note.rename(outside)
+    note.symlink_to(outside)
+    for ref in (_SID, note):
+        _assert_refused(root, ref)
+    note.unlink()
+    note.symlink_to(note)  # 自我循環的連結
+    _assert_refused(root, _SID)
+
+
+@pytest.mark.parametrize("indexed", [False, True])
+@pytest.mark.parametrize("layout", ["root-symlink", "knowledge-symlink"])
+def test_symlinked_layouts_stay_readable(tmp_path, layout, indexed):
+    """memory root 或 knowledge 本身是 symlink 都是支援的佈局（docs/storage-layout.md）。"""
+    from paulsha_hippo.moc import search
+
+    store, root = tmp_path / "store", tmp_path / "memory"
+    real = _seed(store)
+    if layout == "root-symlink":
+        root.symlink_to(store, target_is_directory=True)
+    else:
+        root.mkdir()
+        (root / "knowledge").symlink_to(store / "knowledge", target_is_directory=True)
+    if indexed:
+        search.build_index(root, {})
+    for ref in (_SID, root / "knowledge" / "proj" / real.name, real):
+        rc, out, _err = _show(root, ref)
+        assert rc == 0 and out.startswith("# Flash Layout\n"), ref
+
+
+def test_id_ref_ignores_a_same_named_file_in_cwd(tmp_path, monkeypatch):
+    _seed(tmp_path / "root")
+    monkeypatch.chdir(tmp_path)
+    Path(_SID).write_text("外部檔案的內容。", encoding="utf-8")
+    rc, out, _err = _show(tmp_path / "root", _SID)
+    assert rc == 0 and out.startswith("# Flash Layout\n")
+
+
+def test_note_swapped_for_a_symlink_after_resolve_is_not_read(tmp_path, monkeypatch):
+    """ref 解析通過後、讀檔前，筆記或其上層目錄被換成連到庫外的 symlink，也不得輸出外部內容。"""
+    from paulsha_hippo import show as show_mod
+
+    real_resolve = show_mod.resolve_ref
+    for swap_parent in (False, True):
+        root = tmp_path / f"memory-{swap_parent}"
+        note = _seed(root)
+        outside = tmp_path / f"outside-{swap_parent}"
+        outside.mkdir()
+        (outside / note.name).write_text(_NOTE.replace("第二段。", "庫外內容"), encoding="utf-8")
+
+        def _swap(memory_root, ref):
+            path = real_resolve(memory_root, ref)
+            note.unlink()
+            if swap_parent:
+                note.parent.rmdir()
+                note.parent.symlink_to(outside, target_is_directory=True)
+            else:
+                note.symlink_to(outside / note.name)
+            return path
+
+        monkeypatch.setattr(show_mod, "resolve_ref", _swap)
+        rc, out, err = _show(root, _SID)
+        assert rc == 1 and out == "" and "庫外內容" not in err
+
+
+def test_note_symlinked_within_knowledge_stays_readable(tmp_path):
+    root = tmp_path / "memory"
+    note = _seed(root)
+    target = root / "knowledge" / "other" / "moved.md"
+    target.parent.mkdir()
+    note.rename(target)
+    note.symlink_to(target)
+    rc, out, _err = _show(root, _SID)
+    assert rc == 0 and out.startswith("# Flash Layout\n")
+
+
+def test_related_note_swapped_for_a_symlink_is_not_summarised(tmp_path, monkeypatch):
+    from paulsha_hippo import show as show_mod
+
+    _related_store(tmp_path)
+    real_resolve = show_mod._resolve_id
+    outside = tmp_path / "outside.md"
+    outside.write_text("庫外內容。\n", encoding="utf-8")
+
+    def _swap(memory_root, sid):
+        path = real_resolve(memory_root, sid)
+        if sid != _SID:
+            path.unlink()
+            path.symlink_to(outside)
+        return path
+
+    monkeypatch.setattr(show_mod, "_resolve_id", _swap)
+    rc, out, _err = _show(tmp_path, _SID)
+    assert rc == 0 and "庫外內容" not in out

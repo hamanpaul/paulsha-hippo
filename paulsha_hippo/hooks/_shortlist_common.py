@@ -179,14 +179,18 @@ def _clip(text: str) -> str:
 
 
 def _summary(path: str, title: str = "") -> str:
-    """推薦列的一句話說明：第一句有內容的內文；整則只有標題時才退回第一個標題。
-
-    「## 適用範圍」「## 事實」這類小標題說不出筆記在講什麼，agent 無從判斷要不要讀。
-    """
     try:
         text = Path(path).read_text(encoding="utf-8", errors="ignore")
     except Exception:
         return ""
+    return _summary_of(text, title)
+
+
+def _summary_of(text: str, title: str = "") -> str:
+    """推薦列的一句話說明：第一句有內容的內文；整則只有標題時才退回第一個標題。
+
+    「## 適用範圍」「## 事實」這類小標題說不出筆記在講什麼，agent 無從判斷要不要讀。
+    """
     lines = text.splitlines()
     # skip YAML frontmatter if present
     if lines and lines[0].strip() == "---":

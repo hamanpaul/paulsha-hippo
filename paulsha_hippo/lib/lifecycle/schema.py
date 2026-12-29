@@ -167,6 +167,8 @@ def _parse_frontmatter_value(key: str, value: str) -> object:
             else:
                 return numbers
     if key == "cites":
+        # 與 source_fragments 不同，這裡不把數字字串轉成 int：source_fragments 要相容舊的
+        # 非 JSON 清單寫法，cites 一律由 json.dumps 寫出，line 不是 int 就不是產生器的輸出。
         parsed = _parse_bracket_list(value)
         if parsed is not None:
             cites: list[dict] = []

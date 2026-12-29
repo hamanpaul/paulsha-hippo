@@ -263,9 +263,11 @@ _STRONG_STATE_RE = re.compile(
 # round 2b：移除裸字 `status`——英文硬體／韌體敘述常見「status register」「status
 # field」，過於通用，診斷語料的真正正例沒有一個是靠裸字 status 撐起來的（見
 # task-13-report.md round 2b fix report）。`handoff` 維持 weak。
+# 「目前」「下一步」合成一個 pattern（議題 138）：兩者並列是路線圖常見寫法，「目前狀態」
+# 又會同時命中「目前」，都不足以互相佐證；需另有 尚未／待辦／handoff。
 _WEAK_STATE_PATTERNS = tuple(
     re.compile(p, re.IGNORECASE)
-    for p in (r"目前狀態", r"下一步", r"\bhandoff\b", r"目前", r"尚未", r"待辦")
+    for p in (r"目前|下一步", r"\bhandoff\b", r"尚未", r"待辦")
 )
 # Title 規則同樣拆成 strong／weak（全支線 review I2）。舊規則
 # `\bhandoff\b|狀態$` 是「一擊即中、body 完全不看」，但這兩個形狀在耐久技術筆記的

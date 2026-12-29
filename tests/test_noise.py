@@ -344,6 +344,17 @@ class EpisodicReasonTests(unittest.TestCase):
         body = "此驅動目前運作正常，目前未發現異常。\ncmake 版本鎖定 3.31.6。\n"
         self.assertIsNone(episodic_reason("驅動筆記", body))
 
+    def test_current_state_words_do_not_corroborate_each_other(self):
+        # 議題 138：「目前狀態」曾同時命中 `目前狀態` 與 `目前`，一個詞就湊滿兩個訊號；
+        # 「目前…下一步…」則是路線圖常見寫法。兩者都要另有 尚未／待辦／handoff 才算。
+        for line in ("查詢失敗時直接回報錯誤，不得沿用快取當成目前狀態。",
+                     "目前支援單一 profile，下一步會加入多 profile。"):
+            with self.subTest(line=line):
+                self.assertIsNone(episodic_reason("筆記", line + "\ncmake 版本鎖定 3.31.6。\n"))
+        self.assertEqual(
+            episodic_reason("筆記", "目前還在 review，合併尚未完成。\ncmake 版本鎖定 3.31.6。\n"),
+            "body:session-state:1/2")
+
     def test_repeated_status_word_is_not_episodic(self):
         # round 2b：`status` 已整個從 weak pattern 移除（過於通用，見常數旁註解），
         # 這行現在沒有任何 weak 命中（0，並非「重複同一 pattern 只算 1」），仍應維持

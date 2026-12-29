@@ -7,6 +7,7 @@ lifecycle events.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable
 
@@ -241,6 +242,8 @@ def run_scan(
         # checker at all (short-circuited), so a flag-off scan performs no
         # projects.yaml read.
         _roots_cache: dict[str, tuple[str, ...]] | None = None
+        # 同一 session 切出的筆記共用 commit；同一輪內同一 (root, sha) 只問一次 git。
+        commit_exists = lru_cache(maxsize=None)(_git.git_commit_exists)
 
         def source_commit_exists(record: record_source.KnowledgeRecord) -> bool | None:
             nonlocal _roots_cache
@@ -257,7 +260,7 @@ def run_scan(
                 return None
             if _roots_cache is None:
                 _roots_cache = _roots_by_project(memory_root)  # load_projects_config 失敗 → {}
-            results = [_git.git_commit_exists(root, sha) for root in _roots_cache.get(record.project, ())]
+            results = [commit_exists(root, sha) for root in _roots_cache.get(record.project, ())]
             if any(result is True for result in results):
                 return True
             if results and all(result is False for result in results):

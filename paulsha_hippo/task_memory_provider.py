@@ -553,33 +553,23 @@ def _read_note(memory_root: Path, hit: Mapping[str, Any]) -> dict[str, str]:
 
 
 def _read_beneath_knowledge(memory_root: Path, raw_path: str) -> tuple[bytes, os.stat_result]:
-    root = memory_root.resolve() / "knowledge"
+    # knowledge 這一層由使用者的佈局決定，可以是 symlink（docs/storage-layout.md），先解析再開；
+    # 它底下的每一層仍以 O_NOFOLLOW 逐層開啟。
+    root = (memory_root / "knowledge").resolve()
     candidate = Path(raw_path)
     if not candidate.is_absolute() or ".." in candidate.parts:
         raise TaskMemoryProviderError("scope-mismatch")
     # The index may retain the configured memory-root alias. Never resolve a
     # hit's own components, which must still pass the no-follow walk below.
-    configured = memory_root.absolute() / "knowledge"
-    if candidate.is_relative_to(configured):
-        relative = candidate.relative_to(configured)
-    elif candidate.is_relative_to(root):
-        relative = candidate.relative_to(root)
-    else:
+    prefixes = (memory_root.absolute() / "knowledge", memory_root.resolve() / "knowledge", root)
+    prefix = next((p for p in prefixes if candidate.is_relative_to(p)), None)
+    if prefix is None:
         raise TaskMemoryProviderError("scope-mismatch")
+    relative = candidate.relative_to(prefix)
     if not relative.parts or candidate.suffix.lower() != ".md":
         raise TaskMemoryProviderError("scope-mismatch")
 
-    directory_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
-    file_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-    dir_fd = os.open(root, directory_flags)
-    try:
-        for component in relative.parts[:-1]:
-            next_fd = os.open(component, directory_flags, dir_fd=dir_fd)
-            os.close(dir_fd)
-            dir_fd = next_fd
-        note_fd = os.open(relative.parts[-1], file_flags, dir_fd=dir_fd)
-    finally:
-        os.close(dir_fd)
+    note_fd = paths.open_beneath(root, relative)
     try:
         info = os.fstat(note_fd)
         if not stat.S_ISREG(info.st_mode):

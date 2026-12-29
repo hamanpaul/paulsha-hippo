@@ -386,6 +386,24 @@ class WakeupBuilderTests(unittest.TestCase):
             self.assertIn(f"--project p", out1)
             self.assertLessEqual(len(build_brief(root, "p", now="2026-08-25T00:00:00Z", char_budget=300)), 300)
 
+    def test_brief_without_memory_stays_empty_despite_open_followups(self):
+        """規格「Unknown or empty project injects nothing」：沒有 MOC 也沒有 active 筆記時必須是空字串。"""
+        from paulsha_hippo import followups as fu
+        now = "2026-08-25T00:00:00Z"
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _slice(root, "sl-old", "retired", "alpha")
+            lifecycle.append_event(path=root / "runtime" / "ledger" / "lifecycle.jsonl",
+                                   record_id="sl-old", event_type="decayed", source="janitor",
+                                   reason="ttl_expired", actor="test", ts=now)
+            for project in ("_unknown", "p", "retired"):
+                fu.append_event(root, {"id": f"fu-{project}", "event": "opened", "slice_id": "sl-old",
+                                       "project": project, "target": None, "expected_stale": None,
+                                       "claim": "c", "source": "regex"}, now=now)
+            for project in ("_unknown", "p", "retired"):
+                with self.subTest(project=project):
+                    self.assertEqual(build_brief(root, project, now=now), "")
+
     def test_followups_line_respects_char_budget(self):
         """Review round 1 finding 1: the "## Follow-ups" line must never itself push
         the returned text past the caller's original char_budget. When the line alone
