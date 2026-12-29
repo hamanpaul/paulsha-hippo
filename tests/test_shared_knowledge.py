@@ -7,6 +7,7 @@ import pytest
 
 from paulsha_hippo import paths
 from paulsha_hippo import shared_knowledge as SK
+from paulsha_hippo.moc import runner
 from paulsha_hippo.moc import search as S
 
 NOW = "2026-06-03T00:00:00Z"
@@ -354,3 +355,47 @@ def test_sync_reports_failure_as_warning(env, monkeypatch):
     monkeypatch.setattr(SK, "export_notes", lambda *a: (_ for _ in ()).throw(OSError("disk full")))
     stats, warnings = SK.sync(memory)
     assert stats == {} and len(warnings) == 1 and "disk full" in warnings[0]
+
+
+# --- 接到 dream ---
+
+def test_run_moc_exports_and_reports(env):
+    memory, shared = env
+    local_note(memory)
+    other_note(shared)
+    result = runner.run_moc(memory, NOW)
+    assert result["warnings"] == []
+    assert result["shared"] == {"exported": 1, "written": 1, "removed": 0, "notes": 1, "skipped": 0, "projects": 1}
+    assert sorted(find(memory)) == [LOCAL, OTHER]
+
+
+def test_run_moc_without_setting_is_unchanged(tmp_path):
+    local_note(tmp_path)
+    result = runner.run_moc(tmp_path, NOW)
+    assert "shared" not in result and not SK.index_path(tmp_path).exists()
+
+
+def test_failed_local_index_keeps_exported_copies(env, monkeypatch):
+    memory, shared = env
+    local_note(memory)
+    runner.run_moc(memory, NOW)
+    before = snapshot(shared / "host-a")
+    monkeypatch.setattr(S, "build_index", lambda *a, **k: (_ for _ in ()).throw(S.SearchIndexError("broken")))
+    assert "shared" not in runner.run_moc(memory, NOW)
+    assert len(before) == 1 and snapshot(shared / "host-a") == before
+
+
+def test_other_hosts_bad_files_do_not_warn(env):
+    memory, shared = env
+    local_note(memory)
+    note(shared / "host-b", "sl-00000000000000c1", name="sl-00000000000000c2.md")
+    result = runner.run_moc(memory, NOW)
+    assert result["warnings"] == [] and result["shared"]["skipped"] == 1
+
+
+def test_missing_folder_is_reported_by_dream(env):
+    memory, shared = env
+    local_note(memory)
+    shared.rmdir()
+    result = runner.run_moc(memory, NOW)
+    assert any("shared_knowledge" in w for w in result["warnings"]) and "shared" not in result
