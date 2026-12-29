@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import io
 import json
+import re
+import shlex
 import sys
 import unittest
 from pathlib import Path
@@ -23,30 +25,48 @@ if str(_HOOKS_DIR) not in sys.path:
 def _seed_knowledge(root: Path):
     k = root / "knowledge" / "proj"
     k.mkdir(parents=True)
-    (k / "a.md").write_text(
+    (k / "t--sl-aaaaaaaaaaaaaaaa.md").write_text(
         "---\nmemory_layer: knowledge\nslice_id: sl-aaaaaaaaaaaaaaaa\nproject: proj\n"
         "title: T\ncaptured_at: '2026-07-10T00:00:00Z'\n---\nbody\n", encoding="utf-8")
 
 
 class RecallGuidanceTests(unittest.TestCase):
     def _ctx(self, module_name: str) -> str:
+        with TemporaryDirectory() as tmp:
+            _seed_knowledge(Path(tmp))
+            return self._start(module_name, Path(tmp))
+
+    def _start(self, module_name: str, root: Path) -> str:
         import importlib
         mod = importlib.import_module(module_name)
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            _seed_knowledge(root)
-            payload = {"session_id": "sidG", "cwd": "/x"}
-            out = io.StringIO()
-            with mock.patch.dict("os.environ", {"PSC_MEMORY_ROOT": str(root)}), \
-                 mock.patch("sys.stdin", io.StringIO(json.dumps(payload))), \
-                 mock.patch("paulsha_hippo.importer.project_resolver.resolve_project",
-                            return_value="proj"), \
-                 mock.patch("sys.stdout", out):
-                mod.main()
-            data = json.loads(out.getvalue())
-            if "hookSpecificOutput" in data:
-                return data["hookSpecificOutput"]["additionalContext"]
-            return data["additionalContext"]
+        payload = {"session_id": "sidG", "cwd": "/x"}
+        out = io.StringIO()
+        with mock.patch.dict("os.environ", {"PSC_MEMORY_ROOT": str(root)}), \
+             mock.patch("sys.stdin", io.StringIO(json.dumps(payload))), \
+             mock.patch("paulsha_hippo.importer.project_resolver.resolve_project",
+                        return_value="proj"), \
+             mock.patch("sys.stdout", out):
+            mod.main()
+        data = json.loads(out.getvalue())
+        return data.get("hookSpecificOutput", data)["additionalContext"]
+
+    def test_show_command_from_orientation_records_the_read(self):
+        """照開場提示的指令讀筆記，要留下這個 session 的 read 事件（#225）。"""
+        from paulsha_hippo import cli
+
+        for hook, tool in (("claude", "claude-code"), ("copilot", "copilot-cli")):
+            with self.subTest(hook), TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                _seed_knowledge(root)
+                ctx = self._start(f"paulsha_hippo.hooks.{hook}_session_start", root)
+                argv = shlex.split(re.search(r"`([^`]*) <slice_id>`", ctx)[1])
+                with mock.patch("sys.stdout", io.StringIO()):
+                    self.assertEqual(cli.main(argv[argv.index("show"):] + ["sl-aaaaaaaaaaaaaaaa"]), 0)
+                ledger = root / "runtime" / "ledger" / "memory_usage.jsonl"
+                self.assertTrue(ledger.is_file(), "沒有留下 read 事件")
+                event = json.loads(ledger.read_text(encoding="utf-8"))
+                self.assertEqual((event["tool"], event["session_id"], event["sl_id"], event["source"]),
+                                 (tool, "sidG", "sl-aaaaaaaaaaaaaaaa", "read"))
 
     def test_codex_session_start_injects_recall_guidance(self):
         ctx = self._ctx("paulsha_hippo.hooks.codex_session_start")
@@ -60,7 +80,7 @@ class RecallGuidanceTests(unittest.TestCase):
         # = supported，自動 shortlist 已接線 → 不注入顯式 recall 指引（同 claude）。
         ctx = self._ctx("paulsha_hippo.hooks.copilot_session_start")
         self.assertIn("每次 prompt 後以短清單浮現", ctx)
-        self.assertNotIn("--tool copilot-cli", ctx)
+        self.assertNotIn(" recall ", ctx)
 
     def test_claude_session_start_keeps_auto_shortlist_hint(self):
         ctx = self._ctx("paulsha_hippo.hooks.claude_session_start")

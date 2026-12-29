@@ -401,7 +401,8 @@ _ORIENTATION_RETRIEVAL_HINT_SHOW_TMPL = (
 )
 
 
-def build_orientation(memory_root, project: str, *, retrieval_hint: str | None = None) -> str:
+def build_orientation(memory_root, project: str, *, retrieval_hint: str | None = None,
+                      tool: str | None = None, session_id: str | None = None) -> str:
     """Concise SessionStart orientation (no MOC dump). '' when project has no notes.
 
     retrieval_hint：檢索方式說明句。None → 依 `runtime_flags.load_flags().read_hint`
@@ -409,6 +410,8 @@ def build_orientation(memory_root, project: str, *, retrieval_hint: str | None =
     「用 Read 開啟」，byte-identical）；無 prompt-time hook 的平台傳入顯式 recall
     指引時（本參數非 None），該顯式值一律優先，不假裝 orientation 等同 task
     retrieval。
+
+    tool／session_id：附在預設的 show 指令上，agent 照著讀筆記才會留下 read 事件。
     """
     from pathlib import Path as _Path
     from ..atomizer.config import project_directory_key, sanitize_project_component
@@ -434,7 +437,7 @@ def build_orientation(memory_root, project: str, *, retrieval_hint: str | None =
         from ..hooks._wakeup_common import format_show_command
 
         hint = _ORIENTATION_RETRIEVAL_HINT_SHOW_TMPL.format(
-            show_command=format_show_command(_Path(memory_root)))
+            show_command=format_show_command(_Path(memory_root), tool, session_id))
     else:
         hint = _ORIENTATION_RETRIEVAL_HINT
     return (f"# 記憶 — {project}\n\n"

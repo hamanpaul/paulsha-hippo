@@ -18,6 +18,10 @@ On session start, the memory wake-up hook SHALL resolve the session's project an
 - **WHEN** a session starts in a directory that resolves to a project with existing knowledge atoms
 - **THEN** the hook returns injected context that is a short orientation (memory active, note count, per-prompt shortlist + Read-to-consume hint) and does NOT contain a full project MOC dump or a 16-hex citation preamble
 
+#### Scenario: Orientation read command is attributable
+- **WHEN** the orientation suggests a `hippo show` command
+- **THEN** the command SHALL carry the current `--tool` and `--session-id`, so that running it records a read event for that session
+
 #### Scenario: Unknown or empty project yields empty context
 - **WHEN** a session starts in a directory that resolves to no project, or to a project with no atoms
 - **THEN** the hook returns empty injected context and the session proceeds normally

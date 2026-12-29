@@ -296,7 +296,7 @@ def compute_brief_and_record(
         if project in ("_unknown", ""):
             return ""
         if not recall_guidance:
-            return build_orientation(root, project)
+            return build_orientation(root, project, tool=tool, session_id=session_id)
         return build_orientation(
             root,
             project,
