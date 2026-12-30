@@ -5,7 +5,7 @@
 > 跨 LLM vendor 的經驗筆記基座——session 自動蒸餾成原子筆記，睡眠期（dream）整理，隔天喚醒（wakeup）回灌 context。
 > 命名取自海馬迴（hippocampus）：大腦在睡眠時做記憶固化的器官。
 
-**狀態：v1.0.2 已發布；目前程式為 v1.0.3，驗收進度見 [release readiness](docs/release-readiness.md)。** 已從 [paulshaclaw](https://github.com/hamanpaul/paulshaclaw) 完整拆出、可單獨安裝運轉（完整測試與 WSL2+systemd 全鏈：截取→蒸餾→回灌）。
+**狀態：v1.0.3 已發布，驗收紀錄見 [release readiness](docs/release-readiness.md)。** 已從 [paulshaclaw](https://github.com/hamanpaul/paulshaclaw) 完整拆出、可單獨安裝運轉（完整測試與 WSL2+systemd 全鏈：截取→蒸餾→回灌）。
 設計見[拆包執行設計 spec](https://github.com/hamanpaul/paulshaclaw/blob/main/docs/superpowers/specs/2026-07-06-memory-extraction-hippo-design.md)。
 > 已驗環境：WSL2＋systemd＋外部 headless CLI。profile/tier/fallback 矩陣見 `docs/backend-matrix.md`；無 systemd 主機用 `hippo dream supervise`（追蹤 [#10](https://github.com/hamanpaul/paulsha-hippo/issues/10)）。Hippo 不管理 API key、OAuth、provider URL 或 credential store。
 
@@ -55,7 +55,7 @@ pipeline：hooks ingress → raw → atomize 蒸餾 → ledger/moc → dream（�
 
 ## Version
 
-目前版本為 `1.0.3`；最近一次公開發版是 `1.0.2`（各 client 的驗證範圍見 [Release 說明](https://github.com/hamanpaul/paulsha-hippo/releases/tag/v1.0.2)）。版本記錄見 [CHANGELOG.md](CHANGELOG.md)；
+目前版本為 `1.0.3`，也是最近一次公開發版（各 client 的驗證範圍見 [Release 說明](https://github.com/hamanpaul/paulsha-hippo/releases/tag/v1.0.3)）。版本記錄見 [CHANGELOG.md](CHANGELOG.md)；
 發版採 semver，主 repo 以 commit SHA pin 依賴（tag 僅人讀標記）。
 Repo policy 由 canonical `.project-policy.yml` 宣告，並 pin paulsha-conventions v1.0.20。
 

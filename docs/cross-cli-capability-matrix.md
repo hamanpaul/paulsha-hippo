@@ -40,6 +40,13 @@
   I/O 錯誤只增加固定鍵的 bounded diagnostics，其他合法行仍會處理；
   scanner 只在 counter 大於零時輸出一則彙整 warning。ledger 全程唯讀。
 
+## 1.0.3 複查（2026-12-30，build `200f0ae`）
+
+- **claude-code**：真實 session 走完收集到索引，以及推薦 → 讀取 → 採用回報。
+- **codex**：2 個真實 session 走完收集到索引，共 15 則筆記可搜尋到。
+- **copilot-cli**：本版未重新驗證，狀態沿用下節。
+- **grok**：收集端未證實，不宣稱支援。
+
 ## 1.0.2 複查（2026-12-28，build `f96223a`）
 
 - **claude-code**：真實 session 走完推薦 → 讀取 → 採用，短清單由 decision model 排序；收集端以部署後的真實 session 走完收集 → 蒸餾 → 發布 → 索引 → 搜尋。
