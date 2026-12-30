@@ -62,7 +62,7 @@ def _remove_unpublished(items: Sequence[Mapping[str, Any]], publication_id: str)
             frontmatter, _ = _parse_frontmatter(data.decode("utf-8"))
             if frontmatter and str(frontmatter.get("publication_id")) == publication_id:
                 target.unlink()
-        except (OSError, UnicodeError):
+        except (OSError, ValueError):  # 讀不到或無法解析時保留
             pass
 
 

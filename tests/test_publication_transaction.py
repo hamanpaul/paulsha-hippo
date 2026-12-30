@@ -246,6 +246,21 @@ def test_retry_after_a_failed_commit_and_recovery_writes_the_notes(tmp_path, mon
     assert list(_notes(tmp_path)) == [f"{note.slice_id}.md"]
 
 
+def test_republishing_a_committed_set_never_removes_its_notes(tmp_path, monkeypatch):
+    # 內容完全相同時 publication_id 也相同，既有筆記的 publication_id 因此等於這次的值。
+    note = _slice("Router timeout", "The router times out after 30 seconds.", "s1")
+    _publish(tmp_path, [note])
+    before = _notes(tmp_path)
+
+    def disk_full(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(relations, "append_edges", disk_full)
+    _publish(tmp_path, [note])
+    assert recover_incomplete(tmp_path)["rolled_back"] == []
+    assert _notes(tmp_path) == before
+
+
 def test_recovery_after_a_crash_keeps_the_reused_note_and_removes_the_new_one(tmp_path, monkeypatch):
     old = _slice("Router timeout", "The router times out after 30 seconds.", "s1")
     first = _slice("Router retry", "The router retries three times.", "s1")
@@ -274,11 +289,15 @@ def test_recovery_after_a_crash_keeps_the_reused_note_and_removes_the_new_one(tm
     assert _notes(tmp_path) == before
 
 
-def test_recovery_keeps_a_reused_note_without_a_publication_id(tmp_path):
-    # 較早版本寫的筆記沒有 publication_id。
+@pytest.mark.parametrize(
+    "extra",
+    ["", "captured_at: 2026-13-45\n"],
+    ids=["no-publication-id", "unparseable-date"],
+)
+def test_recovery_keeps_a_reused_note_it_cannot_attribute(tmp_path, extra):
     note = tmp_path / "knowledge" / "p" / "legacy.md"
     note.parent.mkdir(parents=True)
-    note.write_bytes(b"---\nslice_id: sl-legacy\n---\nbody\n")
+    note.write_text(f"---\nslice_id: sl-legacy\n{extra}---\nbody\n", encoding="utf-8")
     tx = PublicationTransaction(
         tmp_path,
         publication_id="pub-legacy",
