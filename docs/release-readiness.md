@@ -9,12 +9,28 @@ down is kept as historical record of that release's readiness process.
 
 ## 1.0.4 release candidate readiness
 
-**目前狀態（2026-12-30）：建立候選版，16 項驗收從 `pending` 起算。** 全部通過才發布。
-建置後以 `readiness.bind_candidate()` 綁定，驗收結果在發布後另行提交，本版 tag 內仍是驗收前的敘述。
+**目前狀態（2026-12-31）：1.0.4 已發布，16 項驗收全部通過。**
+
+| | |
+|---|---|
+| candidate commit | `8c1ead164c68b5b09cde69a2fe3d574fae1b9e31` |
+| tag | `v1.0.4`（annotated，解參考為 candidate） |
+| wheel sha256 | `41e7dcf9b203283414de049db0bf39734d21302709a759f932349df116500bdc` |
+| manifest sha256 | `e662ab71912ca23439d08b65919700c413e4a8bba9644937a3567a9b6835d1b1` |
+| gates | 16/16 `passed` |
+
+逐項證據在 `reports/verify/release-readiness-matrix.json`，議題結案表在
+`reports/verify/release-1.0.4-closeout.md`。兩者都在 tag 之後提交，`v1.0.4`
+的原始碼內仍是驗收前的敘述。
+
+AR-11 要求 3 個合格輪各有不同的新 session。部署後 11 輪 dream 皆為 `ok`，其中 4 輪有發布筆記，但有兩輪來自
+同一個 session，只計一輪，所以合格輪為 3。計算時要核對來源 session，不能只數有發布筆記的輪次。
 
 本版只修正發布未完成時遺失筆記的三個問題（議題 223），都自 `v0.1.1` 起存在：復原會刪掉沿用的舊筆記；
 提交失敗後重試同一個發布時，session 標為完成但新筆記沒有寫出；提交紀錄寫入後才發生錯誤時，已提交的筆記被刪除。
 帳本格式與設定不變，不需遷移。
+
+修正以注入錯誤與中斷的測試驗證；驗收環境沒有發生過復原。跨電腦共用筆記與 1.0.3 相同，尚未在兩台實際電腦之間使用。
 
 ## 1.0.3 release candidate readiness
 
