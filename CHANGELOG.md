@@ -7,6 +7,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- 發布沒有完成時，復原不再刪除沿用的舊筆記。重新蒸餾同一個 session 時，內文沒變的筆記會沿用原檔；先前只以雜湊判定歸屬，會把它們當成這次的產物刪掉。改以 frontmatter 的 `publication_id` 判定，既有的發布紀錄不需遷移（議題 223）。
+- 提交失敗後重試同一個發布時，會重新寫出筆記。先前會沿用失敗那次的「已就位」紀錄而跳過寫檔，session 被標為完成，筆記卻不存在，也沒有提示（議題 223）。
+
 ### Docs
 
 - 1.0.3 的發版證據（不含於 `v1.0.3` tag）：readiness matrix 重綁到 candidate `200f0ae`，16 項全部重新取證並通過，並註明議題 223 不在 AR-07 的涵蓋範圍；新增 `reports/verify/release-1.0.3-closeout.md`，README 與 `docs/release-readiness.md` 改為已發布狀態。
