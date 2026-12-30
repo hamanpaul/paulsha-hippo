@@ -289,6 +289,54 @@ def test_recovery_after_a_crash_keeps_the_reused_note_and_removes_the_new_one(tm
     assert _notes(tmp_path) == before
 
 
+def test_notes_stay_when_the_commit_marker_is_written_but_fsync_fails(tmp_path, monkeypatch):
+    # 紀錄已寫進帳本、fsync 才失敗：之後的讀取會視為已提交，筆記不能刪。
+    _publish(tmp_path, [_slice("Other", "Another session.", "s0")], session_key="claude:s0")
+    note = _slice("Router retry", "The router retries three times.", "s1")
+    fsync = publication.os.fsync
+    journal = tmp_path / "runtime" / "ledger" / "publication.jsonl"
+
+    def fail_after_marker(fd):
+        if journal.read_text(encoding="utf-8").count('"publish_commit"') == 2:
+            raise OSError("fsync failed")
+        fsync(fd)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(publication.os, "fsync", fail_after_marker)
+        with pytest.raises(OSError):
+            _publish(tmp_path, [note])
+    assert f"{note.slice_id}.md" in _notes(tmp_path)
+
+    recover_incomplete(tmp_path)
+    assert processing.state_of(tmp_path, "claude:s1") == "promoted"
+    assert f"{note.slice_id}.md" in _notes(tmp_path)
+
+
+def test_recovery_keeps_notes_it_committed_when_the_state_write_fails(tmp_path, monkeypatch):
+    _publish(tmp_path, [_slice("Other", "Another session.", "s0")], session_key="claude:s0")
+    note = _slice("Router retry", "The router retries three times.", "s1")
+
+    def crash(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(relations, "append_edges", crash)
+        with pytest.raises(KeyboardInterrupt):
+            _publish(tmp_path, [note])
+
+    def disk_full(*args, **kwargs):
+        raise OSError("disk full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(processing, "append_state", disk_full)
+        assert recover_incomplete(tmp_path)["rolled_back"] == []
+    assert f"{note.slice_id}.md" in _notes(tmp_path)
+
+    recover_incomplete(tmp_path)
+    assert processing.state_of(tmp_path, "claude:s1") == "promoted"
+    assert f"{note.slice_id}.md" in _notes(tmp_path)
+
+
 @pytest.mark.parametrize(
     "extra",
     ["", "captured_at: 2026-13-45\n"],

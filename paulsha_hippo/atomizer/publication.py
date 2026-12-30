@@ -160,7 +160,7 @@ class PublicationTransaction:
 
     def commit(self) -> None:
         events = _events(self.memory_root, self.publication_id)
-        if any(event.get("event") == "publish_commit" and event.get("publication_id") == self.publication_id for event in events):
+        if _is_committed(events):
             shutil.rmtree(self.stage_root, ignore_errors=True)
             return
         prepare = next((event for event in reversed(events) if event.get("publication_id") == self.publication_id and event.get("event") == "publish_prepare"), None)
@@ -197,9 +197,10 @@ class PublicationTransaction:
             # by this publication (not reused notes).  Their relation
             # rows carry publication_id and remain invisible until a commit
             # marker is durable; the next run can safely retry the same tx.
-            if not committed:
+            # 以帳本為準：commit 紀錄可能已寫入、只是 fsync 失敗，這時不能刪筆記。
+            if not _is_committed(_events(self.memory_root, self.publication_id)):
                 _remove_unpublished(prepare.get("items", []), self.publication_id)
-                shutil.rmtree(self.stage_root, ignore_errors=True)
+            shutil.rmtree(self.stage_root, ignore_errors=True)
             raise
         finally:
             if committed:
@@ -225,6 +226,10 @@ def _iter_events(root: Path) -> Iterator[dict[str, Any]]:
 def _events(root: Path, publication_id: str) -> list[dict[str, Any]]:
     """單一 publication 的事件（journal 含每次發布的完整清單，不整份載入）。"""
     return [event for event in _iter_events(root) if event.get("publication_id") == publication_id]
+
+
+def _is_committed(events: Sequence[Mapping[str, Any]]) -> bool:
+    return any(event.get("event") == "publish_commit" for event in events)
 
 
 def committed_publication_ids(memory_root: str | Path) -> set[str]:
@@ -325,7 +330,8 @@ def recover_incomplete(memory_root: str | Path) -> dict[str, Any]:
             try:
                 tx.commit()
             except Exception:
-                all_safe = False
+                if _is_committed(_events(root, publication_id)):
+                    continue  # 已提交，只差 processing 紀錄，下一輪會補上
             else:
                 recovered.append(publication_id)
                 continue

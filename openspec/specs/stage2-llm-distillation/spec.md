@@ -32,6 +32,10 @@ When the atomizer runs with `promoter: llm`, the system SHALL distill one sessio
 - **WHEN** the same publication is retried after a failed attempt removed its files
 - **THEN** every atom file SHALL exist with the prepared content before the commit marker is written, regardless of journal events left by the failed attempt
 
+#### Scenario: Error after the commit marker is written
+- **WHEN** an error occurs after the journal contains the publication's commit marker, during either publication or recovery
+- **THEN** the publication SHALL be treated as committed, its atom files SHALL remain, and the next recovery SHALL append the missing processing state
+
 ### Requirement: Bounded distillation output window
 
 The atomize LLM call SHALL set the agent subprocess output-token ceiling from configuration so multi-atom JSON is not truncated. The `AgentExecClient` MUST support an environment override and pass `CLAUDE_CODE_MAX_OUTPUT_TOKENS` derived from `agent_exec.max_output_tokens` (default 8192). When no override is configured the client MUST inherit the parent environment unchanged (backward compatible).
