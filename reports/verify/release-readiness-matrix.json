@@ -38,7 +38,7 @@
       "timestamp": "2026-12-30T05:08:53Z"
     },
     "AR-07": {
-      "evidence": "包含在 AR-01 的全套測試內。另在只安裝 candidate wheel 的乾淨 venv 執行 publication transaction 與 idempotency 測試，20 passed。議題 223 的既有缺陷未修正，列入已知問題。",
+      "evidence": "判準為不留下發布到一半的 session、重複關聯、殘留檔案與連結警告。包含在 AR-01 的全套測試內；另在只安裝 candidate wheel 的乾淨 venv 執行 publication transaction 與 idempotency 測試，20 passed。未涵蓋的已知缺陷：重新蒸餾時沿用的舊筆記，會在發布未完成後的復原中被刪除（議題 223）。該段程式自 v0.1.1 起未變；驗收環境 860 次發布全部提交，沒有發生過復原。",
       "rerun": "python3 -m pytest tests/test_publication_transaction.py tests/test_idempotency.py",
       "state": "passed",
       "timestamp": "2026-12-30T05:08:53Z"
@@ -56,13 +56,13 @@
       "timestamp": "2026-12-30T05:08:53Z"
     },
     "AR-10": {
-      "evidence": "與升級前快照比對（14 輪 dream 之後）：13326 則筆記全部存在，位置與本文皆未改變，無重複 id；32 份帳本的既有內容逐位元相同。以快照副本刪除索引後重建，原有 11569 則全部編入、有效狀態相同，另補入 59 則，index verify ok。正式環境 index verify：eligible 11590、indexed 11590、problems 空。",
+      "evidence": "與升級前快照比對（14 輪 dream 之後）：13326 則筆記全部存在，位置與本文皆未改變，無重複 id；32 份帳本的既有內容逐位元相同。以快照副本刪除索引後重建，原有 11569 則全部編入、有效狀態相同，另補入 59 則，index verify ok。正式環境 index verify：eligible 11590、indexed 11590、problems 空。這一項驗證的是本次升級沒有遺失資料，不代表議題 223 的復原情境已修正。",
       "rerun": "比對快照與現行 knowledge、ledger 的雜湊；重建索引後執行 hippo index verify",
       "state": "passed",
       "timestamp": "2026-12-30T05:08:53Z"
     },
     "AR-11": {
-      "evidence": "以 candidate wheel 執行的 14 輪排程 dream 全部為 ok，其中 3 輪合格，各有不同的新 session 與發布的筆記：2026-12-29T16:00:38Z（9 則）、2026-12-30T03:00:38Z（7 則）、2026-12-30T05:00:10Z（6 則）。其餘 11 輪沒有新 session，不計入也未中斷。期間擱置數維持 41、鎖檔數未增加、索引完整。",
+      "evidence": "依 openspec/specs/atomization-release-integrity/spec.md 的窗口語意（中性輪不累計也不歸零），以逐輪重算的檢查工具得出 3/3。以 candidate wheel 執行的 14 輪排程 dream 在同一個窗口內，全部為 ok；其中 3 輪合格，各有不同的新 session 與發布的筆記：2026-12-29T16:00:38Z（9 則）、2026-12-30T03:00:38Z（7 則）、2026-12-30T05:00:10Z（6 則）。其餘 11 輪沒有新 session，為中性輪。逐輪與前一輪比較，空泛標題、無專案、擱置、split 與 checksum 錯誤皆未增加，每輪索引完整，鎖檔數未增加。",
       "rerun": "由 dream ledger 逐輪重算：build 為 candidate、狀態 ok、有發布筆記，且來源 session 未在前幾個合格輪出現",
       "state": "passed",
       "timestamp": "2026-12-30T05:08:53Z"
