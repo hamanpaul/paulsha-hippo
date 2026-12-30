@@ -45,6 +45,27 @@ def _fsync_parent(path: Path) -> None:
         pass
 
 
+def _remove_unpublished(items: Sequence[Mapping[str, Any]], publication_id: str) -> None:
+    """刪除這次發布寫出、但沒有提交的筆記。
+
+    重新蒸餾時內文沒變的筆記會原樣沿用，雜湊必然相符，不能只憑雜湊判定歸屬。
+    新筆記的 frontmatter 帶這次的 publication_id，沿用的保留原本的值，因此只刪前者。
+    """
+    from .pipeline import _parse_frontmatter
+
+    for item in items:
+        target = Path(str(item.get("target", "")))
+        try:
+            data = target.read_bytes()
+            if _sha(data) != str(item.get("sha256", "")):
+                continue
+            frontmatter, _ = _parse_frontmatter(data.decode("utf-8"))
+            if frontmatter and str(frontmatter.get("publication_id")) == publication_id:
+                target.unlink()
+        except (OSError, ValueError):  # 讀不到或無法解析時保留
+            pass
+
+
 @dataclass(frozen=True)
 class PublicationItem:
     slice_id: str
@@ -139,7 +160,7 @@ class PublicationTransaction:
 
     def commit(self) -> None:
         events = _events(self.memory_root, self.publication_id)
-        if any(event.get("event") == "publish_commit" and event.get("publication_id") == self.publication_id for event in events):
+        if _is_committed(events):
             shutil.rmtree(self.stage_root, ignore_errors=True)
             return
         prepare = next((event for event in reversed(events) if event.get("publication_id") == self.publication_id and event.get("event") == "publish_prepare"), None)
@@ -147,7 +168,9 @@ class PublicationTransaction:
             raise PublicationError("publication has no prepare record")
         committed = False
         try:
-            self.materialize_if_needed(events)
+            # 每次都執行：帳本裡的 publish_materialized 可能屬於已失敗並清掉檔案的
+            # 前一次嘗試。檔案已在且內容相符時不會重寫。
+            self.materialize()
             relations.append_edges(
                 self.memory_root,
                 [dict(edge) for edge in prepare.get("edges", [])],
@@ -170,29 +193,18 @@ class PublicationTransaction:
                 )
         except Exception:
             # A relation writer can fail after appending its bytes.  Keep the
-            # append-only ledgers intact, but remove only target files whose
-            # bytes are exactly owned by this prepare record.  Their relation
+            # append-only ledgers intact, but remove only target files written
+            # by this publication (not reused notes).  Their relation
             # rows carry publication_id and remain invisible until a commit
             # marker is durable; the next run can safely retry the same tx.
-            if not committed:
-                for item in prepare.get("items", []):
-                    target = Path(str(item.get("target", "")))
-                    expected = str(item.get("sha256", ""))
-                    try:
-                        if target.is_file() and _sha(target.read_bytes()) == expected:
-                            target.unlink()
-                    except OSError:
-                        pass
-                shutil.rmtree(self.stage_root, ignore_errors=True)
+            # 以帳本為準：commit 紀錄可能已寫入、只是 fsync 失敗，這時不能刪筆記。
+            if not _is_committed(_events(self.memory_root, self.publication_id)):
+                _remove_unpublished(prepare.get("items", []), self.publication_id)
+            shutil.rmtree(self.stage_root, ignore_errors=True)
             raise
         finally:
             if committed:
                 shutil.rmtree(self.stage_root, ignore_errors=True)
-
-    def materialize_if_needed(self, events: Sequence[Mapping[str, Any]] | None = None) -> None:
-        events = list(events or _events(self.memory_root, self.publication_id))
-        if not any(event.get("event") == "publish_materialized" and event.get("publication_id") == self.publication_id for event in events):
-            self.materialize()
 
 
 def _iter_events(root: Path) -> Iterator[dict[str, Any]]:
@@ -214,6 +226,10 @@ def _iter_events(root: Path) -> Iterator[dict[str, Any]]:
 def _events(root: Path, publication_id: str) -> list[dict[str, Any]]:
     """單一 publication 的事件（journal 含每次發布的完整清單，不整份載入）。"""
     return [event for event in _iter_events(root) if event.get("publication_id") == publication_id]
+
+
+def _is_committed(events: Sequence[Mapping[str, Any]]) -> bool:
+    return any(event.get("event") == "publish_commit" for event in events)
 
 
 def committed_publication_ids(memory_root: str | Path) -> set[str]:
@@ -314,18 +330,12 @@ def recover_incomplete(memory_root: str | Path) -> dict[str, Any]:
             try:
                 tx.commit()
             except Exception:
-                all_safe = False
+                if _is_committed(_events(root, publication_id)):
+                    continue  # 已提交，只差 processing 紀錄，下一輪會補上
             else:
                 recovered.append(publication_id)
                 continue
-        for item in items:
-            target = Path(str(item.get("target", "")))
-            expected = str(item.get("sha256", ""))
-            try:
-                if target.is_file() and _sha(target.read_bytes()) == expected:
-                    target.unlink()
-            except OSError:
-                pass
+        _remove_unpublished(items, publication_id)
         shutil.rmtree(tx.stage_root, ignore_errors=True)
         if _processing_owned_promoted(root, str(prepare.get("session_key", "")), publication_id):
             processing.append_state(

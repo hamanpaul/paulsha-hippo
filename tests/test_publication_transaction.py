@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import json
 
-from paulsha_hippo.atomizer import slice_frontmatter
+import pytest
+
+from paulsha_hippo.atomizer import pipeline, publication, slice_frontmatter
 from paulsha_hippo.atomizer.llm_output import SliceProposal
 from paulsha_hippo.atomizer.publication import PublicationItem, PublicationTransaction, recover_incomplete
-from paulsha_hippo.ledger import processing
+from paulsha_hippo.ledger import processing, relations
 from paulsha_hippo.moc import census, search
 
 
@@ -166,3 +168,197 @@ def test_publication_survives_llm_produced_int_tag_and_passes_moc_index(tmp_path
     result = census.reconcile_index(tmp_path, coverage)
     assert result.ok, result.problems
     assert result.indexed_ids == {built.slice_id}
+
+
+def _slice(title: str, body: str, session: str):
+    return slice_frontmatter.build_from_proposal(
+        SliceProposal(
+            title=title,
+            artifact_kind="report",
+            project="p",
+            tags=("router",),
+            body=body,
+            source_fragment_indices=(0,),
+            relations=(),
+        ),
+        {
+            "source_agent": "claude",
+            "source_session": session,
+            "captured_at": "2026-07-30T00:00:00Z",
+            "provenance": {"repo": "r", "commit": "c", "path": "p"},
+        },
+    )
+
+
+def _publish(root, slices, *, session_key="claude:s1", config_hash="c"):
+    return pipeline._publish_session(
+        root,
+        session_key=session_key,
+        accepted_writes=[(slice_, []) for slice_ in slices],
+        title_to_slice_id={},
+        now="2026-07-30T00:00:00Z",
+        config_hash=config_hash,
+        warnings=[],
+    )
+
+
+def _notes(root):
+    return {path.name: path.read_bytes() for path in (root / "knowledge").rglob("*.md")}
+
+
+def test_failed_commit_keeps_the_reused_note_and_removes_the_new_one(tmp_path, monkeypatch):
+    old = _slice("Router timeout", "The router times out after 30 seconds.", "s1")
+    new = _slice("Router retry", "The router retries three times.", "s1")
+    _publish(tmp_path, [old])
+    before = _notes(tmp_path)
+
+    def disk_full(*args, **kwargs):
+        raise OSError("disk full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(relations, "append_edges", disk_full)
+        with pytest.raises(OSError):
+            _publish(tmp_path, [old, new])
+    assert _notes(tmp_path) == before
+
+    # 重試同一個發布：兩則都在，沿用的那則內容不變。
+    _publish(tmp_path, [old, new])
+    after = _notes(tmp_path)
+    assert len(after) == 2
+    assert before.items() <= after.items()
+
+
+def test_retry_after_a_failed_commit_and_recovery_writes_the_notes(tmp_path, monkeypatch):
+    # 前一次的 publish_materialized 紀錄還在，但檔案已隨失敗刪除，重試時必須重新寫出。
+    note = _slice("Router retry", "The router retries three times.", "s1")
+
+    def disk_full(*args, **kwargs):
+        raise OSError("disk full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(relations, "append_edges", disk_full)
+        with pytest.raises(OSError):
+            _publish(tmp_path, [note])
+    recover_incomplete(tmp_path)
+
+    _publish(tmp_path, [note])
+    assert processing.state_of(tmp_path, "claude:s1") == "promoted"
+    assert list(_notes(tmp_path)) == [f"{note.slice_id}.md"]
+
+
+def test_republishing_a_committed_set_never_removes_its_notes(tmp_path, monkeypatch):
+    # 內容完全相同時 publication_id 也相同，既有筆記的 publication_id 因此等於這次的值。
+    note = _slice("Router timeout", "The router times out after 30 seconds.", "s1")
+    _publish(tmp_path, [note])
+    before = _notes(tmp_path)
+
+    def disk_full(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(relations, "append_edges", disk_full)
+    _publish(tmp_path, [note])
+    assert recover_incomplete(tmp_path)["rolled_back"] == []
+    assert _notes(tmp_path) == before
+
+
+def test_recovery_after_a_crash_keeps_the_reused_note_and_removes_the_new_one(tmp_path, monkeypatch):
+    old = _slice("Router timeout", "The router times out after 30 seconds.", "s1")
+    first = _slice("Router retry", "The router retries three times.", "s1")
+    second = _slice("Router backoff", "The router backs off exponentially.", "s1")
+    _publish(tmp_path, [old])
+    before = _notes(tmp_path)
+
+    # 第一則新筆記已就位、第二則還沒搬完時中斷。
+    replace = publication.os.replace
+    moved = []
+
+    def crash_on_second(source, target):
+        if moved:
+            raise KeyboardInterrupt
+        moved.append(target)
+        replace(source, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(publication.os, "replace", crash_on_second)
+        with pytest.raises(KeyboardInterrupt):
+            _publish(tmp_path, [old, first, second])
+    assert len(_notes(tmp_path)) == 2
+
+    result = recover_incomplete(tmp_path)
+    assert len(result["rolled_back"]) == 1
+    assert _notes(tmp_path) == before
+
+
+def test_notes_stay_when_the_commit_marker_is_written_but_fsync_fails(tmp_path, monkeypatch):
+    # 紀錄已寫進帳本、fsync 才失敗：之後的讀取會視為已提交，筆記不能刪。
+    _publish(tmp_path, [_slice("Other", "Another session.", "s0")], session_key="claude:s0")
+    note = _slice("Router retry", "The router retries three times.", "s1")
+    fsync = publication.os.fsync
+    journal = tmp_path / "runtime" / "ledger" / "publication.jsonl"
+
+    def fail_after_marker(fd):
+        if journal.read_text(encoding="utf-8").count('"publish_commit"') == 2:
+            raise OSError("fsync failed")
+        fsync(fd)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(publication.os, "fsync", fail_after_marker)
+        with pytest.raises(OSError):
+            _publish(tmp_path, [note])
+    assert f"{note.slice_id}.md" in _notes(tmp_path)
+
+    recover_incomplete(tmp_path)
+    assert processing.state_of(tmp_path, "claude:s1") == "promoted"
+    assert f"{note.slice_id}.md" in _notes(tmp_path)
+
+
+def test_recovery_keeps_notes_it_committed_when_the_state_write_fails(tmp_path, monkeypatch):
+    _publish(tmp_path, [_slice("Other", "Another session.", "s0")], session_key="claude:s0")
+    note = _slice("Router retry", "The router retries three times.", "s1")
+
+    def crash(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(relations, "append_edges", crash)
+        with pytest.raises(KeyboardInterrupt):
+            _publish(tmp_path, [note])
+
+    def disk_full(*args, **kwargs):
+        raise OSError("disk full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(processing, "append_state", disk_full)
+        assert recover_incomplete(tmp_path)["rolled_back"] == []
+    assert f"{note.slice_id}.md" in _notes(tmp_path)
+
+    recover_incomplete(tmp_path)
+    assert processing.state_of(tmp_path, "claude:s1") == "promoted"
+    assert f"{note.slice_id}.md" in _notes(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    ["", "captured_at: 2026-13-45\n"],
+    ids=["no-publication-id", "unparseable-date"],
+)
+def test_recovery_keeps_a_reused_note_it_cannot_attribute(tmp_path, extra):
+    note = tmp_path / "knowledge" / "p" / "legacy.md"
+    note.parent.mkdir(parents=True)
+    note.write_text(f"---\nslice_id: sl-legacy\n{extra}---\nbody\n", encoding="utf-8")
+    tx = PublicationTransaction(
+        tmp_path,
+        publication_id="pub-legacy",
+        session_key="claude:s1",
+        now="2026-07-30T00:00:00Z",
+        config_hash="c",
+    )
+    tx.prepare(
+        [
+            PublicationItem("sl-legacy", note, note.read_bytes()),
+            PublicationItem("sl-new", note.with_name("new.md"), b"new"),
+        ],
+        [],
+    )
+    assert recover_incomplete(tmp_path)["rolled_back"] == ["pub-legacy"]
+    assert note.exists()
