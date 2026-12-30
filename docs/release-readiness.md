@@ -9,15 +9,34 @@ down is kept as historical record of that release's readiness process.
 
 ## 1.0.3 release candidate readiness
 
-**目前狀態（2026-12-29）：建立候選版，16 項驗收從 `pending` 起算。** 全部通過才發布；
-1.0.2 對 AR-11 的例外不適用於本版。建置後以 `readiness.bind_candidate()` 綁定，
-驗收結果在發布後另行提交，本版 tag 內仍是驗收前的敘述。
+**目前狀態（2026-12-30）：1.0.3 已發布，16 項驗收通過，另有一個會遺失資料的已知缺陷（議題 223）。**
+
+| | |
+|---|---|
+| candidate commit | `200f0ae35ef8868f1d6db47fbf2a323ac8089ca2` |
+| tag | `v1.0.3`（annotated，解參考為 candidate） |
+| wheel sha256 | `8c9bd8de9e9fc4078fe1a13c9823d231e62d02ddcf334e3c9dcb3f55c82a153b` |
+| manifest sha256 | `e4675c71fbefd6a4e5ad9475766e9ae5485b9d26f52fe6b9f10641fdb2bccc37` |
+| gates | 16/16 `passed` |
+
+逐項證據在 `reports/verify/release-readiness-matrix.json`，議題結案表在
+`reports/verify/release-1.0.3-closeout.md`。兩者都在 tag 之後提交，`v1.0.3`
+的原始碼內仍是驗收前的敘述。
+
+議題 223 不在 AR-07 的判準與測試範圍內：重新蒸餾同一個 session 時若發布沒有完成，復原會刪掉沿用的舊筆記。
+該段程式自 `v0.1.1` 起未變，驗收環境 860 次發布全部提交，沒有發生過復原。Release 說明已列為已知問題。
+
+AR-11 依規格的窗口語意計算：同一個窗口內 14 輪排程 dream 皆為 `ok`，且退步指標沒有增加；其中 3 輪各有不同的新 session。
+其餘 11 輪沒有新 session，屬中性輪，不累計也不歸零。
 
 主要變更：跨電腦共用筆記（預設不啟用）、筆記淡出期限改為 360 天並從專案最後開啟日往前算、
 封存保留規則、標題誤判修正、讀取歸因修正。完整清單見 [CHANGELOG](../CHANGELOG.md)。
 
 升級後第一輪 dream 會把先前到期淡出、依新規則未到期的筆記恢復為可推薦，數量可能達數千則，
-比較升級前後的採用率時要以這個時間點分段。
+比較升級前後的採用率時要以這個時間點分段。驗收環境恢復了 5,650 則，可推薦的由 6,087 則增為 11,134 則。
+
+跨電腦共用筆記只在單機模擬兩台電腦驗證過，尚未在兩台實際電腦之間使用。未重新驗證的範圍
+（copilot 收集端、grok）見 `docs/cross-cli-capability-matrix.md`。
 
 ## 1.0.2 release candidate readiness
 
