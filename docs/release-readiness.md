@@ -7,6 +7,15 @@ commit or wheel hash, until the main agent runs the artifact-bound and live
 checks. See below for the currently bound candidate; the 0.1.1 section further
 down is kept as historical record of that release's readiness process.
 
+## 1.0.4 release candidate readiness
+
+**目前狀態（2026-12-30）：建立候選版，16 項驗收從 `pending` 起算。** 全部通過才發布。
+建置後以 `readiness.bind_candidate()` 綁定，驗收結果在發布後另行提交，本版 tag 內仍是驗收前的敘述。
+
+本版只修正發布未完成時遺失筆記的三個問題（議題 223），都自 `v0.1.1` 起存在：復原會刪掉沿用的舊筆記；
+提交失敗後重試同一個發布時，session 標為完成但新筆記沒有寫出；提交紀錄寫入後才發生錯誤時，已提交的筆記被刪除。
+帳本格式與設定不變，不需遷移。
+
 ## 1.0.3 release candidate readiness
 
 **目前狀態（2026-12-30）：1.0.3 已發布，16 項驗收通過，另有一個會遺失資料的已知缺陷（議題 223）。**
