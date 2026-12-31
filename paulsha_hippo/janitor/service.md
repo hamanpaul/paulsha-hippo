@@ -1,35 +1,23 @@
-# Stage 2 Janitor Service
+# Janitor
 
-## 1. 角色
+janitor 決定筆記是否繼續被推薦。它是每小時 dream 的第二個階段，由 systemd 的 `paulsha-hippo-dream.timer` 觸發，沒有自己的服務；手動執行用 `hippo janitor scan`。
 
-janitor 是 `paulsha-memory` 的常駐治理服務，負責在 pipeline 之外執行記憶維護：
+## 停止推薦（`decayed`）
 
-- 掃描 `decayed/reactivation` 候選
-- 產生 replay bundle
-- 對 knowledge 層做降權 / 重新啟用判斷
-- 輸出可追溯的 ledger 事件與證據索引
+依序判斷，符合任一項就寫入事件：
 
-## 2. 服務流程
+1. `superseded`：有較新的筆記以 `supersedes` 指向它。
+2. `source_invalid`：來源確定不存在。排程 dream 不檢查來源路徑，只有直接執行 `hippo janitor scan` 才會。
+3. `ttl_expired`：從專案最後一次開啟的日期往前算，超過 360 天沒有更新或讀取。閒置專案的筆記不會因此淡出。
 
-1. 讀取 `inbox/`、`work-centric/`、ledger 事件。
-2. 找出長期未引用、來源失效或與新資料衝突的條目。
-3. 寫入 `decayed` 事件，並把條目移出高信任檢索集合。
-4. 掃描新的引用、人工確認、或 replay 支持的候選。
-5. 針對符合條件的條目寫入 `reactivation` 事件。
-6. 產生 replay / evidence index，供 sync-back gate 與 handoff 使用。
+## 恢復推薦（`reactivation`）
 
-## 3. 排程建議
+- 淡出後，原 session 又重新匯入；已被取代或來源失效的筆記除外。
+- 因期限淡出的筆記，依現行期限重新計算後仍在期限內。
 
-以 `systemd` 為預設服務化機制，最小排程分成兩層：
+讀取筆記不會讓已淡出的筆記恢復。
 
-| 單元 | 週期 | 用途 |
-|---|---|---|
-| `paulsha-memory-ingest.timer` | 每 15 分鐘 | 吸收新 inbox artifact，避免 backlog 堆積 |
-| `paulsha-memory-janitor.timer` | 每日 02:30 | 執行 decayed/reactivation 掃描、產生 replay bundle 與證據索引 |
+## 邊界
 
-## 4. Guardrails
-
-1. janitor 不直接修改 raw artifact。
-2. janitor 不自行定義 Stage 3 frontmatter schema。
-3. 任何 `reactivation` 都必須能追到證據來源與 replay context。
-4. sync-back 前必須保留最近一次 janitor 掃描的測試證據。
+- 事件寫入 `runtime/ledger/lifecycle.jsonl`，只追加不改寫。
+- janitor 不修改也不刪除筆記檔與原始資料，淡出的筆記仍可用 `hippo search --include-decayed` 找到。

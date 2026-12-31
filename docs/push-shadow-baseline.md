@@ -7,6 +7,8 @@
 > 2. **凍結 query 集格式**：每個 query 附 BM25 top-12 候選、分數、相關性標註、標註者與方法。
 > 3. **`hippo shortlist eval`**：在凍結 query 集上輸出 Precision@3、Noise@3、Relevant-missed@12 與注入字元量，並提供門檻校準。
 >
+> 現況：push shadow 與第 6 節的 bounded delivery 都已內建、預設關閉；bounded delivery 尚未在任何 host 驗證。
+>
 > 非目標：本票**不**實際收窄 production 注入（要等 shadow 結果）；不接任何語意 judge 或 JEV；
 > 不改 recall／retrieval 的排序演算法（#117 另計）。
 
@@ -79,7 +81,7 @@ shortlist:
 ### 1.5 部署後開啟 shadow
 
 1. 確認部署版本已含本功能（`hippo --version`，並重新 `hippo install hooks` 讓 hook 腳本與套件一致）。
-2. 編輯 `~/.config/paulsha-hippo/config.yaml`，在既有 `shortlist:` 下加入 `push_shadow:` 區塊，將 `enabled` 設為 `true`（其餘鍵可先用預設）。config 是 create-only，升級不會自動補鍵，需手動加入（鍵名與預設值見 1.1，或參考套件內模板 `paulsha_hippo/atomizer/atomizer.yaml` 的 `shortlist.push_shadow`）。
+2. 編輯 `~/.config/paulsha-hippo/config.yaml`，在既有 `shortlist:` 下加入 `push_shadow:` 區塊，將 `enabled` 設為 `true`（其餘鍵可先用預設）。`hippo install all --force` 會補上缺少的鍵、保留已設定的值；只執行 `hippo install hooks` 時需手動加入（鍵名與預設值見 1.1，或參考套件內模板 `paulsha_hippo/atomizer/atomizer.yaml` 的 `shortlist.push_shadow`）。
 3. 設定每個 prompt 都會重讀，不需重啟服務。正常使用幾個 prompt 後確認 `<memory_root>/runtime/ledger/push_shadow.jsonl` 開始成長、`<memory_root>/log/hooks.log` 沒有 `push shadow` warning。
 4. 關閉：把 `enabled` 改回 `false`。shadow ledger 可直接保留或移走，其他 ledger 不依賴它。
 
@@ -125,7 +127,7 @@ jq -c 'select(.source == "read" or .kind == "applied")
 |---|---|---|
 | `id` | ✔ | 樣本內唯一。 |
 | `query` | ✔ | 查詢文字（非空）。 |
-| `candidates` | ✔ | BM25 top-12 經 hook 同一條候選路徑（同主題折疊、去除無 slice_id）後的候選，**依 hook 的注入順序**排列，0–12 筆；前 3 筆即現況 push 對全新 session 會注入的內容，0 筆代表現況不會注入。 |
+| `candidates` | ✔ | BM25 top-12 經 hook 同一條候選路徑（同主題折疊、去除無 slice_id）後的候選，**依 hook 的注入順序**排列，0–12 筆；前 3 筆即 BM25 排序下 push 對全新 session 會注入的內容（設定 decision model 或共用筆記後，實際注入的可能不同），0 筆代表現況不會注入。 |
 | `annotator`／`method` | | 覆寫頂層值。 |
 | `fts_query` | | `freeze` 產生的 FTS 淨化結果，說明用途。 |
 | `collapsed` | | `freeze` 記錄的同主題折疊對照（`{保留的 id: [被折疊的 id…]}`），被折疊者不在 `candidates` 內；稽核用途。 |
@@ -184,7 +186,7 @@ hippo shortlist freeze --memory-root <memory_root> --project <slug> \
 ```
 
 - 唯讀：不記 offered、不寫 memory root 任何檔案，也不呼叫 LLM。
-- 對每行 query 重現 prompt hook 對**全新 session** 的候選路徑：FTS 淨化 → `search()`（該 project、top-12、排除 decayed）→ 與 hook 共用的 `claim_candidates`（依 config 的 `shortlist.collapse_same_topic` 同主題折疊、去除無 slice_id 者）。`candidates` 的前 3 筆因此就是 hook 實際會注入的那幾則（測試以同一 memory root 比對 hook 注入的 id 與字元數），被折疊掉的 note 記在 `collapsed`。
+- 對每行 query 重現 prompt hook 對**全新 session** 的候選路徑：FTS 淨化 → `search()`（該 project、top-12、排除 decayed）→ 與 hook 共用的 `claim_candidates`（依 config 的 `shortlist.collapse_same_topic` 同主題折疊、去除無 slice_id 者）。`candidates` 的前 3 筆因此就是 BM25 排序下 hook 會注入的那幾則；設定 decision model 或共用筆記後，hook 會先重排或加入共用筆記，結果可能不同（測試以同一 memory root 比對 hook 注入的 id 與字元數），被折疊掉的 note 記在 `collapsed`。
 - 輸出 `relevant: null` 的待標註骨架；`chars` 與 `block_overhead_chars` 依 hook 的實際排版與同一個 redaction boundary 計算，並以結構化方式對齊各列（標題含換行、整列被 redaction 替換時仍精確；以固定佔位 session id 計，實際 session id 長度不同時只差常數）。
 - 不模擬 session 狀態：session 內去重（已 offer 過的不再 offer）與早停不在凍結樣本內，樣本代表的是「該 prompt 是 session 第一次注入」的情況。
 - 會讀 runtime config（`read_hint`、`collapse_same_topic`），請在與 hook 相同的 config 下執行；`eval` 則完全不讀 config。
@@ -216,7 +218,7 @@ python3 -m pytest tests/test_user_prompt_submit_hook.py tests/test_copilot_user_
 
 `test_shortlist_delivery.py` 以暫存 memory root、真 pipe 和 fork 子程序，在 reservation 前、reservation 後輸出前、ledger 前、ledger fsync 後 map 前終止；另覆蓋 EPIPE、partial write、同 session 去重、unknown 跨 flag-off 抑制及 ledger/map reconcile。兩個 wrapper 的 `test_bounded_wire_is_not_a_host_ack` 由 JSON stdin 呼叫實際 hook 程式，核對兩種 wire 與 attempt-bearing offered event；並確認沒有 `memory_usage` read。`test_no_ack_stays_unknown` 的 receipts 全是刻意無效的合成反例，包含無回執、摘要不符、read 早於登記、未授權、拒絕及 flag-off。這些測試不模擬或宣稱 host 收件。
 
-以每個 wrapper 的 stdout/wire 為輸出真值，逐項比對 `runtime/ledger/offered.jsonl` 的 `attempt_id`、tool、session、版本、候選 ID 順序及 locator；再比對 `runtime/wakeup/<encoded-tool>__<encoded-session>.offered.json` 的 `by_id` / `by_path`。`runtime/ledger/push_shadow.jsonl` 只核對 shadow 計量，不能改變 wire 或充當 ACK。若 crash 落在 ledger 後 map 前，下次同版 hook 依 attempt 修復 map；若落在完整輸出前或輸出狀態不明，session 保持 pending/unknown 並抑制自動注入。
+以每個 wrapper 的 stdout/wire 為輸出真值，逐項比對 `runtime/ledger/offered.jsonl` 的 `attempt_id`、tool、session、版本、候選 ID 順序及 locator；再比對 `runtime/wakeup/<encoded-tool>__<encoded-session>.offered.json` 的 `by_id` / `by_path`。bounded 路徑不寫 `runtime/ledger/push_shadow.jsonl`，不能用它核對。若 crash 落在 ledger 後 map 前，下次同版 hook 依 attempt 修復 map；若落在完整輸出前或輸出狀態不明，session 保持 pending/unknown 並抑制自動注入。
 
 ### 6.2 Host canary 記錄表
 
@@ -227,7 +229,7 @@ python3 -m pytest tests/test_user_prompt_submit_hook.py tests/test_copilot_user_
 | Claude | `UserPromptSubmit`, nested `hookSpecificOutput` | unverified | unverified | unverified | unavailable |
 | Copilot | `userPromptSubmitted`, `additionalContext` | unverified | unverified | unverified | unavailable |
 
-在隔離主機上先保存設定備份與當前 `git rev-parse HEAD` / 安裝 build receipt。只有 `shortlist.bounded_delivery: true` 且啟動環境同時宣告 `HIPPO_BOUNDED_DELIVERY_VERSION=1`、`HIPPO_BOUNDED_DELIVERY_HARD_TIMEOUT=1`、`HIPPO_BOUNDED_DELIVERY_NO_MIXED_WRITERS=1`、`HIPPO_BOUNDED_DELIVERY_FIFO=1`、`HIPPO_BOUNDED_DELIVERY_TIMEOUT_SECONDS=<硬截止秒數>` 才走新路徑。每一個 CLI 必須由其真實 host hook runner 執行 5 次隔離授權 canary，5/5 對上 stdout bytes、attempt ledger 與 host receipt；另做拒絕、阻塞、輸出前中止、輸出後中止及無回執。操作人員須在開始前記錄可驗證的 host/CLI 版本、實際 hook 執行路徑及硬 timeout 證據。沒有這些證據就停止在預設關閉；不以直接呼叫 Python hook 代替 host 驗收。
+在隔離主機上先保存設定備份與當前 `git rev-parse HEAD` / 安裝 build receipt。只有 `shortlist.bounded_delivery: true` 且啟動環境同時宣告 `HIPPO_BOUNDED_DELIVERY_VERSION=1`、`HIPPO_BOUNDED_DELIVERY_HARD_TIMEOUT=1`、`HIPPO_BOUNDED_DELIVERY_NO_MIXED_WRITERS=1`、`HIPPO_BOUNDED_DELIVERY_FIFO=1`、`HIPPO_BOUNDED_DELIVERY_TIMEOUT_SECONDS=<硬截止秒數>` 才走新路徑；flag 已開但宣告不齊時，hook 不注入任何內容，也不會退回原本的路徑。每一個 CLI 必須由其真實 host hook runner 執行 5 次隔離授權 canary，5/5 對上 stdout bytes、attempt ledger 與 host receipt；另做拒絕、阻塞、輸出前中止、輸出後中止及無回執。操作人員須在開始前記錄可驗證的 host/CLI 版本、實際 hook 執行路徑及硬 timeout 證據。沒有這些證據就停止在預設關閉；不以直接呼叫 Python hook 代替 host 驗收。
 
 執行記錄至少保存 `git rev-parse HEAD`、`python3 --version`、CLI 自己回報的版本、安裝套件/build receipt、兩個 hook 的實際絕對路徑及 SHA-256、config 檔路徑、host receipt 識別碼與每次 attempt/wire SHA-256。環境宣告必須由真實 hook runner 的啟動環境繼承，不能只在互動 shell 臨時 `export` 後直接執行腳本來替代 runner 測試。若 host 不提供 FIFO、硬逾時或對應 attempt 的內容摘要回執，將該 wrapper 記為 `unavailable`，維持預設關閉，不填入推測版本或合成收據。
 

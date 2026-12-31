@@ -7,10 +7,10 @@ Hippo 可匯入經操作者授權的 cortex/engineering-outcome/v1 JSONL 快照�
 先由獨立管道取得檔案 SHA-256，再明確指定檔案、授權 repo 及 Hippo memory root：
 
     sha256sum outcomes.jsonl
-    hippo outcome import --file outcomes.jsonl --sha256 <64-hex-sha256> --repo owner/project --memory-root ~/.hippo
-    hippo outcome replay --file outcomes.jsonl --sha256 <64-hex-sha256> --repo owner/project --memory-root ~/.hippo --from-line 1 --to-line 20
-    hippo outcome replay --file outcomes.jsonl --sha256 <64-hex-sha256> --repo owner/project --memory-root ~/.hippo --id outcome-0123456789abcdefabcd
-    hippo outcome show --memory-root ~/.hippo --repo owner/project
+    hippo outcome import --file outcomes.jsonl --sha256 <64-hex-sha256> --repo owner/project --memory-root ~/.agents/memory
+    hippo outcome replay --file outcomes.jsonl --sha256 <64-hex-sha256> --repo owner/project --memory-root ~/.agents/memory --from-line 1 --to-line 20
+    hippo outcome replay --file outcomes.jsonl --sha256 <64-hex-sha256> --repo owner/project --memory-root ~/.agents/memory --id outcome-0123456789abcdefabcd
+    hippo outcome show --memory-root ~/.agents/memory --repo owner/project
 
 Replay 必須選單一 outcome ID 或有界行號範圍。每次讀取都重新驗證整份快照摘要；重播不接受不同檔案內容。JSONL 壞行會以輸入摘要、行號和原因碼隔離，不保存原文。來源、事件、隔離結果及連續匯入 checkpoint 存於 runtime/ledger/outcome-binding.sqlite3；匯入各階段以 SQLite 交易提交，失敗可安全重試。
 

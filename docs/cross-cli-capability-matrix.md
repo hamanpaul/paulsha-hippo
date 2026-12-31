@@ -17,8 +17,9 @@
 
 ## usage feedback 對 retrieval / janitor 的影響
 
-- `read` 是同一 `(tool, logical session, slice_id)` 在合法 `offered` 之後，
-  由實際 Read tool 產生且落在觀測窗口內的事件；session citation 是由此
+- `read` 由讀檔工具，或帶 `--tool`／`--session-id` 的 `hippo show` 產生。同一
+  `(tool, logical session, slice_id)` 先有合法 `offered` 才計入 read_count；沒有先行
+  `offered` 的直接讀取不計次，但會延長保留期限。session citation 是由此
   attribution 派生的 session-level 指標。`applied` 仍只是 agent 的顯式
   acknowledgement，不是 read，也不是 citation proxy。
 - retrieval index rebuild 預設只聚合最近 30 天的合法 read（筆記到期淡出的判斷不受此限）；operator 或
@@ -34,8 +35,8 @@
   `max(captured_at, active_since_ts, valid last_read_at)`，由該專案最後一次
   開啟的日期往前推算 360 天，閒置專案的筆記不會淡出；read 只延長 active
   slice 的 retention，不會復活 decayed slice，也不能蓋過
-  `superseded` / definite `source_invalid`。future 或窗口外 read 不構成
-  retention evidence。
+  `superseded` / definite `source_invalid`。janitor 採計所有過去的合法 read，
+  未來時間的 read 不算；30 天窗口只用於搜尋加分。
 - ledger 解析採 binary per-line UTF-8 fail-soft：單一壞行、metadata/open/read
   I/O 錯誤只增加固定鍵的 bounded diagnostics，其他合法行仍會處理；
   scanner 只在 counter 大於零時輸出一則彙整 warning。ledger 全程唯讀。

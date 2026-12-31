@@ -35,7 +35,8 @@ decision model 是短清單的主要排序；BM25 是 fallback，只在沒設定
 | 沒有收據 | `hippo doctor` 會寫原因；候選不超過 3 則時本來就不呼叫 |
 | `env-file-permissions` | `chmod 600` |
 | `out-of-scope` | 專案不在允許清單，問使用者要不要加 |
-| `blocked`、`notes-blocked` | 命中憑證、個人目錄路徑、IP、email 或私有字詞；不要為了送出而放寬規則 |
+| `blocked`、`notes-blocked` | 命中憑證、個人目錄路徑、私有 IP、email 或私有字詞；不要為了送出而放寬規則 |
+| `deny-terms-unreadable` | 私有字詞清單的路徑讀不到，或檔案是空的 |
 | `notes-unreadable` | 筆記檔讀不到；檢查索引路徑是否屬於目前的 `memory_root`（`hippo index verify`） |
 | `timeout` | 看 `wall_ms`，必要時調高 `HIPPO_DECISION_MODEL_TIMEOUT_SECONDS`（上限 8） |
 | `transport`、`invalid_output` | 檢查端點、token 是否有效，以及回應格式 |

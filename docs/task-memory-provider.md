@@ -50,7 +50,7 @@ fetch 重新核對來源授權、registry project、task/project、manifest cano
 |---:|---|---|
 | 10 | `permission-denied` | allowed evidence source 未授權，或讀取被作業系統拒絕 |
 | 11 | `timeout` | provider 超過執行期限 |
-| 12 | `scope-mismatch` | repo 與 host scope 不符、registry 無唯一對應或路徑越界 |
+| 12 | `scope-mismatch` | repo 與 host scope 不符、registry 無唯一對應、路徑越界，或 manifest 的 schema、task ID、project 與 request 不符 |
 | 13 | `hash-mismatch` | note bytes 或 content version 與 manifest 不符 |
 | 14 | `unsupported-schema` | request schema major 不支援 |
 | 15 | `manifest-mismatch` | manifest 無效、注入 locator，或 note 不在本次 manifest |
@@ -69,11 +69,11 @@ fetch 重新核對來源授權、registry project、task/project、manifest cano
 
 ## JEV System One 正式排序與回退
 
-`provide` 預設採用 `r75`。僅當 repo 與 registry slug 都符合公開的 `github.com/hamanpaul/paulsha-cortex` 時才啟用。其他專案直接交付 A，沒有模型呼叫或正式重排收據。一般提示注入與 `hippo recall` 不走此路徑。
+`provide` 預設採用 `r75`。僅當 repo 與 registry slug 都符合公開的 `github.com/hamanpaul/paulsha-cortex` 時才啟用。其他專案直接交付 A，沒有模型呼叫或正式重排收據。一般推薦與 `hippo recall` 不走此路徑，它們的重排見 [decision model](decision-model.md)。
 
-**升級注意**　已設定私有字詞清單與 TypeSafe 存取憑證的環境，若省略模式，合格任務會將 intent、候選標題及內文前 800 字元送到 TypeSafe System One。僅在已核准外送的環境提供這兩項設定。原有 `ab` 或 `shadow` 設定會繼續生效，移除設定或明確指定 `r75` 才切換到正式排序。撤銷授權或要停用時，在呼叫端設 `HIPPO_TASK_MEMORY_RERANK=off`。
+**升級注意**　呼叫端環境已設定 `HIPPO_TASK_MEMORY_RERANK_DENY_TERMS`，而且有 `decision-model.env` 或 `TYPESAFE_API_KEY` 的環境，若省略模式，合格任務會將 intent、候選標題及內文前 800 字元送出：有 `decision-model.env` 時送到該檔的端點，否則送到 TypeSafe System One。該檔的 `HIPPO_DECISION_MODEL_PROJECTS` 與 `HIPPO_DECISION_MODEL_DENY_TERMS` 在這條路徑都不生效。僅在已核准外送的環境提供這些設定。原有 `ab` 或 `shadow` 設定會繼續生效，移除設定或明確指定 `r75` 才切換到正式排序。撤銷授權或要停用時，在呼叫端設 `HIPPO_TASK_MEMORY_RERANK=off`。
 
-1. 每個合格任務都同步執行下述 A/B 流程中的 R75 路徑，略過雜湊分組。每次最多 12 次平行評分，模型為 `jev-1.13.0`。禁止送出的候選保留原位。
+1. 每個合格任務都同步執行下述 A/B 流程中的 R75 路徑，略過雜湊分組。每次最多 12 次平行評分，預設模型為 `jev-1.13.0`，有 `decision-model.env` 時用該檔的模型。禁止送出的候選保留原位。
 2. 缺少必要設定、任務命中禁止詞、可送出候選少於兩則、模型錯誤或單次評分逾時，交付原本 A 的結果。整個 provider 超時仍回傳 exit 11。
 3. 正式收據沿用下方檔案與欄位，額外標記 `mode=r75`。核對 `applied_arm`、`fallback` 及交付 manifest 雜湊。統計 A/B 時請排除正式收據。排序生效不代表下游已使用記憶。
 4. `note_fetch` 仍逐一檢查 manifest 成員、範圍及內容雜湊。正式排序和 A/B 的 R75 組從同專案前 12 名定位已交付項目，不再次呼叫 JEV。請在 provide 與 fetch 間保持相同模式及分組設定。

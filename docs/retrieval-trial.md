@@ -1,5 +1,7 @@
 # 離線檢索試驗工具
 
+試驗結果為 no-go，見 [hybrid-trial](hybrid-trial.md)。
+
 模組只處理明確傳入的合成快照、題目、候選及標籤；不讀取 ledger、私人記憶、網路或系統時鐘。禁止將未授權資料放入 fixture。現行 `h2_offline` 凍結格式與 task memory provider 不由本工具讀寫。
 
 ## 建立隔離 CJK 索引

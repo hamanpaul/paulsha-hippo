@@ -8,6 +8,9 @@
 > 三組吃同一份 BM25 top-12 候選。本文件定義這份候選怎麼產生、怎麼凍結、有哪些限制。
 > 規格來源是 #148 的 2026-09-27 登錄留言。
 
+> **結論：** 用模型篩成 0–3 則的兩輪（第 8、10 節）都沒過門檻，未採用。只重排、不篩選的 R75 通過（第 12 節），
+> 2026-12-15 起是公開 paulsha-cortex 任務的預設排序，見 [task-memory-provider](task-memory-provider.md)。
+
 ## 1. 工具
 
 ```bash
@@ -122,7 +125,7 @@ hippo h2 score --frozen <…> --gold <gold.json> --split-file <…> --split hidd
 
 | 組 | 看到的候選 | 選法 |
 |---|---|---|
-| A | 全部凍結候選 | BM25 前 3（線上現況，不經送出前過濾） |
+| A | 全部凍結候選 | BM25 前 3（基準線，不經送出前過濾） |
 | B | 可送出的候選 | Claude（`sonnet`）一次看完，回 0–3 則 |
 | C | 可送出的候選 | JEV（`jev-1.13.0`）每則一題 yes／no，yes 者依 BM25 名次取前 3，全 no 回 0 則 |
 
@@ -330,9 +333,4 @@ hippo h2 score --protocol v5 --split qualification --frozen <…> --gold <…> -
 - **全體題目：** 掃描 90 題，empty 比例 31%；每次 pull 平均送出的相關 slot 數，A 0.98 → R75 1.31。
 - **範圍：**
   - 只證明「以 BM25 top-12 為前提，R75 排序更符合凍結的相關性標準」，不代表產品有價值。
-  - production 的 #857 provider 用 `moc.search` 正式排序、只取 top-3，和本 benchmark 的純 BM25 A 不同。相對 production A 的實際提升，要到 Q2 的 live 隨機對照才能判定。
-- **下一步：**
-  1. #857 A 路徑依 cortex 的 canary 節奏開啟，並量使用鏈基準；
-  2. Q1 shadow；
-  3. Q2 randomized；
-  4. Q3。
+  - A 是純 BM25，不等於正式排序。實際工作中的提升要用隨機對照才能判定，目前沒有這項資料。

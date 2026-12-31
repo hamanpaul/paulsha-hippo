@@ -1,18 +1,42 @@
-# Ownership-manifest install and upgrade boundary
+# 安裝與升級
 
-The release package ships `paulsha_hippo/install-manifest.json`. It is the
-only authority for files that `hippo install all` may create, update, retire,
-or compensate. A target drift that is not explained by the previous Hippo
-state blocks the transaction, even when `--force` is present.
+## 一般升級
 
-```text
-hippo install all --force --dry-run --target-root <config-root>
-hippo install all --force --target-root <config-root> \
-  --runtime-plan <reviewed-runtime.json>
+```bash
+systemctl --user stop paulsha-hippo-dream.timer      # 不再觸發新的一輪
+flock ~/.agents/memory/runtime/locks/dream.lock true # 等進行中的 dream 結束
+pipx install --force git+https://github.com/hamanpaul/paulsha-hippo@v1.0.4
+hippo install hooks
+hippo install service --enable                       # 更新服務檔並重新啟用排程
+hippo doctor
 ```
 
-The transaction writes an owned state file and a write-ahead journal below the
-target. Exclusive files receive Hippo-only preimages. Shared JSON files never
+- 只執行 `pipx install` 不會更新 hooks 與服務，`hippo doctor` 會報 `build mismatch`。
+- hooks 更新後，Codex CLI 要在 `/hooks` 重新信任。
+- `hippo install all --force` 以單一交易完成 hooks、服務與設定遷移，失敗時自動回復；加 `--dry-run` 可先看範圍。
+  它需要 systemd user service、沒有其他 hippo 程序在執行，並會實際呼叫每個啟用中的蒸餾 CLI，任何一個失敗就中止。
+- 升級或回到舊版前，先看[各版 Release 說明](https://github.com/hamanpaul/paulsha-hippo/releases)的注意事項。
+
+以下是安裝與升級交易的詳細規則。
+
+## Ownership-manifest install boundary
+
+The release package ships `paulsha_hippo/install-manifest.json`, which declares
+what `hippo install all` may touch. `config.yaml` is create-only: an existing
+file is kept, then migrated and given absolute backend paths by the install
+flow. Hooks, service, timer, and registry producer are updated by the runtime
+plan. If a manifest lists exclusive files, drift that is not explained by the
+previous Hippo state blocks the transaction, even when `--force` is present.
+
+```text
+hippo install all --force --dry-run
+hippo install all --force
+```
+
+The transaction writes `.hippo-install-state.json` below the target. The
+write-ahead journal and backups live in a separate transaction root, by default
+`hippo-install-<random>` in the system temporary directory; `--transaction-root`
+overrides it. Exclusive files receive Hippo-only preimages. Shared JSON files never
 receive a whole-file backup: only the declared owned entries and their inverse
 patch are recorded. Rollback first checks that each owned key still has the
 expected post-apply value; a concurrent operator edit returns
@@ -23,12 +47,16 @@ ledgers, retrieval indexes, recovery manifests, generated project registry,
 shell startup files, external launcher/config roots, and credential stores.
 Unknown stale-looking files are preserved.
 
-A real apply requires a reviewed runtime plan containing tokenized commands
-for every writer/service phase and every compensation phase.  Omitting it
-fails before mutation.  Dry-run may omit the plan to inspect filesystem
-ownership alone.  The plan is validated without a shell, inherited manager
+Without `--runtime-plan`, the packaged `install-runtime-plan.json` is used. It
+is bound to the packaged manifest and applies only to the canonical config root
+(`~/.config/paulsha-hippo` by default); any other `--target-root` is dry-run
+only.  A custom `--manifest` or target needs a reviewed runtime plan with
+tokenized commands for every writer/service phase and every compensation
+phase.  The plan is validated without a shell, inherited manager
 environment, or command interpolation; doctor and enabled-profile probes are
 mandatory post-apply gates.
+
+## Artifact upgrade transaction
 
 The independent artifact runner is a staged, resumable transaction.  A plan
 must include tokenized, allowlisted argv for every deployment phase and for
