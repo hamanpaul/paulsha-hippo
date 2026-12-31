@@ -8,14 +8,14 @@
 - **不綁 vendor**：Claude Code、Codex、Copilot CLI 共用同一份筆記。
 - **有來源、會退場**：每則筆記都能追到原 session；被新版取代，或超過 360 天沒有讀取或更新，就停止推薦（從專案最後一次開啟的日期往前算，閒置專案不受影響）。
 - **看得到效果**：推薦、讀取、採用都留紀錄，可用 `hippo usage funnel` 查。
-- **資料在本機**：只有蒸餾 CLI 和選用的 decision model 會收到內容，送出前先遮蔽。
+- **資料在本機**：內容只會送到蒸餾 CLI，以及你設定的重排服務；送出前先遮蔽。
 
 ```text
 session → hooks → importer → atomize 蒸餾 → 原子筆記 → 檢索索引 → 推薦回 agent
                                  └─ dream 每小時執行：蒸餾、淡出、重建索引 ─┘
 ```
 
-[互動式架構圖](docs/architecture/architecture.html)（下載後用瀏覽器開啟；依據見 [`facts.json`](docs/architecture/facts.json)）
+[互動式架構圖](docs/architecture/architecture.html)（下載後用瀏覽器開啟；依據見[事實檔](docs/architecture/facts.json)）
 
 ## 成績
 
@@ -48,7 +48,7 @@ hippo doctor                      # 健檢
 | Host | 收集 session | 自動推薦 |
 |---|---|---|
 | Claude Code、Copilot CLI | ✅ | 每次提問 |
-| Codex | ✅ | session 開始時附上 `hippo recall` 指引 |
+| Codex | ✅ | session 開始時附上 `hippo recall` 指引，是否送達模型未證實 |
 | Grok | 隨包提供，尚未證實 | 尚未證實 |
 
 ## Usage

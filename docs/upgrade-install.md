@@ -3,14 +3,17 @@
 ## 一般升級
 
 ```bash
+systemctl --user stop paulsha-hippo-dream.timer      # 等進行中的 dream 結束
 pipx install --force git+https://github.com/hamanpaul/paulsha-hippo@v1.0.4
-hippo install all --force --dry-run   # 先看會改哪些檔案
-hippo install all --force             # 更新 hooks、服務與設定，並實際呼叫一次啟用中的蒸餾 CLI
+hippo install hooks
+hippo install service --enable                       # 更新服務檔並重新啟用排程
 hippo doctor
 ```
 
 - 只執行 `pipx install` 不會更新 hooks 與服務，`hippo doctor` 會報 `build mismatch`。
 - hooks 更新後，Codex CLI 要在 `/hooks` 重新信任。
+- `hippo install all --force` 以單一交易完成 hooks、服務與設定遷移，失敗時自動回復；加 `--dry-run` 可先看範圍。
+  它需要 systemd user service、沒有其他 hippo 程序在執行，並會實際呼叫每個啟用中的蒸餾 CLI，任何一個失敗就中止。
 - 升級或回到舊版前，先看[各版 Release 說明](https://github.com/hamanpaul/paulsha-hippo/releases)的注意事項。
 
 以下是安裝與升級交易的詳細規則。
