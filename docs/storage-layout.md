@@ -47,7 +47,7 @@ store 放在同步樹**外**的真實目錄；只有需要在 Obsidian 呈現的
 | B | store 實體就在 vault 內：memory_root 本身是 vault 內的真實目錄（例如 config 的 `memory_root` 直接設成 vault 路徑），或 memory_root 的上層目錄經 symlink 進 vault | **不要套用本流程**，見文末「佈局 B」 |
 | — | store 已不在任何同步樹內 | 不需遷移 |
 
-以下每個程式區塊都是自足的 `bash -eu <<'SH' … SH`：整段貼進終端機執行，變數在區塊內重新設定，前置判斷不成立時只會結束該子 shell，不影響目前的 shell。開頭的 `MEMROOT`／`VAULT` 請改成實際值：`MEMROOT` 是 hippo 實際使用的 memory_root（`hippo doctor` 開頭列出的 `memory_root`，也是 dream unit 的 `--memory-root`），`VAULT` 是 vault 根目錄。
+以下每個程式區塊都是自足的 `bash -eu <<'SH' … SH`：整段貼進終端機執行，變數在區塊內重新設定，前置判斷不成立時只會結束該子 shell，不影響目前的 shell。開頭的 `MEMROOT`／`VAULT` 請改成實際值：`MEMROOT` 是 hippo 實際使用的 memory_root（`hippo doctor` 開頭列出的 `memory_root`；dream unit 固定使用 `~/.agents/memory`，不會跟著 `config.yaml` 改），`VAULT` 是 vault 根目錄。
 
 ### 0. 判斷佈局與基線（唯讀）
 
@@ -80,6 +80,7 @@ SH
 systemctl --user show obsidian-sync.service -p MemoryCurrent -p MemoryPeak   # 遷移前基線
 hippo doctor
 systemctl --user stop paulsha-hippo-dream.timer paulsha-hippo-dream.service
+systemctl --user stop paulsha-hippo-skillopt.timer paulsha-hippo-skillopt.service 2>/dev/null || true   # 啟用過每週 skillopt 才有
 systemctl --user stop obsidian-sync-healthcheck.timer obsidian-sync.service   # healthcheck 會自動拉起 sync，一併停
 # 結束正在跑的 agent CLI session（hooks 會寫 inbox／runtime），必要時一併停 cortex 等外部寫入者
 pgrep -af 'paulsha_hippo|hippo ' || echo "無 hippo 進程"
@@ -139,6 +140,7 @@ hippo dream run --dry-run --memory-root ~/.agents/memory
 ```bash
 systemctl --user start obsidian-sync.service obsidian-sync-healthcheck.timer
 systemctl --user start paulsha-hippo-dream.timer
+# 原本有啟用每週 skillopt 才執行：systemctl --user start paulsha-hippo-skillopt.timer
 find ~/notes -type f | wc -l                            # 掃描面積應大幅下降
 systemctl --user show obsidian-sync.service -p MemoryCurrent -p MemoryPeak   # 觀察數個整點
 ```
@@ -194,10 +196,10 @@ SH
 shared_knowledge: ~/vault/hippo-shared
 ```
 
-之後每輪 dream 會：
+之後每輪 dream 在本機索引建立成功後會（失敗時這一輪不同步）：
 
-1. 把本機可推薦的筆記複製到 `<shared_knowledge>/<本機主機名>/`；不再可推薦的會移除。原本的筆記不動。
-2. 讀取其他子資料夾，另建 `runtime/indexes/shared.db`，供提問時的推薦、`hippo recall` 與 `hippo search --project` 使用。
+1. 讀取其他子資料夾，另建 `runtime/indexes/shared.db`，供提問時的推薦、`hippo recall` 與 `hippo search --project` 使用。
+2. 把本機可推薦的筆記複製到 `<shared_knowledge>/<本機主機名>/`；不再可推薦的會移除。原本的筆記不動。
 
 各台對同一個 repo 的命名可以不同，以名稱最後一段對應。結果記在 dream 紀錄 `moc` 階段的 `shared`：`exported` 是已複製出去的筆數，`notes` 是收到的筆數，`skipped` 是略過的檔案數。
 
@@ -232,15 +234,15 @@ shared_knowledge: ~/vault/hippo-shared
 | `archive/fragments/` | promote 後搬離 `_slices` 的 fragment（atomizer 衍生副本） | 對應 session 已落成即可回收 |
 | `archive/queue/` | importer 截取的 raw capture payload | **一律保留** |
 
-`archive/sessions` 與 `archive/fragments` 在程式內沒有任何讀取端，且可由 raw capture 重建；`archive/queue` 則是 importer 的 frozen raw 來源，無法重建，並被下列既有流程直接讀取，刪除任何一份都會打斷它們：
+沒有任何流程以 `archive/sessions` 與 `archive/fragments` 為資料來源（atomizer 只在避免重名與刪除 no-findings 時比對內容），而且可由 raw capture 重建；`archive/queue` 則是 importer 的 frozen raw 來源，無法重建，並被下列既有流程直接讀取，刪除任何一份都會打斷它們：
 
-- `hippo recovery plan|apply|resume|rollback`：plan 以 `archive/queue/*.json` 為來源並把每份 source 的 hash 釘進 manifest；apply／resume／rollback 驗 pin 時缺任何一份即 `source pin drift`，`--source-manifest` 重新規劃時缺檔即 `source authority file is missing`。
+- `hippo recovery plan|apply|resume|rollback`：plan 以 `archive/queue/<月份>/*.json` 為來源並把每份 source 的 hash 釘進 manifest；apply／resume／rollback 驗 pin 時缺任何一份即 `source pin drift`，`--source-manifest` 重新規劃時缺檔即 `source authority file is missing`。
 - `python -m paulsha_hippo.importer.backfill`：從 `archive/queue` 重新 extract inbox 內容。
-- janitor 的 `check_provenance_path`：透過 knowledge 的 `provenance.path` 讀／驗 queue payload。
+- 直接執行 `hippo janitor scan` 時的 `check_provenance_path`（排程 dream 不做這項檢查）：透過 knowledge 的 `provenance.path` 讀／驗 queue payload。
 
 保留規則：
 
-- **沒有值得留的內容（`no-findings`）**：atomizer 判定後直接刪除這次的 session 文件與 fragment，不進 archive；`archive/queue` 的 raw capture 仍在。
+- **沒有值得留的內容（`no-findings`）**：atomizer 判定後，直接刪除這次的 fragment，以及 split 時已移入 `archive/sessions` 的 session 文件；`archive/queue` 的 raw capture 仍在。
 - **已寫成筆記（`promoted`）**：至少保留 365 天，之後也不會自動刪除。不帶 `--apply` 執行 `hippo archive gc` 會列出滿期的檔案，這份清單就是待確認區；確認後再加 `--apply` 才刪。
 - `knowledge/` 的筆記不在本指令範圍，任何情況都不會被刪。
 
@@ -273,7 +275,7 @@ hippo archive gc --memory-root ~/.agents/memory --apply --list-out /tmp/archive-
 | `unattributable` | 無法歸因：命名不符、processing ledger 查無此 session、或多個 session 撞同一前綴 |
 | `not-landed:<state>` | 尚未落成：`split`、`parked`、`quarantined`、`no-findings`（未加旗標時）等 |
 | `pending-inbox` | inbox 仍有該 session 的文件或 `_slices` fragment（可能待重新蒸餾） |
-| `provenance-pinned` | 被 knowledge／inbox 的 `provenance.path` 引用（不論子樹的防線）；刪除會讓 provenance 懸空，janitor `check_provenance_path` 會把該 knowledge 誤判 `source_invalid` |
+| `provenance-pinned` | 被 knowledge／inbox 的 `provenance.path` 引用（不論子樹的防線）；刪除會讓 provenance 懸空，直接執行 `hippo janitor scan` 時 `check_provenance_path` 會把該 knowledge 誤判 `source_invalid` |
 | `retention-window` | 仍在保留窗內 |
 | `unknown-landed-at` | 落成事件時間戳無法解析 |
 | `attribution-mismatch` | 檔名歸屬與 frontmatter 不一致 |

@@ -3,19 +3,21 @@
   "document_type": "architecture-facts",
   "repository": {
     "url": "https://github.com/hamanpaul/paulsha-hippo",
-    "revision": "2ad12050be6262f2ddeef2af512d1361fa53161c"
+    "revision": "67a858d2724f0fe360c7cb7a88139e0941d65094"
   },
   "scope": {
-    "name": "Hippo 高階執行期記憶生命週期",
+    "name": "Hippo 執行期記憶生命週期",
     "includes": [
-      "agent session 擷取與 importer ingress",
-      "atomization、外部 headless backend 與 publication",
-      "dream 維護、ledger、MOC/FTS index 與 wakeup/recall 回灌"
+      "agent session 擷取與匯入",
+      "atomize、外部蒸餾 CLI 與發布",
+      "dream 維護、ledger、索引、共用筆記與記憶回送",
+      "外部任務端的 task memory 協定"
     ],
     "excludes": [
-      "安裝、升級與 release packaging 細節",
-      "一次性 migration 與 recovery 子命令內部",
-      "tests、歷史 plans 與 archived OpenSpec changes"
+      "安裝、升級與發版流程",
+      "一次性遷移、recovery、封存清理與離線評測命令",
+      "離線工程結果匯入",
+      "tests、歷史 plans 與已封存的 OpenSpec changes"
     ]
   },
   "components": [
@@ -23,16 +25,16 @@
       "id": "agent-hosts",
       "label": "Agent Hosts",
       "type": "external",
-      "responsibility": "執行 Claude、Codex 與 Copilot session，產生待擷取內容並消費回灌記憶。",
-      "sublabel": "agent runtimes",
-      "basis": "declared",
+      "responsibility": "執行 agent session，產生待擷取的內容，並使用 Hippo 送回的記憶。",
+      "sublabel": "Claude／Codex／Copilot／Grok",
+      "basis": "observed",
       "evidence": [
         {
-          "path": "README.md",
-          "line": 23,
-          "end_line": 26,
-          "excerpt_sha256": "ba421fe35d65e6d063289acd3860a3d1aa6fd6a217fa8ac11e1c9e44c8b780dc",
-          "claim": "README 宣告支援的三種 host 與隨包提供的 session hooks。"
+          "path": "paulsha_hippo/hooks/install.sh",
+          "line": 206,
+          "end_line": 212,
+          "excerpt_sha256": "98e18ebb69b8e70c94654e2a996a05c1b9d956ff07cbed47a2405074d37bbf7f",
+          "claim": "安裝程式為四種 host 佈署隨包 session hooks。"
         }
       ]
     },
@@ -40,42 +42,80 @@
       "id": "atomizer",
       "label": "Atomizer",
       "type": "backend",
-      "responsibility": "將 inbox session 確定性拆分、promotion、驗證並發布為原子 knowledge slices。",
-      "sublabel": "split → promote → publish",
+      "responsibility": "把 inbox session 切分、蒸餾、驗證，並發布成原子筆記。",
+      "sublabel": "切分 → 蒸餾 → 發布",
       "basis": "observed",
       "evidence": [
         {
           "path": "paulsha_hippo/atomizer/pipeline.py",
-          "line": 1241,
-          "end_line": 1258,
-          "excerpt_sha256": "149898a3229df036bff2c06e499f900558a59fef755699c0df996bc5b39141b1",
-          "claim": "Atomizer run 依序執行 split pass 與 promote pass。"
+          "line": 1279,
+          "end_line": 1308,
+          "excerpt_sha256": "e827d3ebcc25af144c0811ff05b8abb159aeb44f6f39f397535572e9779e1e33",
+          "claim": "Atomizer 先復原未完成的發布，再依序執行 split 與 promote。"
+        }
+      ]
+    },
+    {
+      "id": "decision-model",
+      "label": "Decision Model",
+      "type": "external",
+      "responsibility": "為檢索候選評分以調整順序；屬選用的外部服務。",
+      "sublabel": "選用；失敗沿用 BM25",
+      "basis": "observed",
+      "evidence": [
+        {
+          "path": "paulsha_hippo/decision_model.py",
+          "line": 1,
+          "end_line": 5,
+          "excerpt_sha256": "8defad44c85ec9f3ab3cd47f025c4212f867561cec5b03d559cb15f72793e2fd",
+          "claim": "沒設定、不能送出或失敗時沿用 BM25 順序；收據不記內文與 token。"
+        },
+        {
+          "path": "paulsha_hippo/decision_model.py",
+          "line": 53,
+          "end_line": 55,
+          "excerpt_sha256": "7c11ddff81b0ad03b02225dffc5d093054b3379e30e1298894022e2566bb0d82",
+          "claim": "只有設定允許的專案會送出。"
         }
       ]
     },
     {
       "id": "dream-orchestrator",
-      "label": "Dream Orchestrator",
+      "label": "Dream",
       "type": "backend",
-      "responsibility": "在單一 writer gate 下協調 atomize、janitor、followups 與 MOC/index 維護。",
-      "sublabel": "scheduled consolidation",
+      "responsibility": "在單一 writer 鎖下依序執行 atomize、janitor、follow-up 驗證與 MOC／索引維護。",
+      "sublabel": "每小時整理，單一 writer",
       "basis": "observed",
       "evidence": [
         {
           "path": "paulsha_hippo/dream/cli.py",
-          "line": 111,
-          "end_line": 130,
+          "line": 118,
+          "end_line": 137,
           "excerpt_sha256": "b9fccefa65ef3ac6424f29e724cbf14f2c1ec545083e8155937be04b35cb351e",
-          "claim": "Dream 建立並執行 atomize pass，保留執行結果供後續 reconciliation。"
+          "claim": "Dream 執行 atomize，並保留結果供後續核對。"
+        },
+        {
+          "path": "paulsha_hippo/dream/cli.py",
+          "line": 139,
+          "end_line": 157,
+          "excerpt_sha256": "5e2dd374cbfc357a34e1f9857c7f732c92df555472cad66ca2a4f2abedda914e",
+          "claim": "Dream 執行 janitor 掃描。"
+        },
+        {
+          "path": "paulsha_hippo/dream/cli.py",
+          "line": 178,
+          "end_line": 184,
+          "excerpt_sha256": "72de4228f6cbab43ab3078f300ee57457a9bc787cf42b1fc40164668e1d55859",
+          "claim": "Dream 執行 MOC 與索引維護。"
         }
       ]
     },
     {
       "id": "external-backends",
-      "label": "External Headless CLIs",
+      "label": "蒸餾 CLI",
       "type": "external",
-      "responsibility": "依宣告式 profile 在隔離 subprocess 中接收 stdin prompt 並回傳 promotion proposal。",
-      "sublabel": "tiered profiles + fallback",
+      "responsibility": "依宣告式 profile 在隔離 subprocess 接收 prompt 並回傳蒸餾提案。",
+      "sublabel": "依 profile 順序備援",
       "basis": "observed",
       "evidence": [
         {
@@ -83,7 +123,7 @@
           "line": 71,
           "end_line": 97,
           "excerpt_sha256": "4194ed1c9b24239bb4b4a12dd327d33705ceee18db373f2bb989727dacb1ec45",
-          "claim": "Agent client 以 allowlisted environment、stdin prompt 與空暫存 cwd 執行外部 CLI。"
+          "claim": "Agent client 以允許清單環境變數、stdin prompt 與空暫存目錄執行外部 CLI。"
         }
       ]
     },
@@ -91,16 +131,16 @@
       "id": "importer",
       "label": "Importer",
       "type": "backend",
-      "responsibility": "解析與去敏 queue payload，決定 project/bucket/idempotency，再原子落盤 inbox 與 import ledger。",
-      "sublabel": "normalize + classify + persist",
+      "responsibility": "解析並遮蔽佇列內容，決定專案與分類，再原子寫入 inbox 與 import ledger。",
+      "sublabel": "正規化＋遮蔽＋分類",
       "basis": "observed",
       "evidence": [
         {
           "path": "paulsha_hippo/importer/pipeline.py",
-          "line": 669,
-          "end_line": 700,
-          "excerpt_sha256": "8dbd758d4d15296a9cd99a5226e15d00c7e469449fb99a3979628f2fbee33849",
-          "claim": "Importer 在鎖內 archive queue、原子寫 inbox、append ledger 並移除已處理 queue。"
+          "line": 710,
+          "end_line": 731,
+          "excerpt_sha256": "87cdb58592ca84b69bfc597ccb9616aac4fed9272de2e5bf9046ab504e683644",
+          "claim": "Importer 在鎖內封存原始 payload、寫 inbox、記 ledger，再移除佇列檔。"
         }
       ]
     },
@@ -108,50 +148,57 @@
       "id": "inbox-store",
       "label": "Raw Inbox",
       "type": "database",
-      "responsibility": "保存依 bucket、tool、日期分流的 normalized session markdown，等待 atomization。",
-      "sublabel": "memory_root/inbox",
+      "responsibility": "保存正規化後的 session，等待 atomize。",
+      "sublabel": "inbox/",
       "basis": "observed",
       "evidence": [
         {
           "path": "paulsha_hippo/importer/pipeline.py",
-          "line": 565,
-          "end_line": 573,
-          "excerpt_sha256": "9710f0164024b591f29672dc1a8c4fc9a006dfcf50a810a37c7edbfb7bb29a3c",
-          "claim": "Importer 依分類、工具與日期決定 inbox markdown 路徑。"
+          "line": 593,
+          "end_line": 601,
+          "excerpt_sha256": "180b0dcb7b0a9925b7fd1fce0572558823be03b064555f6a03e9d0cbdb02d1d0",
+          "claim": "依分類、工具與日期決定 inbox 路徑。"
         }
       ]
     },
     {
       "id": "knowledge-store",
-      "label": "Knowledge Store",
+      "label": "Knowledge",
       "type": "database",
-      "responsibility": "以 content-derived slice ID 保存已提交的原子知識與 provenance。",
-      "sublabel": "memory_root/knowledge",
+      "responsibility": "保存已發布的原子筆記與來源資訊。",
+      "sublabel": "knowledge/ 原子筆記",
       "basis": "observed",
       "evidence": [
         {
           "path": "paulsha_hippo/atomizer/pipeline.py",
-          "line": 654,
-          "end_line": 704,
-          "excerpt_sha256": "23b699bfdb1600b6506b3dddb38d306f2a516b69e64b5b5bd01ea9dfc442597a",
-          "claim": "Publication transaction 以 content identity 建立 knowledge target，prepare 後 commit。"
+          "line": 642,
+          "end_line": 671,
+          "excerpt_sha256": "de55b8474030f467ccbf409d75d852979c8d744082aa2506055db38bb1d16a21",
+          "claim": "以內容識別碼決定筆記路徑，內容相同時沿用原檔。"
         }
       ]
     },
     {
       "id": "retrieval-index",
-      "label": "MOC / Retrieval Index",
+      "label": "MOC／檢索索引",
       "type": "database",
-      "responsibility": "將有效 knowledge slices 建成 MOC 與 SQLite FTS5 index，供 project-scoped recall。",
-      "sublabel": "retrieval.db + MOCs",
+      "responsibility": "把有效筆記建成 MOC 與全文索引；啟用共用時另建混合索引。",
+      "sublabel": "SQLite FTS5（BM25）",
       "basis": "observed",
       "evidence": [
         {
           "path": "paulsha_hippo/moc/search.py",
-          "line": 51,
-          "end_line": 68,
+          "line": 251,
+          "end_line": 268,
           "excerpt_sha256": "bd676de876d287bbe6c76a2147ae68550c86379afefe675df4144e829cc61496",
-          "claim": "Search 模組定義 canonical retrieval DB、coverage 與 writer lock 路徑。"
+          "claim": "定義檢索索引、coverage 與寫入鎖路徑。"
+        },
+        {
+          "path": "paulsha_hippo/moc/shared_index.py",
+          "line": 74,
+          "end_line": 110,
+          "excerpt_sha256": "6d864b97b8b24325ec9df2f6642c2a75841deee7dd5f2c8a1a41561c19f721ce",
+          "claim": "用其他電腦的筆記與本機索引建出混合索引。"
         }
       ]
     },
@@ -159,24 +206,31 @@
       "id": "runtime-ledgers",
       "label": "Runtime Ledgers",
       "type": "database",
-      "responsibility": "以 append-only 記錄保存 import、processing、publication、dream 與 usage 生命週期證據。",
+      "responsibility": "以 append-only 紀錄保存匯入、發布、淡出、dream 與使用證據。",
       "sublabel": "runtime/ledger/*.jsonl",
       "basis": "inferred",
-      "reasoning": "Importer 與 Dream 各自在 runtime 流程中 append 不同 ledger；高階架構將這些同根、append-only 的權威記錄歸為一個資料元件。",
+      "reasoning": "Importer、janitor 與 dream 各自寫不同的 ledger；這些檔案同根且只追加，高階架構歸為一個資料元件。",
       "evidence": [
         {
           "path": "paulsha_hippo/dream/orchestrator.py",
-          "line": 141,
-          "end_line": 153,
+          "line": 144,
+          "end_line": 156,
           "excerpt_sha256": "9b224cc81356ceec9e0a897b07c659ae041ba27820eef8eacbf9998fffb119e1",
-          "claim": "Dream run 將完整狀態與 health append 到 dream ledger。"
+          "claim": "每輪 dream 的狀態與健康資訊寫進 dream ledger。"
         },
         {
           "path": "paulsha_hippo/importer/pipeline.py",
-          "line": 690,
-          "end_line": 699,
+          "line": 721,
+          "end_line": 730,
           "excerpt_sha256": "818ae9f22ab9111b949e787e2eae53f57316e4ac592d40f58413231ff19bd29f",
-          "claim": "Importer 對成功與 terminal decision 都 append import ledger。"
+          "claim": "Importer 對成功與終止決定都寫 import ledger。"
+        },
+        {
+          "path": "paulsha_hippo/janitor/scanner.py",
+          "line": 147,
+          "end_line": 157,
+          "excerpt_sha256": "3bcd19095274a0057c0a17196608b8e672d9752ec04172d5f873ba0c34f8f555",
+          "claim": "淡出與恢復事件寫進 lifecycle ledger。"
         }
       ]
     },
@@ -184,8 +238,8 @@
       "id": "session-hooks",
       "label": "Session Hooks",
       "type": "backend",
-      "responsibility": "在 host lifecycle 邊界擷取 payload、寫入唯一 queue item，並 best-effort 觸發 importer。",
-      "sublabel": "SessionEnd / Stop",
+      "responsibility": "在 session 結束時擷取內容、寫入唯一佇列檔，並觸發 importer。",
+      "sublabel": "SessionEnd／Stop",
       "basis": "observed",
       "evidence": [
         {
@@ -193,24 +247,89 @@
           "line": 141,
           "end_line": 155,
           "excerpt_sha256": "586c28da342055dbadd87b788bbcade031c574b7bdd019dae36a0f9a8143b508",
-          "claim": "Codex hook 原子寫入唯一 queue 檔後呼叫 importer trigger。"
+          "claim": "Codex hook 原子寫入唯一的佇列檔後觸發 importer。"
+        }
+      ]
+    },
+    {
+      "id": "shared-notes",
+      "label": "跨電腦共用筆記",
+      "type": "database",
+      "responsibility": "每台電腦把可推薦的筆記單向複製到自己的子資料夾，只讀其他電腦的子資料夾。",
+      "sublabel": "預設關閉；一機一資料夾",
+      "basis": "observed",
+      "evidence": [
+        {
+          "path": "paulsha_hippo/moc/shared_index.py",
+          "line": 13,
+          "end_line": 37,
+          "excerpt_sha256": "84f6cc3df7cfc9eedc91c5adf525ca8a20409f29e41f415ef61275842eaee102",
+          "claim": "把本機可推薦的筆記複製到自己的子資料夾，不碰其他電腦的子資料夾。"
+        },
+        {
+          "path": "paulsha_hippo/shared_knowledge.py",
+          "line": 31,
+          "end_line": 61,
+          "excerpt_sha256": "431ed127f694f6665176bd92d5c2fbb0ba2fbd65884594d20c5efb6ee2b977f1",
+          "claim": "未設定、路徑不合格或與記憶庫重疊時不啟用。"
+        }
+      ]
+    },
+    {
+      "id": "task-clients",
+      "label": "外部任務端",
+      "type": "external",
+      "responsibility": "以 JSON 協定向 Hippo 取得與任務相關的記憶。",
+      "sublabel": "呼叫 hippo task-memory",
+      "basis": "observed",
+      "evidence": [
+        {
+          "path": "paulsha_hippo/cli.py",
+          "line": 900,
+          "end_line": 911,
+          "excerpt_sha256": "8517fecbf13ccc0ce9ab37a6bdb9dce89f4b4dc2500debe3b73e1c84c9008b97",
+          "claim": "task-memory 以 stdin 接收 JSON 請求，stdout 只輸出 JSON 回應。"
+        }
+      ]
+    },
+    {
+      "id": "task-memory-provider",
+      "label": "Task Memory",
+      "type": "backend",
+      "responsibility": "驗證請求與專案授權，回傳帶雜湊 manifest 的筆記。",
+      "sublabel": "provide／fetch，唯讀",
+      "basis": "observed",
+      "evidence": [
+        {
+          "path": "paulsha_hippo/task_memory_provider.py",
+          "line": 86,
+          "end_line": 103,
+          "excerpt_sha256": "8f4a3655ba9810be265df1ba3ab5e786ca1ddf39c179ddbffa141205d5e7409d",
+          "claim": "Provider 驗證請求、解析授權專案，再做專案範圍搜尋。"
         }
       ]
     },
     {
       "id": "wakeup-recall",
-      "label": "Wakeup / Recall",
+      "label": "Wakeup／Recall",
       "type": "backend",
-      "responsibility": "解析目前 project，建立 orientation 或 prompt-scoped shortlist，經 boundary redaction 後回灌 agent context。",
-      "sublabel": "orientation + task retrieval",
+      "responsibility": "解析目前專案，產生導覽或短清單，遮蔽後送回 agent。",
+      "sublabel": "專案導覽＋相關筆記",
       "basis": "observed",
       "evidence": [
         {
+          "path": "paulsha_hippo/hooks/_shortlist_common.py",
+          "line": 660,
+          "end_line": 677,
+          "excerpt_sha256": "b4a0f869873af213b3a05de6ed3d6d205455f19abef0fa96f9a4fb14057d5709",
+          "claim": "解析專案、搜尋候選並套用選用的排序。"
+        },
+        {
           "path": "paulsha_hippo/hooks/_wakeup_common.py",
           "line": 275,
-          "end_line": 304,
-          "excerpt_sha256": "6b9b482f791dc2f3f44362726890d83a6194ac45820b99c7d9d55031c98c0a42",
-          "claim": "SessionStart helper 解析 project 並建立 orientation；缺 prompt-time hook 時加入顯式 recall 指引。"
+          "end_line": 307,
+          "excerpt_sha256": "ccdc2b92087236d4b03c16e7c98d3df836fa98e8493e48e9783e5998274b13da",
+          "claim": "SessionStart 建立專案導覽；沒有 prompt-time hook 的 host 改附 recall 指引。"
         }
       ]
     }
@@ -221,16 +340,16 @@
       "id": "agent-hosts-to-session-hooks",
       "from": "agent-hosts",
       "to": "session-hooks",
-      "label": "session lifecycle events",
+      "label": "session 內容",
       "variant": "emphasis",
-      "basis": "declared",
+      "basis": "observed",
       "evidence": [
         {
-          "path": "README.md",
-          "line": 23,
-          "end_line": 26,
-          "excerpt_sha256": "ba421fe35d65e6d063289acd3860a3d1aa6fd6a217fa8ac11e1c9e44c8b780dc",
-          "claim": "支援的 hosts 透過隨包 session hooks 接入 Hippo。"
+          "path": "paulsha_hippo/hooks/install.sh",
+          "line": 206,
+          "end_line": 212,
+          "excerpt_sha256": "98e18ebb69b8e70c94654e2a996a05c1b9d956ff07cbed47a2405074d37bbf7f",
+          "claim": "安裝程式為四種 host 佈署隨包 session hooks。"
         }
       ]
     },
@@ -238,16 +357,16 @@
       "id": "atomizer-to-external-backends",
       "from": "atomizer",
       "to": "external-backends",
-      "label": "validated prompt / proposal",
+      "label": "提示／提案",
       "variant": "dashed",
       "basis": "observed",
       "evidence": [
         {
           "path": "paulsha_hippo/atomizer/llm_promoter.py",
-          "line": 346,
-          "end_line": 385,
+          "line": 348,
+          "end_line": 387,
           "excerpt_sha256": "48b3f2d6c24be223e0bc193ea298d454cba4c288be0f0fba1b34c98d744aa178",
-          "claim": "LLMPromoter 將 prompt 交給 routed/cached agent client，保存 provenance 並驗證回傳 proposal。"
+          "claim": "LLMPromoter 把提示交給 agent client，並驗證回傳提案。"
         }
       ]
     },
@@ -255,16 +374,16 @@
       "id": "atomizer-to-knowledge-store",
       "from": "atomizer",
       "to": "knowledge-store",
-      "label": "committed atomic slices",
+      "label": "發布筆記",
       "variant": "emphasis",
       "basis": "observed",
       "evidence": [
         {
           "path": "paulsha_hippo/atomizer/pipeline.py",
-          "line": 654,
-          "end_line": 704,
-          "excerpt_sha256": "23b699bfdb1600b6506b3dddb38d306f2a516b69e64b5b5bd01ea9dfc442597a",
-          "claim": "Atomizer 將 accepted slices staged 到 knowledge path 並以 transaction commit。"
+          "line": 642,
+          "end_line": 690,
+          "excerpt_sha256": "70cf0ab3f4988902aef2168fa607e2f5486fb6ebfeec2a8bab8890d3c583c8b8",
+          "claim": "驗證過的筆記以交易寫入 knowledge。"
         }
       ]
     },
@@ -272,15 +391,15 @@
       "id": "atomizer-to-runtime-ledgers",
       "from": "atomizer",
       "to": "runtime-ledgers",
-      "label": "publication + relation evidence",
+      "label": "發布紀錄",
       "basis": "observed",
       "evidence": [
         {
           "path": "paulsha_hippo/atomizer/pipeline.py",
-          "line": 687,
-          "end_line": 703,
-          "excerpt_sha256": "db5ab7b541f1465b52cc206e25dcf3adf6bd3b53e5ea8e64a44969ff448b5912",
-          "claim": "Publication transaction prepares slice items、edge specs 與 processing metadata 後 commit。"
+          "line": 673,
+          "end_line": 690,
+          "excerpt_sha256": "5db67435c2d0a8dd1a7a3d9cda5c5f4ab65ea691cb96fb88e7c3b6ced09d1309",
+          "claim": "Publication transaction 先 prepare 再 commit。"
         }
       ]
     },
@@ -288,16 +407,16 @@
       "id": "dream-to-atomizer",
       "from": "dream-orchestrator",
       "to": "atomizer",
-      "label": "scheduled atomize pass",
+      "label": "atomize",
       "variant": "dashed",
       "basis": "observed",
       "evidence": [
         {
           "path": "paulsha_hippo/dream/cli.py",
-          "line": 111,
-          "end_line": 130,
+          "line": 118,
+          "end_line": 137,
           "excerpt_sha256": "b9fccefa65ef3ac6424f29e724cbf14f2c1ec545083e8155937be04b35cb351e",
-          "claim": "Dream 建立 atomize_fn 並執行 atomizer pipeline。"
+          "claim": "Dream 執行 atomize，並保留結果供後續核對。"
         }
       ]
     },
@@ -305,16 +424,46 @@
       "id": "dream-to-retrieval-index",
       "from": "dream-orchestrator",
       "to": "retrieval-index",
-      "label": "MOC + index rebuild",
+      "label": "重建索引",
       "variant": "dashed",
       "basis": "observed",
       "evidence": [
         {
           "path": "paulsha_hippo/dream/cli.py",
-          "line": 171,
-          "end_line": 218,
-          "excerpt_sha256": "90bdeb711ad52aab262dbeccb337ca17b90845592bd2d7d680dcb2afdb13a32d",
-          "claim": "Dream 的 MOC pass 執行 MOC/index 並對本輪 produced slices 做索引 reconciliation。"
+          "line": 178,
+          "end_line": 184,
+          "excerpt_sha256": "72de4228f6cbab43ab3078f300ee57457a9bc787cf42b1fc40164668e1d55859",
+          "claim": "Dream 呼叫 MOC runner。"
+        },
+        {
+          "path": "paulsha_hippo/moc/runner.py",
+          "line": 31,
+          "end_line": 41,
+          "excerpt_sha256": "c5dc25df40a8a8ad7a495662f5ba9d67124d765a217c11dc69450defd18be0b3",
+          "claim": "MOC runner 重建索引，成功後才同步共用筆記。"
+        }
+      ]
+    },
+    {
+      "id": "dream-to-runtime-ledgers",
+      "from": "dream-orchestrator",
+      "to": "runtime-ledgers",
+      "label": "淡出／執行紀錄",
+      "basis": "observed",
+      "evidence": [
+        {
+          "path": "paulsha_hippo/dream/orchestrator.py",
+          "line": 144,
+          "end_line": 156,
+          "excerpt_sha256": "9b224cc81356ceec9e0a897b07c659ae041ba27820eef8eacbf9998fffb119e1",
+          "claim": "每輪結果寫進 dream ledger。"
+        },
+        {
+          "path": "paulsha_hippo/janitor/scanner.py",
+          "line": 147,
+          "end_line": 157,
+          "excerpt_sha256": "3bcd19095274a0057c0a17196608b8e672d9752ec04172d5f873ba0c34f8f555",
+          "claim": "淡出與恢復事件寫進 lifecycle ledger。"
         }
       ]
     },
@@ -322,16 +471,16 @@
       "id": "importer-to-inbox-store",
       "from": "importer",
       "to": "inbox-store",
-      "label": "normalized session markdown",
+      "label": "正規化",
       "variant": "emphasis",
       "basis": "observed",
       "evidence": [
         {
           "path": "paulsha_hippo/importer/pipeline.py",
-          "line": 669,
-          "end_line": 700,
-          "excerpt_sha256": "8dbd758d4d15296a9cd99a5226e15d00c7e469449fb99a3979628f2fbee33849",
-          "claim": "Importer 將 rendered normalized session 原子寫入 inbox。"
+          "line": 710,
+          "end_line": 731,
+          "excerpt_sha256": "87cdb58592ca84b69bfc597ccb9616aac4fed9272de2e5bf9046ab504e683644",
+          "claim": "Importer 在鎖內封存原始 payload、寫 inbox、記 ledger，再移除佇列檔。"
         }
       ]
     },
@@ -339,16 +488,16 @@
       "id": "inbox-store-to-atomizer",
       "from": "inbox-store",
       "to": "atomizer",
-      "label": "eligible inbox documents",
+      "label": "待整理",
       "variant": "emphasis",
       "basis": "observed",
       "evidence": [
         {
           "path": "paulsha_hippo/atomizer/pipeline.py",
-          "line": 65,
-          "end_line": 73,
-          "excerpt_sha256": "8722a5f2abd4d33dc486e170e8264aa1091b30d797fba3dc7181ff094f44d8e5",
-          "claim": "Atomizer 枚舉 memory root inbox 下待處理的 markdown session documents。"
+          "line": 68,
+          "end_line": 76,
+          "excerpt_sha256": "6c16e28813b1cb6bd359d02c4f1d216c85f909c57bd89d214f1e5ff01b697a4c",
+          "claim": "Atomizer 從 inbox 列出待處理的 session。"
         }
       ]
     },
@@ -356,15 +505,49 @@
       "id": "knowledge-store-to-retrieval-index",
       "from": "knowledge-store",
       "to": "retrieval-index",
-      "label": "eligible knowledge slices",
+      "label": "有效筆記",
+      "variant": "emphasis",
       "basis": "observed",
       "evidence": [
         {
           "path": "paulsha_hippo/moc/search.py",
-          "line": 265,
-          "end_line": 309,
-          "excerpt_sha256": "aac8fd2605bbd6fcc0204dd8906f8998a884c48b7d4ca5c079f5b58953245442",
-          "claim": "Index builder 讀取 knowledge root、lifecycle 與 usage，寫入 FTS 與 slice metadata tables。"
+          "line": 490,
+          "end_line": 523,
+          "excerpt_sha256": "e8d74a67992b9248968e4513179cab159f050c8300b95ca55e92bc69bd58fcba",
+          "claim": "掃描 knowledge，標記有效筆記並寫入索引。"
+        }
+      ]
+    },
+    {
+      "id": "knowledge-store-to-shared-notes",
+      "from": "knowledge-store",
+      "to": "shared-notes",
+      "label": "單向複製",
+      "variant": "dashed",
+      "basis": "observed",
+      "evidence": [
+        {
+          "path": "paulsha_hippo/moc/shared_index.py",
+          "line": 13,
+          "end_line": 37,
+          "excerpt_sha256": "84f6cc3df7cfc9eedc91c5adf525ca8a20409f29e41f415ef61275842eaee102",
+          "claim": "把本機可推薦的筆記複製到自己的子資料夾，不碰其他電腦的子資料夾。"
+        }
+      ]
+    },
+    {
+      "id": "retrieval-index-to-task-memory-provider",
+      "from": "retrieval-index",
+      "to": "task-memory-provider",
+      "label": "專案內搜尋",
+      "basis": "observed",
+      "evidence": [
+        {
+          "path": "paulsha_hippo/task_memory_provider.py",
+          "line": 86,
+          "end_line": 103,
+          "excerpt_sha256": "8f4a3655ba9810be265df1ba3ab5e786ca1ddf39c179ddbffa141205d5e7409d",
+          "claim": "Provider 驗證請求、解析授權專案，再做專案範圍搜尋。"
         }
       ]
     },
@@ -372,15 +555,23 @@
       "id": "retrieval-index-to-wakeup-recall",
       "from": "retrieval-index",
       "to": "wakeup-recall",
-      "label": "project-scoped shortlist",
+      "label": "專案內候選筆記",
+      "variant": "emphasis",
       "basis": "observed",
       "evidence": [
         {
           "path": "paulsha_hippo/hooks/_shortlist_common.py",
-          "line": 385,
-          "end_line": 418,
-          "excerpt_sha256": "d75009ce9fd90d1838497bfc3a933004b58ead8981f62972dbd155e66f3c12d1",
-          "claim": "Prompt-time/explicit recall 解析 project 與 query，查詢 retrieval index 後建立 shortlist。"
+          "line": 660,
+          "end_line": 673,
+          "excerpt_sha256": "0bba8c31cc20daacc54873ae1f5df982a620810bf65d52ec730b57cab3a52525",
+          "claim": "以目前專案搜尋候選。"
+        },
+        {
+          "path": "paulsha_hippo/moc/search.py",
+          "line": 711,
+          "end_line": 726,
+          "excerpt_sha256": "62fd30cc5f9a2ccd9a1f1e2dbf361eb3b252e64013379e9130772290180b8143",
+          "claim": "指定專案且共用已啟用時查混合索引，不可用時查本機索引。"
         }
       ]
     },
@@ -388,15 +579,15 @@
       "id": "runtime-ledgers-to-retrieval-index",
       "from": "runtime-ledgers",
       "to": "retrieval-index",
-      "label": "lifecycle + usage weights",
+      "label": "有效狀態／使用次數",
       "basis": "observed",
       "evidence": [
         {
           "path": "paulsha_hippo/moc/search.py",
-          "line": 276,
-          "end_line": 283,
+          "line": 495,
+          "end_line": 502,
           "excerpt_sha256": "fffa61c0803f5e6de63b69c4f4792bf67b2add1a3e5247c14a840f5a619bbaa3",
-          "claim": "Index build 讀取 lifecycle events 與 usage ledger aggregation 作為 active/ranking inputs。"
+          "claim": "建索引時讀取 lifecycle 與使用紀錄。"
         }
       ]
     },
@@ -404,7 +595,7 @@
       "id": "session-hooks-to-importer",
       "from": "session-hooks",
       "to": "importer",
-      "label": "unique queue item",
+      "label": "佇列檔",
       "variant": "emphasis",
       "basis": "observed",
       "evidence": [
@@ -413,7 +604,80 @@
           "line": 141,
           "end_line": 155,
           "excerpt_sha256": "586c28da342055dbadd87b788bbcade031c574b7bdd019dae36a0f9a8143b508",
-          "claim": "Session hook 原子提交 queue path 後 best-effort 觸發 importer。"
+          "claim": "Codex hook 原子寫入唯一的佇列檔後觸發 importer。"
+        }
+      ]
+    },
+    {
+      "id": "shared-notes-to-retrieval-index",
+      "from": "shared-notes",
+      "to": "retrieval-index",
+      "label": "其他電腦的筆記",
+      "variant": "dashed",
+      "basis": "observed",
+      "evidence": [
+        {
+          "path": "paulsha_hippo/moc/shared_index.py",
+          "line": 74,
+          "end_line": 110,
+          "excerpt_sha256": "6d864b97b8b24325ec9df2f6642c2a75841deee7dd5f2c8a1a41561c19f721ce",
+          "claim": "用其他電腦的筆記與本機索引建出混合索引。"
+        }
+      ]
+    },
+    {
+      "id": "task-clients-to-task-memory-provider",
+      "from": "task-clients",
+      "to": "task-memory-provider",
+      "label": "JSON 請求",
+      "basis": "observed",
+      "evidence": [
+        {
+          "path": "paulsha_hippo/cli.py",
+          "line": 900,
+          "end_line": 911,
+          "excerpt_sha256": "8517fecbf13ccc0ce9ab37a6bdb9dce89f4b4dc2500debe3b73e1c84c9008b97",
+          "claim": "task-memory 以 stdin 接收 JSON 請求，stdout 只輸出 JSON 回應。"
+        }
+      ]
+    },
+    {
+      "id": "task-memory-provider-to-decision-model",
+      "from": "task-memory-provider",
+      "to": "decision-model",
+      "label": "候選重排（選用）",
+      "variant": "dashed",
+      "basis": "observed",
+      "evidence": [
+        {
+          "path": "paulsha_hippo/task_memory_rerank.py",
+          "line": 149,
+          "end_line": 151,
+          "excerpt_sha256": "2fee8d8ca5741c0bf59ee4ff2ac749d7f64d3ec34255f1ad3d6a5706e846b772",
+          "claim": "沿用同一份 decision model 設定；沒有設定時退回。"
+        },
+        {
+          "path": "paulsha_hippo/task_memory_rerank.py",
+          "line": 193,
+          "end_line": 200,
+          "excerpt_sha256": "39b56ef1172286288af161da8a6bcb49613abe3b6dc928f29aa73986b53c68bf",
+          "claim": "符合外送條件時重排候選。"
+        }
+      ]
+    },
+    {
+      "id": "task-memory-provider-to-task-clients",
+      "from": "task-memory-provider",
+      "to": "task-clients",
+      "label": "筆記＋manifest",
+      "basis": "observed",
+      "evidence": [
+        {
+          "path": "paulsha_hippo/cli.py",
+          "line": 900,
+          "end_line": 911,
+          "excerpt_sha256": "8517fecbf13ccc0ce9ab37a6bdb9dce89f4b4dc2500debe3b73e1c84c9008b97",
+          "claim": "task-memory 以 stdin 接收 JSON 請求，stdout 只輸出 JSON 回應。"
         }
       ]
     },
@@ -421,25 +685,58 @@
       "id": "wakeup-recall-to-agent-hosts",
       "from": "wakeup-recall",
       "to": "agent-hosts",
-      "label": "additionalContext / recall result",
+      "label": "送回記憶",
       "variant": "emphasis",
       "basis": "observed",
       "evidence": [
         {
           "path": "paulsha_hippo/hooks/codex_session_start.py",
-          "line": 34,
+          "line": 38,
           "end_line": 47,
-          "excerpt_sha256": "5f43c55b83853ed4fbde871a5023d8b617c8f209c10a1897c3ca442583268272",
-          "claim": "Codex SessionStart 將 orientation/recall guidance 放入 hook additionalContext。"
+          "excerpt_sha256": "f91c2c0f6359b7f55b3d78d85268f9088e2101c826e61bd8d770a42a8f1f21ae",
+          "claim": "SessionStart hook 把內容放進 additionalContext。"
+        }
+      ]
+    },
+    {
+      "id": "wakeup-recall-to-decision-model",
+      "from": "wakeup-recall",
+      "to": "decision-model",
+      "label": "候選排序（選用）",
+      "variant": "dashed",
+      "basis": "observed",
+      "evidence": [
+        {
+          "path": "paulsha_hippo/hooks/_shortlist_common.py",
+          "line": 597,
+          "end_line": 625,
+          "excerpt_sha256": "74ad96fa4c870e529f1cc94e63f0502746e9ff32129c720f9cdf9d90c748cdb3",
+          "claim": "短清單候選交給 decision model 排序；沒設定或失敗時沿用原順序。"
+        }
+      ]
+    },
+    {
+      "id": "wakeup-recall-to-runtime-ledgers",
+      "from": "wakeup-recall",
+      "to": "runtime-ledgers",
+      "label": "推薦紀錄",
+      "basis": "observed",
+      "evidence": [
+        {
+          "path": "paulsha_hippo/hooks/_shortlist_common.py",
+          "line": 458,
+          "end_line": 466,
+          "excerpt_sha256": "b6e4f0b43346a6adb00d0eacbcd9476daa49f29780a1b7db02cd95a77a44cac1",
+          "claim": "推薦清單先寫 offered ledger，再更新可重建的 cache。"
         }
       ]
     }
   ],
   "unknowns": [
     {
-      "id": "external-backend-retention",
-      "question": "外部 headless CLI 所連線的 provider 是否保留 prompt 或 proposal？",
-      "impact": "Hippo 只能證明本地 subprocess 邊界與 credential ownership，不能宣告 provider 端資料保留政策。"
+      "id": "external-service-retention",
+      "question": "蒸餾 CLI 與 decision model 背後的服務是否保留送出的內容？",
+      "impact": "Hippo 只能證明本機送出前的遮蔽與範圍限制，不能宣告服務端的資料保留政策。"
     }
   ],
   "conflicts": []

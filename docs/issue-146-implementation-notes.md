@@ -15,8 +15,8 @@
 
 ## Follow-up outside the active OpenSpec tasks
 
-- Cortex thin adapter 仍由 hamanpaul/paulsha-cortex#857 沿現行 routing 接入，不在本 repo 複製 Hippo core。
+- 外部 adapter 原由 hamanpaul/paulsha-cortex#857 追蹤，該議題已於 2026-12-15 以不執行關閉；Hippo 端的介面見 [task-memory-provider](task-memory-provider.md)。
 - 每個 delivery/capability path 仍需至少 5 筆 canary，且要用 per-job authorization evidence 證明 eligible authorized retrieval >=95%。
 - 只有在第一道 canary gate 通過後才進 utility trial；strict KPI 語意維持不變，不把 inline 或未授權案例算成 read。
-- Cortex follow-up 落地後，才補做跨 repo review 與 runtime handoff gate。
+- 外部 adapter 落地後，才補做跨 repo review 與 runtime handoff gate。
 - Manager 端的 authoritative preflight、archive、merge 與 issue closure 動作不在本檔宣稱完成。

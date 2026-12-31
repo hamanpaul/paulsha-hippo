@@ -1,5 +1,7 @@
 # 凍結採用試驗比較器
 
+這是離線比較工具，目前沒有任何現場資料。
+
 `custom-skills/hippo-memory-kpi/scripts/compare_adoption.py` 只讀一份凍結 JSON，輸出穩定排序的 JSON。它不呼叫 recall、不碰 ledger，也不會補造事件。範例與測試資料都是合成資料；repo 不存放私人記憶或 host 回執。
 
 ## 輸入格式
@@ -19,7 +21,7 @@
 
 Retry assignment 的 session 關係按該 task 的初始 arm 納入污染與連通群檢查，即使該次 retry 沒有事件也不例外。完整 pair 若與未配對任務共享 declared cluster，未配對任務併入該 pair 的重抽單位，不會額外增加群數。control/treatment 與 off/on 的獨立驗收改善差分別計算；沒有一層同時具有兩組指派時該比較回報 `null`，不以另一比較的驗收差代填。
 
-主要終點可選 adoption（control/treatment strict task adoption）、presentation（共用舊候選與預算的 control/treatment 盲評正確使用率）或 blind_correct（隔離成對 off/on 的盲評正確使用率）。presentation 不要求 off/on 工程分母或假的配對；摘要直接解題可由盲審判為正確，但不會補作 strict read/applied。adoption 比較另要求 strict 採用任務數實際增加；比例因分母不等而增加、strict 數持平時不能 improved。presentation 亦要求 treatment 的盲評正確任務數高於 control；即使兩組比例因分母不同而拉開，只要正確任務數沒有增加就維持 undetermined。工程主要終點要求每個 off/on 任務各屬唯一、同層完整 pair；不完整或缺 `paired_id` 的資料只能描述。完整 pairs 若被同一連通群組相連，合併成一個重抽單位，避免把共享 session 或 cluster 當獨立樣本。工程收益另須完整 pair 或獨立驗收鏈；至少有可追查來源版本、適用條件、行動與驗收結果。盲審驗收、成本、救援、等待、額外用量及重複失敗使用獨立欄位，報表按 arm 列出觀測數與各項合計；驗收改善差以預註冊 strata weights 計算比率差。主要組缺獨立盲審或 verdict 全為 unknown 只能描述；處置組驗收沒有改善，或成本、救援、重複失敗超過登記門檻或必要人工批准未取得，不能宣稱 improved。
+主要終點可選 adoption（control/treatment strict task adoption）、presentation（共用舊候選與預算的 control/treatment 盲評正確使用率）或 blind_correct（隔離成對 off/on 的盲評正確使用率）。presentation 不要求 off/on 工程分母或假的配對；摘要直接解題可由盲審判為正確，但不會補作 strict read/applied。adoption 比較另要求 strict 採用任務數實際增加；比例因分母不等而增加、strict 數持平時不能 improved。presentation 亦要求 treatment 的盲評正確任務數高於 control；即使兩組比例因分母不同而拉開，只要正確任務數沒有增加就維持 undetermined。工程主要終點要求每個 off/on 任務各屬唯一、同層完整 pair；不完整或缺 `paired_id` 的資料只能描述。完整 pairs 若被同一連通群組相連，合併成一個重抽單位，避免把共享 session 或 cluster 當獨立樣本。工程收益另須同時有完整 pair 與獨立驗收鏈；至少有可追查來源版本、適用條件、行動與驗收結果。盲審驗收、成本、救援、等待、額外用量及重複失敗使用獨立欄位，報表按 arm 列出觀測數與各項合計；驗收改善差以預註冊 strata weights 計算比率差。主要組缺獨立盲審或 verdict 全為 unknown 只能描述；處置組驗收沒有改善，或成本、救援、重複失敗超過登記門檻或必要人工批准未取得，不能宣稱 improved。
 
 每層缺證界限沿用預註冊 strata weights，完整保留所有 assignment。bootstrap 以獨立群重抽；完整配對以整對重抽，不完整 pair 照常留在 ITT 群。只有群數及檢力足夠、主要差異 95% 區間下界大於零、點估計達 minimum_effect、最壞缺證界限仍大於零且所有獨立護欄通過，才回報 improved；否則為 undetermined。污染或安全事件為 stop。
 

@@ -2,10 +2,9 @@
 
 The authoritative machine-readable gate list is
 [`reports/verify/release-readiness-matrix.json`](../reports/verify/release-readiness-matrix.json).
-A fresh candidate always starts with every gate `pending`, with no candidate
-commit or wheel hash, until the main agent runs the artifact-bound and live
-checks. See below for the currently bound candidate; the 0.1.1 section further
-down is kept as historical record of that release's readiness process.
+綁定新的 candidate commit 與 wheel 時，先前 `passed` 的項目一律退回 `pending`
+（`readiness.bind_candidate()`），要用新的檔案重新驗收。目前綁定的是下一段的 1.0.4；
+更早各版的段落都是當時的紀錄。
 
 ## 1.0.4 release candidate readiness
 
@@ -34,7 +33,7 @@ AR-11 要求 3 個合格輪各有不同的新 session。部署後 11 輪 dream �
 
 ## 1.0.3 release candidate readiness
 
-**目前狀態（2026-12-30）：1.0.3 已發布，16 項驗收通過，另有一個會遺失資料的已知缺陷（議題 223）。**
+**目前狀態（2026-12-30）：1.0.3 已發布，16 項驗收通過，另有一個會遺失資料的已知缺陷（議題 223，已由 1.0.4 修正）。**
 
 | | |
 |---|---|
@@ -44,7 +43,8 @@ AR-11 要求 3 個合格輪各有不同的新 session。部署後 11 輪 dream �
 | manifest sha256 | `e4675c71fbefd6a4e5ad9475766e9ae5485b9d26f52fe6b9f10641fdb2bccc37` |
 | gates | 16/16 `passed` |
 
-逐項證據在 `reports/verify/release-readiness-matrix.json`，議題結案表在
+逐項證據是 `reports/verify/release-readiness-matrix.json` 在 commit `00243ec` 的版本
+（該檔之後已改綁新版），議題結案表在
 `reports/verify/release-1.0.3-closeout.md`。兩者都在 tag 之後提交，`v1.0.3`
 的原始碼內仍是驗收前的敘述。
 
@@ -75,7 +75,8 @@ AR-11 依規格的窗口語意計算：同一個窗口內 14 輪排程 dream 皆
 | manifest sha256 | `c0576a39dbc418477a9f2676e6ee7a787ff92f5678cee1b4f1fb26b93677dabd` |
 | gates | 15/16 `passed`，AR-11 `pending` |
 
-逐項證據在 `reports/verify/release-readiness-matrix.json`，議題結案表在
+逐項證據是 `reports/verify/release-readiness-matrix.json` 在 commit `e1b735d` 的版本
+（該檔之後已改綁新版），議題結案表在
 `reports/verify/release-1.0.2-closeout.md`。兩者都在 tag 之後提交，`v1.0.2`
 的原始碼內仍是驗收前的敘述。
 
@@ -126,8 +127,9 @@ candidate `896fed4e`; `v1.0.0` is tagged and released.** The MAJOR bump from
 | manifest sha256 | `3bdf846a43ebbc5d69e32818e802feaf20435599d61823870bf21aacc078fbb6` |
 | gates | 16/16 `passed` |
 
-Per-gate evidence lives in `reports/verify/release-readiness-matrix.json`; the
-issue closeout in `reports/verify/release-1.0.0-closeout.md`. Both were
+Per-gate evidence is the version of
+`reports/verify/release-readiness-matrix.json` at commit `97b1515` (the file has
+since been rebound to newer releases); the issue closeout is in `reports/verify/release-1.0.0-closeout.md`. Both were
 committed after the tag, so the `v1.0.0` tree itself still carries the pending
 wording. What this release did not verify — copilot capture and any real grok
 session — is recorded in `docs/cross-cli-capability-matrix.md`.
@@ -171,7 +173,7 @@ several statements further down (notably "`wheel_sha256` is `null`", the
 
 Per-gate evidence for 0.1.2 is the version of
 `reports/verify/release-readiness-matrix.json` at commit `79e5420`; the file has
-since been rebound to 1.0.0. The batch issue closeout (both batches) is in
+since been rebound to newer releases. The batch issue closeout (both batches) is in
 `reports/verify/release-0.1.2-closeout.md`.
 
 *What "freeze" freezes (resolves #125, item 1).* The freeze target is the
@@ -466,51 +468,3 @@ This rebind exists specifically to avoid repeating the AR-11 mistake from
 ... were ok," but the dream ledger later showed all three runs were actually
 `partial`. No gate in this matrix may be marked `passed` without an agent
 having actually executed the check and read its output in this run of events.
-
-## 0.1.1 release candidate readiness
-
-This repository contains the implementation side of Issue #34/#39. The
-authoritative machine-readable gate list is
-[`reports/verify/release-readiness-matrix.json`](../reports/verify/release-readiness-matrix.json).
-It intentionally starts with every gate `pending`, with no candidate commit or
-wheel hash, until the main agent runs the artifact-bound and live checks.
-
-## Implemented local contract
-
-- Distillation uses the canonical external headless profile router. Hippo does
-  not own HTTP/TCP provider clients, API keys, OAuth, provider URLs, or secret
-  stores.
-- `hippo install all --force --dry-run` plans only manifest-owned changes;
-  real apply additionally requires a reviewed `--runtime-plan` covering writer/
-  service fencing, compensation, doctor, and enabled-profile probes. Protected
-  memory, ledger, index, recovery, project-registry, shell-rc, launcher, and
-  credential paths are rejected. Shared JSON uses owned-entry compensation.
-- `hippo upgrade plan|prepare|apply|rollback` stages one hash-bound artifact
-  with a write-ahead manifest and writer fence. Real apply requires a complete
-  reviewed `--command-plan`, including the pipx package switch, rollback switch,
-  registry producer/consumer attestation, doctor, and effective profile/hash.
-- Publication journals keep targets and relation edges invisible until a
-  matching commit marker. Incomplete journals are recovered before the next
-  atomization pass.
-- Atomization treats a valid non-`_unknown` source project as authoritative even
-  when the generated registry is stale. Every proposal must also retain a
-  deterministic textual anchor to its declared source fragments; prompt/output
-  contract leakage rejects the complete response before publication. The
-  packaged atomization skill and runtime prompt use the same canonical response
-  object contract.
-- `hippo recovery plan --source-manifest <prior-manifest>` 沿用先前已審查的
-  frozen source set，但以目前安裝候選版重新產生 code/config/registry pins 與
-  planned artifacts；live archive 後續新增的 active session 不會擴張既定
-  recovery scope，authority manifest 自身漂移則 fail closed。
-
-## Evidence boundary
-
-The following are not claimed by local tests: installed systemd hook/service
-chains, service-effective profile probes, live fallback against real CLIs,
-production recovery, the 53-session disposition, three timer-triggered soak
-cycles, consumer `offered → Read`, release tag, wheel publication, or Issue
-#34 closure. The main agent must attach rerunnable evidence for those gates to
-the readiness matrix using the exact candidate commit and wheel SHA-256.
-
-The timer/load gate remains unchanged: this implementation does not alter the
-hourly timer or its load/memory eligibility behavior.

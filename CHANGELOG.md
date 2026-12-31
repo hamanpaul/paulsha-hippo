@@ -9,6 +9,7 @@
 
 ### Docs
 
+- README 縮短並加入成績表（dream 效能、離線檢索品質、實際採用率與未通過的做法），維運細節移到新的 `docs/operations.md`；架構圖與 `facts.json` 對齊 1.0.4，補上 decision model、跨電腦共用筆記與 task memory；更正文件中與現行程式不符的說明。
 - 1.0.4 的發版證據（不含於 `v1.0.4` tag）：readiness matrix 重綁到 candidate `8c1ead1`，16 項全部重新取證並通過；新增 `reports/verify/release-1.0.4-closeout.md`，README 與 `docs/release-readiness.md` 改為已發布狀態。
 
 ## [1.0.4] - 2026-12-30

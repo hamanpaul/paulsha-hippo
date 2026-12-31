@@ -2,7 +2,7 @@
 
 > 設計與實測依據：[#55](https://github.com/hamanpaul/paulsha-hippo/issues/55)
 
-`local-vllm` external-agent profile（前名 `co-gem`——改名以消除「借 copilot 殼」的歷史誤導）的地端 direct-vLLM 引擎。**不屬於 hippo package**（不進 wheel、不被 `paulsha_hippo/**` 引用）；`contrib/` 僅作版控與部署來源。
+`local-vllm` external-agent profile 的地端 direct-vLLM 引擎。套件內建的 profile 名稱仍是舊名 `co-gem`（預設停用）；使用本引擎時，請在 `config.yaml` 新增 id 與 argv 為 `local-vllm` 的 profile。**不屬於 hippo package**（不進 wheel、不被 `paulsha_hippo/**` 引用）；`contrib/` 僅作版控與部署來源。
 
 ## 邊界（#55 但書，2026-07-23 修訂）
 
@@ -24,7 +24,7 @@
 | `schema-v1.json` | 同上 | hippo canonical response schema v1（guided decoding 用） |
 | `atomize-skill-smallmodel.md` | 同上 | 小模型版 atomize skill（#55 方案 4；`config.yaml` `skill_path` 支援絕對路徑，窗口期切換） |
 | `local-vllm.env.tmpl` | `~/.config/paulsha-hippo/local-vllm.env`（填值、`chmod 600`） | 直連引擎專用 env：BASE_URL + MODEL（key 選填） |
-| `launchers/cg` | `~/.local/bin/cg` | copilot 鏈路薄殼（llm-share BYOK；secret env `~/.config/paulshaclaw/cg-llmshare.env`，結構同 copilot-local-vllm.env.tmpl 慣例） |
+| `launchers/cg` | `~/.local/bin/cg` | copilot 鏈路薄殼（llm-share BYOK；secret env `~/.config/paulshaclaw/cg-llmshare.env`，內含 `COPILOT_PROVIDER_*` 與 `COPILOT_MODEL`） |
 | `launchers/hippo-copilot-headless-core` | `~/.local/bin/` | copilot 鏈路共用引擎：zero-tool（`--available-tools=__none__ --disable-builtin-mcps`）、拋棄式 HOME（斷 session 遞迴）、平衡 JSON 抽取、fail-closed |
 | `launchers/agy-headless` | `~/.local/bin/` | agy（Antigravity）契約橋接：stdin→argv、model sentinel 映射、去除回覆外層的 Markdown fence。不使用 `--mode plan`。需要 `bwrap`（bubblewrap）：agy 只看得到系統函式庫、執行檔與唯讀的登入憑證，並拒絕所有指令與檔案工具；缺少 `bwrap` 時直接失敗。細節見檔頭。內建的 `agy` profile 呼叫這支 launcher，但預設停用，啟用步驟見 `docs/backend-matrix.md` |
 
@@ -39,7 +39,7 @@ ln -sf ~/.local/share/hippo-local-harness/harness.py ~/.local/bin/local-vllm
 cp launchers/* ~/.local/bin/ && chmod +x ~/.local/bin/{cg,hippo-copilot-headless-core,agy-headless}
 cp local-vllm.env.tmpl ~/.config/paulsha-hippo/local-vllm.env  # 填入實際值後 chmod 600
 # 驗收
-echo '測試: 僅回 canonical no_findings JSON' | local-vllm --model local --effort low --headless --stdin
+echo '測試：只回 {"schema_version":1,"disposition":"no_findings","reason":"test","findings":[]}' | local-vllm --model local --effort low --headless --stdin
 ```
 
 ## 實測（2026-07-23，gemma4-26b-a4b-nvfp4）

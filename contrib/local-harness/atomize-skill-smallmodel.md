@@ -40,5 +40,5 @@ Rules:
 
 ## 流程（三步）
 1. **SCAN**：讀完全部 fragments，找出主題群與純背景。
-2. **DISTILL**:為每個值得保留的概念寫一個 slice（≤5 個），跨 fragment 合併、去噪、改寫。
+2. **DISTILL**:為每個值得保留的概念寫一個 slice（≤8 個），跨 fragment 合併、去噪、改寫。
 3. **VALIDATE**：逐項核對 Output contract 的 Rules；任何欄位不合規就修正後再輸出。
