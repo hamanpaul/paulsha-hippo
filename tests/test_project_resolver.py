@@ -22,8 +22,8 @@ from paulsha_hippo.importer.registry import load_union_projects_config, render_r
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 _EMPTY = ProjectsConfig()
-_SCRATCH_ROOT = REPO_ROOT.parent / ".test-work"
-_SCRATCH_ROOT.mkdir(exist_ok=True)
+# 必須在 repo 之外，但不能放在 checkout 旁邊：thala 會把那裡沒登記的目錄搬走。
+_SCRATCH_ROOT = Path(tempfile.gettempdir()).resolve()
 
 
 def _init_repo(path: Path, remote: str | None = None) -> None:
