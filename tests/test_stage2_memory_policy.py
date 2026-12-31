@@ -299,7 +299,7 @@ class GitleaksTests(unittest.TestCase):
         mod = load_policy(self)
         text = "safe\nsecret value that regex does not catch\n"
         def runner(*_args, **_kwargs):
-            return mod.CompletedGitleaks(1, json.dumps([{"RuleID": "generic-api-key", "StartLine": 2}]), "")
+            return mod.CompletedGitleaks(10, json.dumps([{"RuleID": "generic-api-key", "StartLine": 2}]), "")
         result = mod.check_boundary("raw_to_distilled", text, project_slug="_unknown", session_ref="s1", gitleaks_runner=runner)
         self.assertIn("[REDACTED LINE: generic-api-key x1]", result.text)
         self.assertNotIn("secret value", result.text)
@@ -309,7 +309,7 @@ class GitleaksTests(unittest.TestCase):
         text = "safe\nsecret line 1\nsecret line 2\nsafe after\n"
         def runner(*_args, **_kwargs):
             return mod.CompletedGitleaks(
-                1,
+                10,
                 json.dumps([{"RuleID": "generic-api-key", "StartLine": 2, "EndLine": 3}]),
                 "",
             )
@@ -319,6 +319,113 @@ class GitleaksTests(unittest.TestCase):
         self.assertEqual(redacted_lines[2], "[REDACTED LINE: generic-api-key x1]")
         self.assertNotIn("secret line 1", result.text)
         self.assertNotIn("secret line 2", result.text)
+
+
+class GitleaksContractTests(unittest.TestCase):
+    def fake_runner(self, mod, *, returncode, report=None, stdout="", args_seen=None):
+        def runner(args, **_kwargs):
+            if args_seen is not None:
+                args_seen.extend(args)
+            if report is not None:
+                Path(args[args.index("--report-path") + 1]).write_text(report, encoding="utf-8")
+            return mod.CompletedGitleaks(returncode, stdout, "")
+        return runner
+
+    def test_run_gitleaks_asks_gitleaks_for_exit_code_10_on_findings(self):
+        mod = load_policy(self)
+        args_seen: list[str] = []
+        mod.run_gitleaks("safe\n", runner=self.fake_runner(mod, returncode=0, report="[]", args_seen=args_seen))
+        self.assertEqual(args_seen[args_seen.index("--exit-code") + 1], "10")
+
+    def test_exit_codes_other_than_0_and_10_fail_even_with_findings_report(self):
+        mod = load_policy(self)
+        hit = json.dumps([{"RuleID": "generic-api-key", "StartLine": 1}])
+        for code in (1, 2, 11):
+            with self.subTest(code=code):
+                with self.assertRaisesRegex(mod.PolicyExecutionError, rf"^gitleaks failed with exit code {code}$"):
+                    mod.run_gitleaks("text\n", runner=self.fake_runner(mod, returncode=code, report=hit))
+
+    def test_missing_report_and_empty_stdout_fail(self):
+        mod = load_policy(self)
+        for code in (0, 10):
+            with self.subTest(code=code), self.assertRaises(mod.PolicyExecutionError):
+                mod.run_gitleaks("text\n", runner=self.fake_runner(mod, returncode=code))
+
+    def test_empty_report_file_fails_for_exit_0_and_10(self):
+        mod = load_policy(self)
+        for code in (0, 10):
+            with self.subTest(code=code), self.assertRaises(mod.PolicyExecutionError):
+                mod.run_gitleaks("text\n", runner=self.fake_runner(mod, returncode=code, report=""))
+
+    def test_stdout_report_is_used_when_report_file_is_missing(self):
+        mod = load_policy(self)
+        stdout = json.dumps([{"RuleID": "gitleaks_custom", "StartLine": 2}])
+        hits = mod.run_gitleaks("a\nb\n", runner=self.fake_runner(mod, returncode=10, stdout=stdout))
+        self.assertEqual([(hit.rule_id, hit.line_no) for hit in hits], [("gitleaks_custom", 2)])
+
+    def test_exit_0_with_findings_fails(self):
+        mod = load_policy(self)
+        report = json.dumps([{"RuleID": "generic-api-key", "StartLine": 1}])
+        with self.assertRaises(mod.PolicyExecutionError):
+            mod.run_gitleaks("text\n", runner=self.fake_runner(mod, returncode=0, report=report))
+
+    def test_exit_10_without_findings_fails(self):
+        mod = load_policy(self)
+        with self.assertRaises(mod.PolicyExecutionError):
+            mod.run_gitleaks("text\n", runner=self.fake_runner(mod, returncode=10, report="[]"))
+
+    def test_exit_0_with_empty_list_passes(self):
+        mod = load_policy(self)
+        hits = mod.run_gitleaks("text\n", runner=self.fake_runner(mod, returncode=0, report="[]"))
+        self.assertEqual(hits, ())
+
+    def test_exit_10_with_findings_returns_hits(self):
+        mod = load_policy(self)
+        report = json.dumps([{"RuleID": "generic-api-key", "StartLine": 2, "EndLine": 3}])
+        hits = mod.run_gitleaks("a\nb\nc\n", runner=self.fake_runner(mod, returncode=10, report=report))
+        self.assertEqual([hit.line_no for hit in hits], [2, 3])
+
+    def test_parse_rejects_empty_report(self):
+        mod = load_policy(self)
+        for text in ("", "   \n"):
+            with self.subTest(text=text), self.assertRaises(mod.PolicyExecutionError):
+                mod.parse_gitleaks_report(text)
+
+    def test_parse_rejects_non_object_items_without_echoing_report(self):
+        mod = load_policy(self)
+        marker = "MARKER_" + "ZQ" + "7735"
+        for item in (marker, 3, None, [1]):
+            with self.subTest(item=item):
+                report = json.dumps([{"RuleID": "ok", "StartLine": 1}, item])
+                with self.assertRaises(mod.PolicyExecutionError) as ctx:
+                    mod.parse_gitleaks_report(report)
+                self.assertNotIn(marker, str(ctx.exception))
+
+    def test_parse_rejects_missing_or_invalid_start_line(self):
+        mod = load_policy(self)
+        bad_items = (
+            {},
+            {"StartLine": None},
+            {"StartLine": "2"},
+            {"StartLine": 2.0},
+            {"StartLine": True},
+            {"StartLine": 0},
+            {"StartLine": -1},
+        )
+        for item in bad_items:
+            with self.subTest(item=item), self.assertRaises(mod.PolicyExecutionError):
+                mod.parse_gitleaks_report(json.dumps([{"RuleID": "r", **item}]))
+
+    def test_parse_rejects_present_but_non_integer_end_line(self):
+        mod = load_policy(self)
+        for end_line in ("3", None, 2.5, True):
+            with self.subTest(end_line=end_line), self.assertRaises(mod.PolicyExecutionError):
+                mod.parse_gitleaks_report(json.dumps([{"RuleID": "r", "StartLine": 2, "EndLine": end_line}]))
+
+    def test_parse_defaults_end_line_to_start_line(self):
+        mod = load_policy(self)
+        hits = mod.parse_gitleaks_report(json.dumps([{"RuleID": "r", "StartLine": 4}]))
+        self.assertEqual([hit.line_no for hit in hits], [4])
 
 
 class ClassificationAndAuditTests(unittest.TestCase):

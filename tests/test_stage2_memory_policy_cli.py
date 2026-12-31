@@ -33,9 +33,12 @@ class MemoryPolicyCliTests(unittest.TestCase):
         self,
         root: Path,
         *,
-        report: list[dict[str, object]] | None = None,
+        report: list[object] | None = None,
         exit_code: int = 0,
+        report_mode: str = "json",
+        stdout: str = "",
     ) -> dict[str, str]:
+        # report_mode: "json" 寫入 report；"missing" 不寫報告檔；"empty" 寫出空檔。
         script = root / "gitleaks"
         script.write_text(
             "\n".join(
@@ -47,9 +50,14 @@ class MemoryPolicyCliTests(unittest.TestCase):
                     "",
                     "args = sys.argv[1:]",
                     'report_path = args[args.index("--report-path") + 1]',
-                    'payload = json.loads(os.environ.get("PSC_TEST_GITLEAKS_REPORT", "[]"))',
-                    'with open(report_path, "w", encoding="utf-8") as handle:',
-                    "    json.dump(payload, handle)",
+                    'mode = os.environ.get("PSC_TEST_GITLEAKS_REPORT_MODE", "json")',
+                    'if mode == "json":',
+                    '    payload = json.loads(os.environ.get("PSC_TEST_GITLEAKS_REPORT", "[]"))',
+                    '    with open(report_path, "w", encoding="utf-8") as handle:',
+                    "        json.dump(payload, handle)",
+                    'elif mode == "empty":',
+                    '    open(report_path, "w", encoding="utf-8").close()',
+                    'sys.stdout.write(os.environ.get("PSC_TEST_GITLEAKS_STDOUT", ""))',
                     'sys.exit(int(os.environ.get("PSC_TEST_GITLEAKS_EXIT", "0")))',
                 ]
             )
@@ -61,6 +69,8 @@ class MemoryPolicyCliTests(unittest.TestCase):
         env["PSC_CONFIG_ROOT"] = str(root)  # 不讀這台機器真正的 policy.override.yaml
         env["PATH"] = f"{root}:{env.get('PATH', '')}"
         env["PSC_TEST_GITLEAKS_REPORT"] = json.dumps(report or [])
+        env["PSC_TEST_GITLEAKS_REPORT_MODE"] = report_mode
+        env["PSC_TEST_GITLEAKS_STDOUT"] = stdout
         env["PSC_TEST_GITLEAKS_EXIT"] = str(exit_code)
         return env
 
@@ -331,7 +341,7 @@ class MemoryPolicyCliTests(unittest.TestCase):
             env = self.fake_gitleaks_env(
                 root,
                 report=[{"RuleID": "gitleaks_custom", "StartLine": 2, "EndLine": 2}],
-                exit_code=1,
+                exit_code=10,
             )
 
             completed = self.run_memory(
@@ -459,7 +469,7 @@ class MemoryPolicyCliTests(unittest.TestCase):
                     root = Path(tmp)
                     payload = root / "payload.txt"
                     payload.write_text("safe line\n", encoding="utf-8")
-                    env = self.fake_gitleaks_env(root, report=[{"StartLine": start_line}], exit_code=1)
+                    env = self.fake_gitleaks_env(root, report=[{"StartLine": start_line}], exit_code=10)
 
                     completed, out = self.run_policy_command(command, root, payload, env)
 
@@ -484,6 +494,54 @@ class MemoryPolicyCliTests(unittest.TestCase):
                 )
                 self.assertIn("exit code 2", line)
                 self.assertIn("PATH", line)
+
+
+    def test_gitleaks_stdout_report_is_used_when_report_file_is_missing(self):
+        for command in ("dry-run-policy", "replay"):
+            with self.subTest(command=command), temporary_directory() as tmp:
+                root = Path(tmp)
+                payload = root / "payload.txt"
+                payload.write_text("safe line\ngitleaks only marker\n", encoding="utf-8")
+                stdout_report = json.dumps([{"RuleID": "gitleaks_custom", "StartLine": 2}])
+                env = self.fake_gitleaks_env(
+                    root, exit_code=10, report_mode="missing", stdout=stdout_report
+                )
+
+                completed, out = self.run_policy_command(command, root, payload, env)
+
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                summary = json.loads(completed.stdout)
+                self.assertEqual(summary["hits"][0]["rule_id"], "gitleaks_custom")
+                self.assertEqual(summary["hits"][0]["line_no"], 2)
+
+    def test_gitleaks_unusable_results_fail_cleanly_for_both_commands(self):
+        marker = "MARKER_" + "ZQ" + "7734"
+        hit = [{"RuleID": "gitleaks_custom", "StartLine": 2}]
+        cases = {
+            "exit10_report_missing": {"exit_code": 10, "report_mode": "missing"},
+            "exit10_report_empty_file": {"exit_code": 10, "report_mode": "empty"},
+            "exit10_report_empty_list": {"exit_code": 10, "report": []},
+            "exit10_item_not_object": {"exit_code": 10, "report": [marker]},
+            "exit10_missing_start_line": {"exit_code": 10, "report": [{"RuleID": marker}]},
+            "exit1_with_findings": {"exit_code": 1, "report": hit},
+            "exit1_without_report": {"exit_code": 1, "report_mode": "missing"},
+            "exit0_report_missing": {"exit_code": 0, "report_mode": "missing"},
+            "exit0_with_findings": {"exit_code": 0, "report": hit},
+        }
+        for name, options in cases.items():
+            for command in ("dry-run-policy", "replay"):
+                with self.subTest(case=name, command=command), temporary_directory() as tmp:
+                    root = Path(tmp)
+                    payload = root / "payload.txt"
+                    payload.write_text("safe line\n", encoding="utf-8")
+                    env = self.fake_gitleaks_env(root, **options)
+
+                    completed, out = self.run_policy_command(command, root, payload, env)
+
+                    self.assert_clean_policy_failure(
+                        completed, out=out if command == "replay" else None
+                    )
+                    self.assertNotIn(marker, completed.stderr)
 
 
 if __name__ == "__main__":

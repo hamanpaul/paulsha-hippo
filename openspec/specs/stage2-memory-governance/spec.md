@@ -180,6 +180,11 @@ Stage 2 SHALL treat redaction failures at `external_to_raw` and `raw_to_distille
 - **THEN** retry exhaustion MUST NOT write an inbox artifact
 - **THEN** `_failed/` MUST contain only metadata stub fields, not the original payload
 
+#### Scenario: Gitleaks unusable result fails closed
+
+- **WHEN** gitleaks exits with a code other than 0 or 10, or exits 0 or 10 without a usable report
+- **THEN** the check MUST be treated as failed, not as "no findings"
+
 #### Scenario: Ledger unavailable does not claim policy-error was recorded
 
 - **WHEN** a fail-closed policy error occurs and ledger append fails after retry
