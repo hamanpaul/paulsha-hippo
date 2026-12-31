@@ -7,6 +7,7 @@ import math
 import os
 import re
 import shlex
+import shutil
 import sqlite3
 import sys
 from collections import Counter
@@ -26,6 +27,10 @@ BOUNDARY = "raw_to_distilled"
 
 class PayloadReadError(Exception):
     """Raised when a payload file cannot be read as UTF-8 text."""
+
+
+class PolicyInputError(Exception):
+    """Raised when the policy override or gitleaks cannot be used; the message is safe to print."""
 
 
 def _pct_arg(s):
@@ -77,7 +82,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return int(exc.code or 0)
     try:
         return int(args.func(args))
-    except PayloadReadError as exc:
+    except (PayloadReadError, PolicyInputError) as exc:
         print(f"{parser.prog}: error: {exc}", file=sys.stderr)
         return 1
 
@@ -2175,9 +2180,29 @@ def _usage_mark_applied(args: argparse.Namespace) -> int:
 
 
 def _load_policy(override_path: str | None):
-    if override_path is None:
-        return memory_policy.load_policy()
-    return memory_policy.load_policy(override_path=override_path)
+    # 錯誤訊息只留例外類別與檔案路徑（PolicyError 另附欄位名稱或規則 id），
+    # YAML 錯誤原文可能帶出規則內容，因此不附原文。
+    path = Path(override_path) if override_path is not None else paths.config_path("policy.override.yaml")
+    try:
+        if override_path is None:
+            return memory_policy.load_policy()
+        return memory_policy.load_policy(override_path=override_path)
+    except memory_policy.PolicyError as exc:
+        raise PolicyInputError(
+            f"policy override 內容有誤：{path}（{type(exc).__name__}：{exc}）；請修正該欄位或規則後重試"
+        ) from None
+    except Exception as exc:  # noqa: BLE001 - 所有載入失敗都要轉成單行訊息
+        import yaml  # type: ignore[import-not-found]
+
+        if isinstance(exc, yaml.YAMLError):
+            mark = getattr(exc, "problem_mark", None)
+            where = f"，第 {mark.line + 1} 行" if mark is not None else ""
+            raise PolicyInputError(
+                f"policy override 不是合法 YAML：{path}（{type(exc).__name__}{where}）；請修正語法後重試"
+            ) from None
+        raise PolicyInputError(
+            f"policy override 無法載入：{path}（{type(exc).__name__}）；請修正此檔案的內容或權限後重試"
+        ) from None
 
 
 def _read_payload(payload_file: str) -> str:
@@ -2191,13 +2216,22 @@ def _read_payload(payload_file: str) -> str:
 
 
 def _check(text: str, *, session_ref: str, project_slug: str, policy):
-    return memory_policy.check_boundary(
-        BOUNDARY,
-        text,
-        project_slug=project_slug,
-        session_ref=session_ref,
-        policy=policy,
-    )
+    try:
+        return memory_policy.check_boundary(
+            BOUNDARY,
+            text,
+            project_slug=project_slug,
+            session_ref=session_ref,
+            policy=policy,
+        )
+    except memory_policy.PolicyExecutionError as exc:
+        if shutil.which("gitleaks") is None:
+            raise PolicyInputError(
+                "policy 檢查需要 gitleaks：請安裝 gitleaks 並放進 PATH 後重試"
+            ) from None
+        raise PolicyInputError(
+            f"policy 檢查無法完成（{type(exc).__name__}）：請確認 gitleaks 可正常執行後重試"
+        ) from None
 
 
 def _summary(result, *, skipped_overrides: list[dict[str, object]]) -> dict[str, object]:
