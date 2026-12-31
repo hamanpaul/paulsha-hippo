@@ -28,12 +28,17 @@ The implementation SHALL 排除 malformed/non-object / invalid read/offered 事�
 
 ### Requirement: identity 與時間窗匹配
 
-Attribution SHALL 僅接受 `(tool, logical session, sl_id)` 完整且先行 offer、且符合時間窗的 read；否則歸入未歸因統計。
+Attribution SHALL 僅把 `(tool, logical session, sl_id)` 完整、時間可解析且在時間窗內、並有嚴格早於該 read 的 offer 的 read 計入 `read_count`。識別與時間有效但沒有更早 offer 的 read 為直接讀取：不計入 `read_count`，但更新 `last_read_at` 並計入 direct_read 統計。其餘 read 不得歸因到 slice，也不參與 `read_count/last_read_at` 聚合。
 
-#### Scenario: offered/read 對應規則
+#### Scenario: 直接讀取（識別與時間有效、沒有更早的 offer）
 
-- **WHEN** read 事件對應的 `(tool, logical_session, sl_id)` 缺漏或為 `(unknown)`，或 offered/read 任一時間為 future/out-of-window，或 offered 時間晚於 read
-- **THEN** 該 read 不得歸因到 slice，且不參與 `read_count/last_read_at` 聚合。
+- **WHEN** read 事件的 `(tool, logical_session, sl_id)` 完整、read 時間可解析、不在 future 且在時間窗內，但沒有同一 key 嚴格早於該 read 的有效 offer（包括完全沒有 offer、offer 時間晚於 read，或 offer 本身缺漏／無效）
+- **THEN** 該 read 不計入 `read_count`，但更新 `last_read_at` 並計入 direct_read 統計。MOC 索引頁與 entity hub 這類不帶 `sl_id` 的讀取只計入 direct_read 統計，不更新 `last_read_at`。
+
+#### Scenario: 未歸因的 read（不參與聚合）
+
+- **WHEN** read 事件的 `(tool, logical_session, sl_id)` 缺漏或為 `(unknown)`，或 read 時間無法解析，或 read 時間在 future，或 read 時間早於時間窗
+- **THEN** 該 read 不得歸因到 slice，且不參與 `read_count/last_read_at` 聚合。缺漏識別、無法解析與 future 時間只計入有界診斷計數；超出時間窗者計入 `window_older` 統計。
 
 ### Requirement: usage 時間基準可注入
 

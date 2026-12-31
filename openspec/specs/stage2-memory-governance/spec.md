@@ -7,21 +7,21 @@ and hook substrate that writes canonical session artifacts into
 ## Requirements
 ### Requirement: Canonical memory routing path
 
-Stage 2 SHALL fix the canonical memory path as `inbox → work-centric → knowledge`. No producer MAY write directly to `knowledge` without first passing through `inbox` and `work-centric`. `inbox` MUST retain original source and ingestion metadata but MUST NOT serve as the long-term query entrypoint.
+Stage 2 SHALL fix the canonical memory path as `inbox → knowledge`. No producer MAY write directly to `knowledge` without first passing through `inbox`. `inbox` MUST retain original source and ingestion metadata but MUST NOT serve as the long-term query entrypoint. The `work-centric/` directory is retained for compatibility, is created empty at install time, and is currently not used by any component.
 
 #### Scenario: Processing and publication
 - **WHEN** a record advances beyond the inbox
-- **THEN** `work-centric` MUST aggregate by project / workstream / story and MUST be where the classifier performs dedup, correlation, and replay-candidate preparation. `knowledge` MUST only hold reusable, citable, replayable conclusions that already have provenance and source references.
+- **THEN** atomize MUST read the record from `inbox`, distill it, and publish it to `knowledge` with provenance and source references. `knowledge` MUST only hold reusable, citable, replayable conclusions that already have provenance and source references.
 
 #### Scenario: Scope declares the full path
 
 - **WHEN** a reviewer reads `openspec/specs/stage2/scope.md`
-- **THEN** the document MUST contain the phrase `inbox -> work-centric -> knowledge` in §2 (memory routing rules)
+- **THEN** the document MUST contain the phrase `inbox -> knowledge` in §2 (memory routing rules)
 
 #### Scenario: Each layer states its own constraint
 
 - **WHEN** a reviewer reads `openspec/specs/stage2/scope.md` §2
-- **THEN** the document MUST describe all three layers with their respective constraints (inbox retains metadata but is not query entry, work-centric is where classifier runs, knowledge requires provenance)
+- **THEN** the document MUST describe both layers with their respective constraints (inbox retains metadata but is not query entry, knowledge requires provenance and MUST NOT be written bypassing inbox)
 
 ### Requirement: Importer / classifier / replay / janitor boundary
 

@@ -16,17 +16,16 @@
 
 ## 2. 記憶路由規則
 
-Stage 2 的 canonical path 固定為 `inbox -> work-centric -> knowledge`，不得反向繞過治理層：
+Stage 2 的 canonical path 固定為 `inbox -> knowledge`，不得反向繞過治理層：
 
 1. `inbox`
    - 接收 session distilled outputs、plan、research、report、attachment metadata。
    - 保留原始來源與 ingestion metadata，但不直接作為長期知識查詢入口。
-2. `work-centric`
-   - 依 project / workstream / story 聚合正在進行的上下文。
-   - classifier 在此層做去重、關聯補強、replay candidate 準備。
-3. `knowledge`
+2. `knowledge`
    - 只收斂可重用、可引用、可回放的結論。
-   - 寫入前必須已具 provenance 與來源引用。
+   - 寫入前必須已具 provenance 與來源引用；不得繞過 `inbox` 直接寫入。
+
+`work-centric/` 目錄為相容而保留（安裝時建立空目錄），目前不使用，沒有元件讀寫。
 
 ## 3. 事件治理
 

@@ -32,7 +32,7 @@ description: Use when adding a new agent CLI to paulshaclaw footer and cockpit u
 
 ## 出荷
 
-- 分支 `feature/<slug>`，不要 commit 到 `main`。先查 issue；沒有就不要開，PR 正文不要寫裸 `#N`。
+- 分支 `feature/<slug>`，不要 commit 到 `main`。先查 issue；沒有就不要開，PR 正文中，會隨 PR 關閉的議題寫 `Closes #N`；只引用、不關閉時可以直接寫 `#N`。
 - code 變更加 `changelog.d/<slug>.md`。文件與 PR 用繁體中文。這兩個 repo 的 CLAUDE.md 沒有要求 `Co-authored-by`。
 - 起草 PR 標題、正文、labels、base 之後跑 `~/.agents/skills/preflight-ci/scripts/preflight.sh`。看到 `PREFLIGHT PASS` 才 push。
 
