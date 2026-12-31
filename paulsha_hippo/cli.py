@@ -2179,17 +2179,13 @@ def _usage_mark_applied(args: argparse.Namespace) -> int:
 
 
 def _load_policy(override_path: str | None):
-    # 錯誤訊息只留例外類別與檔案路徑（PolicyError 另附欄位名稱或規則 id），
-    # YAML 錯誤原文可能帶出規則內容，因此不附原文。
+    # 與 importer/sanitizer.py 相同：錯誤訊息只留例外類別與檔案路徑（YAML 另附行號）。
+    # 例外原文可能帶出 override 的欄位名稱、規則 id 或內容，也可能含換行。
     path = Path(override_path) if override_path is not None else paths.config_path("policy.override.yaml")
     try:
         if override_path is None:
             return memory_policy.load_policy()
         return memory_policy.load_policy(override_path=override_path)
-    except memory_policy.PolicyError as exc:
-        raise PolicyInputError(
-            f"policy override 內容有誤：{path}（{type(exc).__name__}：{exc}）；請修正該欄位或規則後重試"
-        ) from None
     except Exception as exc:  # noqa: BLE001 - 所有載入失敗都要轉成單行訊息
         # 不 import yaml：沒有安裝 yaml 時 loader 會改用 json，這裡再 import 會丟出第二個例外。
         mark = getattr(exc, "problem_mark", None)
@@ -2218,9 +2214,11 @@ def _check(text: str, *, session_ref: str, project_slug: str, policy):
             session_ref=session_ref,
             policy=policy,
         )
-    except memory_policy.PolicyExecutionError as exc:
+    except Exception as exc:  # noqa: BLE001 - 報告格式異常時會丟出其他例外，同樣轉成單行訊息
+        # PolicyExecutionError 的原文只有 gitleaks 的狀態；其他例外可能帶出報告內容，只留類別。
+        reason = exc if isinstance(exc, memory_policy.PolicyExecutionError) else type(exc).__name__
         raise PolicyInputError(
-            f"policy 檢查無法完成：{exc}；請安裝 gitleaks 並確認它在 PATH 中可執行後重試"
+            f"policy 檢查無法完成：{reason}；請確認 gitleaks 已安裝、在 PATH 中且可正常執行後重試"
         ) from None
 
 

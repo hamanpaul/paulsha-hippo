@@ -380,7 +380,13 @@ class MemoryPolicyCliTests(unittest.TestCase):
         cases = {
             "yaml_syntax": f"append_regex_rules: [unclosed {marker}\n",
             "not_mapping": f"- {marker}\n- second\n",
-            "unknown_field": json.dumps({f"unknown_{marker.lower()}": marker}),
+            "unknown_field": json.dumps({f"unknown\n{marker}": marker}),
+            "unsupported_detector": json.dumps(
+                {"append_regex_rules": [{
+                    "id": f"rule\n{marker}", "detector": marker, "severity": "high",
+                    "action": "redact", "description": "d", "pattern": "x",
+                }]}
+            ),
             "rule_missing_field": json.dumps(
                 {"append_regex_rules": [{"id": "custom_rule", "detector": "regex", "pattern": marker}]}
             ),
@@ -444,6 +450,24 @@ class MemoryPolicyCliTests(unittest.TestCase):
                 )
                 self.assertIn("gitleaks", line)
                 self.assertIn("PATH", line)
+
+    def test_policy_failure_with_malformed_gitleaks_report_is_clean(self):
+        marker = "MARKER_" + "ZQ" + "7733"
+        for start_line in (None, marker):
+            for command in ("dry-run-policy", "replay"):
+                with self.subTest(start_line=start_line, command=command), temporary_directory() as tmp:
+                    root = Path(tmp)
+                    payload = root / "payload.txt"
+                    payload.write_text("safe line\n", encoding="utf-8")
+                    env = self.fake_gitleaks_env(root, report=[{"StartLine": start_line}], exit_code=1)
+
+                    completed, out = self.run_policy_command(command, root, payload, env)
+
+                    line = self.assert_clean_policy_failure(
+                        completed, out=out if command == "replay" else None
+                    )
+                    self.assertIn("gitleaks", line)
+                    self.assertNotIn(marker, line)
 
     def test_policy_failure_with_gitleaks_unexpected_exit_code_reports_code(self):
         for command in ("dry-run-policy", "replay"):
