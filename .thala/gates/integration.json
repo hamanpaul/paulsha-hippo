@@ -1,0 +1,9 @@
+{
+  "id": "integration",
+  "revision": 1,
+  "how_to_execute": ".thala/gates/integration/run.py",
+  "required_environment": "runner=worktree-exec\npackage=paulsha_hippo",
+  "evidence_surfaces": ["base", "spec", "integration_tree"],
+  "ship_required": true,
+  "implementation_paths": [".thala/gates/integration.json", ".thala/gates/integration/"]
+}

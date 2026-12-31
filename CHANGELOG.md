@@ -7,6 +7,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- 新增 thala 驗收定義 `.thala/gates/integration.json` 與入口 `run.py`：在同一個程序跑 pytest。thala 不接受過程中啟動 Python、shell 或 fork，其他子程序的紀錄也有大小上限，因此會啟動子程序的測試在此略過，仍由 GitHub CI 跑完整測試；通過數低於 2,000 項視為失敗。
+
 ### Fixed
 
 - `hippo dry-run-policy` 與 `hippo replay` 遇到 policy override 無法載入（YAML 語法錯誤、內容不是 mapping、未知欄位、規則缺欄位、`disable_rules_for_session` 型別錯誤、非 UTF-8）、gitleaks 無法執行或報告格式異常時，不再印出 traceback：stdout 為空，stderr 印一行原因與處理方式，結束碼非零；`replay` 不留下輸出檔。override 的錯誤訊息只含檔案路徑、例外類別與 YAML 行號，不附檔案內容（議題 237）。
