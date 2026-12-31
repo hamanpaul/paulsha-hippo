@@ -71,7 +71,7 @@ fetch 重新核對來源授權、registry project、task/project、manifest cano
 
 `provide` 預設採用 `r75`。僅當 repo 與 registry slug 都符合公開的 `github.com/hamanpaul/paulsha-cortex` 時才啟用。其他專案直接交付 A，沒有模型呼叫或正式重排收據。一般推薦與 `hippo recall` 不走此路徑，它們的重排見 [decision model](decision-model.md)。
 
-**升級注意**　已設定私有字詞清單，而且有 `decision-model.env` 或 `TYPESAFE_API_KEY` 的環境，若省略模式，合格任務會將 intent、候選標題及內文前 800 字元送出：有 `decision-model.env` 時送到該檔的端點，否則送到 TypeSafe System One。`HIPPO_DECISION_MODEL_PROJECTS` 不限制這條路徑。僅在已核准外送的環境提供這些設定。原有 `ab` 或 `shadow` 設定會繼續生效，移除設定或明確指定 `r75` 才切換到正式排序。撤銷授權或要停用時，在呼叫端設 `HIPPO_TASK_MEMORY_RERANK=off`。
+**升級注意**　呼叫端環境已設定 `HIPPO_TASK_MEMORY_RERANK_DENY_TERMS`，而且有 `decision-model.env` 或 `TYPESAFE_API_KEY` 的環境，若省略模式，合格任務會將 intent、候選標題及內文前 800 字元送出：有 `decision-model.env` 時送到該檔的端點，否則送到 TypeSafe System One。該檔的 `HIPPO_DECISION_MODEL_PROJECTS` 與 `HIPPO_DECISION_MODEL_DENY_TERMS` 在這條路徑都不生效。僅在已核准外送的環境提供這些設定。原有 `ab` 或 `shadow` 設定會繼續生效，移除設定或明確指定 `r75` 才切換到正式排序。撤銷授權或要停用時，在呼叫端設 `HIPPO_TASK_MEMORY_RERANK=off`。
 
 1. 每個合格任務都同步執行下述 A/B 流程中的 R75 路徑，略過雜湊分組。每次最多 12 次平行評分，預設模型為 `jev-1.13.0`，有 `decision-model.env` 時用該檔的模型。禁止送出的候選保留原位。
 2. 缺少必要設定、任務命中禁止詞、可送出候選少於兩則、模型錯誤或單次評分逾時，交付原本 A 的結果。整個 provider 超時仍回傳 exit 11。

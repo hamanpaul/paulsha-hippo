@@ -3,7 +3,8 @@
 ## 一般升級
 
 ```bash
-systemctl --user stop paulsha-hippo-dream.timer      # 等進行中的 dream 結束
+systemctl --user stop paulsha-hippo-dream.timer      # 不再觸發新的一輪
+flock ~/.agents/memory/runtime/locks/dream.lock true # 等進行中的 dream 結束
 pipx install --force git+https://github.com/hamanpaul/paulsha-hippo@v1.0.4
 hippo install hooks
 hippo install service --enable                       # 更新服務檔並重新啟用排程
