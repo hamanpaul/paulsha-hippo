@@ -378,7 +378,7 @@ class MemoryPolicyCliTests(unittest.TestCase):
     def test_policy_failures_print_one_line_without_traceback_or_override_content(self):
         marker = "MARKER_" + "ZQ" + "7731"
         cases = {
-            "yaml_syntax": f"# {marker}\nappend_regex_rules: [\n",
+            "yaml_syntax": f"append_regex_rules: [unclosed {marker}\n",
             "not_mapping": f"- {marker}\n- second\n",
             "unknown_field": json.dumps({f"unknown_{marker.lower()}": marker}),
             "rule_missing_field": json.dumps(
@@ -443,6 +443,22 @@ class MemoryPolicyCliTests(unittest.TestCase):
                     completed, out=out if command == "replay" else None
                 )
                 self.assertIn("gitleaks", line)
+                self.assertIn("PATH", line)
+
+    def test_policy_failure_with_gitleaks_unexpected_exit_code_reports_code(self):
+        for command in ("dry-run-policy", "replay"):
+            with self.subTest(command=command), temporary_directory() as tmp:
+                root = Path(tmp)
+                payload = root / "payload.txt"
+                payload.write_text("safe line\n", encoding="utf-8")
+                env = self.fake_gitleaks_env(root, exit_code=2)
+
+                completed, out = self.run_policy_command(command, root, payload, env)
+
+                line = self.assert_clean_policy_failure(
+                    completed, out=out if command == "replay" else None
+                )
+                self.assertIn("exit code 2", line)
                 self.assertIn("PATH", line)
 
 
