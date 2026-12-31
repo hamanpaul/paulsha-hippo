@@ -40,9 +40,14 @@ class CompletedGitleaks:
     stderr: str
 
 
+# gitleaks 結束碼：0 = 沒有命中，10 = 有命中（由 --exit-code 指定）；其他一律視為檢查失敗。
+GITLEAKS_CLEAN_EXIT_CODE = 0
+GITLEAKS_FINDINGS_EXIT_CODE = 10
+
+
 def parse_gitleaks_report(report_text: str) -> tuple[PolicyHit, ...]:
     if not report_text.strip():
-        return ()
+        raise PolicyExecutionError("gitleaks report is empty")
     try:
         report = json.loads(report_text)
     except json.JSONDecodeError as exc:
@@ -53,14 +58,25 @@ def parse_gitleaks_report(report_text: str) -> tuple[PolicyHit, ...]:
     hits: list[PolicyHit] = []
     for item in report:
         if not isinstance(item, dict):
-            continue
+            raise PolicyExecutionError("gitleaks report item must be a JSON object")
         rule_id = str(item.get("RuleID", "gitleaks"))
-        start_line = int(item.get("StartLine", 0))
-        end_line = int(item.get("EndLine", start_line))
-        if start_line > 0:
-            for line_no in range(start_line, max(start_line, end_line) + 1):
-                hits.append(PolicyHit(rule_id, "gitleaks", line_no, "redact"))
+        start_line = _report_int(item, "StartLine")
+        if start_line < 1:
+            raise PolicyExecutionError("gitleaks report field StartLine must be >= 1")
+        end_line = _report_int(item, "EndLine") if "EndLine" in item else start_line
+        if end_line < start_line:
+            raise PolicyExecutionError("gitleaks report field EndLine must be >= StartLine")
+        for line_no in range(start_line, end_line + 1):
+            hits.append(PolicyHit(rule_id, "gitleaks", line_no, "redact"))
     return tuple(hits)
+
+
+def _report_int(item: dict, key: str) -> int:
+    # 錯誤訊息只帶欄位名稱，不回顯報告內容。bool 是 int 的子類，另外排除。
+    value = item.get(key)
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise PolicyExecutionError(f"gitleaks report field {key} must be an integer")
+    return value
 
 
 def run_gitleaks(
@@ -86,6 +102,8 @@ def run_gitleaks(
                     "json",
                     "--report-path",
                     str(report),
+                    "--exit-code",
+                    str(GITLEAKS_FINDINGS_EXIT_CODE),
                 ],
                 text=True,
                 capture_output=True,
@@ -93,14 +111,19 @@ def run_gitleaks(
             )
             returncode = int(getattr(completed, "returncode", 0))
             stdout = str(getattr(completed, "stdout", ""))
-            if returncode not in (0, 1):
+            if returncode not in (GITLEAKS_CLEAN_EXIT_CODE, GITLEAKS_FINDINGS_EXIT_CODE):
                 raise PolicyExecutionError(f"gitleaks failed with exit code {returncode}")
             report_text = report.read_text(encoding="utf-8") if report.exists() else stdout
     except FileNotFoundError as exc:
         raise PolicyExecutionError("gitleaks binary not found") from exc
     except OSError as exc:
         raise PolicyExecutionError(f"gitleaks execution failed: {exc}") from exc
-    return parse_gitleaks_report(report_text)
+    hits = parse_gitleaks_report(report_text)
+    if returncode == GITLEAKS_CLEAN_EXIT_CODE and hits:
+        raise PolicyExecutionError("gitleaks exit code 0 reported findings")
+    if returncode == GITLEAKS_FINDINGS_EXIT_CODE and not hits:
+        raise PolicyExecutionError("gitleaks exit code 10 reported no findings")
+    return hits
 
 
 def redact_lines(

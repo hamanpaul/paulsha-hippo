@@ -37,7 +37,7 @@ hippo requeue --all-parked --memory-root <root>
 | `disable_rules` | 停用內建規則 |
 | `disable_rules_for_session` | 只對某個 session 停用；鍵為 `<tool>:<session_id>` |
 
-修改後從下一個 session 起生效。可先確認結果，輸出的 `override_path` 是實際載入的檔案；這個指令需要另外安裝 [gitleaks](https://github.com/gitleaks/gitleaks)。匯入時不使用 gitleaks，只有 gitleaks 標出的內容實際上不會遮蔽：
+修改後從下一個 session 起生效。可先確認結果，輸出的 `override_path` 是實際載入的檔案；這個指令需要另外安裝 [gitleaks](https://github.com/gitleaks/gitleaks)，最低版本 v8.3.0（更早的版本沒有命中時不寫報告，會被判定為檢查失敗）。匯入時不使用 gitleaks，只有 gitleaks 標出的內容實際上不會遮蔽：
 
 ```bash
 hippo dry-run-policy <session-id> --payload-file <檔案>
