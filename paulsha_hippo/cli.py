@@ -28,6 +28,10 @@ class PayloadReadError(Exception):
     """Raised when a payload file cannot be read as UTF-8 text."""
 
 
+class PolicyInputError(Exception):
+    """Raised when the policy override or gitleaks cannot be used; the message is safe to print."""
+
+
 def _pct_arg(s):
     import math
     v = float(s)
@@ -77,7 +81,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return int(exc.code or 0)
     try:
         return int(args.func(args))
-    except PayloadReadError as exc:
+    except (PayloadReadError, PolicyInputError) as exc:
         print(f"{parser.prog}: error: {exc}", file=sys.stderr)
         return 1
 
@@ -2175,9 +2179,20 @@ def _usage_mark_applied(args: argparse.Namespace) -> int:
 
 
 def _load_policy(override_path: str | None):
-    if override_path is None:
-        return memory_policy.load_policy()
-    return memory_policy.load_policy(override_path=override_path)
+    # 與 importer/sanitizer.py 相同：錯誤訊息只留例外類別與檔案路徑（YAML 另附行號）。
+    # 例外原文可能帶出 override 的欄位名稱、規則 id 或內容，也可能含換行。
+    path = Path(override_path) if override_path is not None else paths.config_path("policy.override.yaml")
+    try:
+        if override_path is None:
+            return memory_policy.load_policy()
+        return memory_policy.load_policy(override_path=override_path)
+    except Exception as exc:  # noqa: BLE001 - 所有載入失敗都要轉成單行訊息
+        # 不 import yaml：沒有安裝 yaml 時 loader 會改用 json，這裡再 import 會丟出第二個例外。
+        mark = getattr(exc, "problem_mark", None)
+        where = f"，第 {mark.line + 1} 行" if mark is not None else ""
+        raise PolicyInputError(
+            f"policy override 無法載入：{path}（{type(exc).__name__}{where}）；請修正此檔案的語法、內容或權限後重試"
+        ) from None
 
 
 def _read_payload(payload_file: str) -> str:
@@ -2191,13 +2206,20 @@ def _read_payload(payload_file: str) -> str:
 
 
 def _check(text: str, *, session_ref: str, project_slug: str, policy):
-    return memory_policy.check_boundary(
-        BOUNDARY,
-        text,
-        project_slug=project_slug,
-        session_ref=session_ref,
-        policy=policy,
-    )
+    try:
+        return memory_policy.check_boundary(
+            BOUNDARY,
+            text,
+            project_slug=project_slug,
+            session_ref=session_ref,
+            policy=policy,
+        )
+    except Exception as exc:  # noqa: BLE001 - 報告格式異常時會丟出其他例外，同樣轉成單行訊息
+        # PolicyExecutionError 的原文只有 gitleaks 的狀態；其他例外可能帶出報告內容，只留類別。
+        reason = exc if isinstance(exc, memory_policy.PolicyExecutionError) else type(exc).__name__
+        raise PolicyInputError(
+            f"policy 檢查無法完成：{reason}；請確認 gitleaks 已安裝、在 PATH 中且可正常執行後重試"
+        ) from None
 
 
 def _summary(result, *, skipped_overrides: list[dict[str, object]]) -> dict[str, object]:

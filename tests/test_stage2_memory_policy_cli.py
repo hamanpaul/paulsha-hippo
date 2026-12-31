@@ -355,6 +355,136 @@ class MemoryPolicyCliTests(unittest.TestCase):
             self.assertEqual(summary["hits"][0]["detector"], "gitleaks")
             self.assertEqual(summary["hits"][0]["line_no"], 2)
 
+    def assert_clean_policy_failure(self, completed, *, out: Path | None = None) -> str:
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertEqual(completed.stdout, "")
+        self.assertNotIn("Traceback", completed.stderr)
+        lines = completed.stderr.strip().splitlines()
+        self.assertEqual(len(lines), 1, completed.stderr)
+        self.assertTrue(lines[0].startswith("hippo: error: "), lines[0])
+        if out is not None:
+            self.assertFalse(out.exists())
+        return lines[0]
+
+    def run_policy_command(self, command: str, root: Path, payload: Path, env, *extra: str):
+        out = root / "out.md"
+        if command == "dry-run-policy":
+            args = ["dry-run-policy", "s1"]
+        else:
+            args = ["replay", "--session", "s1", "--out", str(out)]
+        args += ["--payload-file", str(payload), "--project", "paulshaclaw", *extra]
+        return self.run_memory(*args, env=env), out
+
+    def test_policy_failures_print_one_line_without_traceback_or_override_content(self):
+        marker = "MARKER_" + "ZQ" + "7731"
+        cases = {
+            "yaml_syntax": f"append_regex_rules: [unclosed {marker}\n",
+            "not_mapping": f"- {marker}\n- second\n",
+            "unknown_field": json.dumps({f"unknown\n{marker}": marker}),
+            "unsupported_detector": json.dumps(
+                {"append_regex_rules": [{
+                    "id": f"rule\n{marker}", "detector": marker, "severity": "high",
+                    "action": "redact", "description": "d", "pattern": "x",
+                }]}
+            ),
+            "rule_missing_field": json.dumps(
+                {"append_regex_rules": [{"id": "custom_rule", "detector": "regex", "pattern": marker}]}
+            ),
+            "session_disable_is_list": json.dumps({"disable_rules_for_session": [marker]}),
+        }
+        for name, text in cases.items():
+            for command in ("dry-run-policy", "replay"):
+                with self.subTest(case=name, command=command), temporary_directory() as tmp:
+                    root = Path(tmp)
+                    payload = root / "payload.txt"
+                    override = root / "policy.override.yaml"
+                    payload.write_text("safe line\n", encoding="utf-8")
+                    override.write_text(text, encoding="utf-8")
+                    env = self.fake_gitleaks_env(root)
+
+                    completed, out = self.run_policy_command(
+                        command, root, payload, env, "--override", str(override)
+                    )
+
+                    line = self.assert_clean_policy_failure(
+                        completed, out=out if command == "replay" else None
+                    )
+                    self.assertIn(str(override), line)
+                    self.assertNotIn(marker, completed.stderr)
+
+    def test_policy_failure_reports_non_utf8_override_cleanly(self):
+        marker = "MARKER_" + "ZQ" + "7732"
+        for command in ("dry-run-policy", "replay"):
+            with self.subTest(command=command), temporary_directory() as tmp:
+                root = Path(tmp)
+                payload = root / "payload.txt"
+                override = root / "policy.override.yaml"
+                payload.write_text("safe line\n", encoding="utf-8")
+                override.write_bytes(b"\xff\xfe" + marker.encode("ascii"))
+                env = self.fake_gitleaks_env(root)
+
+                completed, out = self.run_policy_command(
+                    command, root, payload, env, "--override", str(override)
+                )
+
+                line = self.assert_clean_policy_failure(
+                    completed, out=out if command == "replay" else None
+                )
+                self.assertIn(str(override), line)
+                self.assertNotIn(marker, completed.stderr)
+
+    def test_policy_failure_without_gitleaks_on_path_explains_install(self):
+        for command in ("dry-run-policy", "replay"):
+            with self.subTest(command=command), temporary_directory() as tmp:
+                root = Path(tmp)
+                payload = root / "payload.txt"
+                payload.write_text("safe line\n", encoding="utf-8")
+                env = os.environ.copy()
+                env["PSC_CONFIG_ROOT"] = str(root)
+                env["PATH"] = str(root)  # 空目錄：PATH 上沒有 gitleaks
+
+                completed, out = self.run_policy_command(command, root, payload, env)
+
+                line = self.assert_clean_policy_failure(
+                    completed, out=out if command == "replay" else None
+                )
+                self.assertIn("gitleaks", line)
+                self.assertIn("PATH", line)
+
+    def test_policy_failure_with_malformed_gitleaks_report_is_clean(self):
+        marker = "MARKER_" + "ZQ" + "7733"
+        for start_line in (None, marker):
+            for command in ("dry-run-policy", "replay"):
+                with self.subTest(start_line=start_line, command=command), temporary_directory() as tmp:
+                    root = Path(tmp)
+                    payload = root / "payload.txt"
+                    payload.write_text("safe line\n", encoding="utf-8")
+                    env = self.fake_gitleaks_env(root, report=[{"StartLine": start_line}], exit_code=1)
+
+                    completed, out = self.run_policy_command(command, root, payload, env)
+
+                    line = self.assert_clean_policy_failure(
+                        completed, out=out if command == "replay" else None
+                    )
+                    self.assertIn("gitleaks", line)
+                    self.assertNotIn(marker, line)
+
+    def test_policy_failure_with_gitleaks_unexpected_exit_code_reports_code(self):
+        for command in ("dry-run-policy", "replay"):
+            with self.subTest(command=command), temporary_directory() as tmp:
+                root = Path(tmp)
+                payload = root / "payload.txt"
+                payload.write_text("safe line\n", encoding="utf-8")
+                env = self.fake_gitleaks_env(root, exit_code=2)
+
+                completed, out = self.run_policy_command(command, root, payload, env)
+
+                line = self.assert_clean_policy_failure(
+                    completed, out=out if command == "replay" else None
+                )
+                self.assertIn("exit code 2", line)
+                self.assertIn("PATH", line)
+
 
 if __name__ == "__main__":
     unittest.main()

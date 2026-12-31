@@ -75,7 +75,7 @@ require_hook_dry_run() {
 require_text \
   "validate scope" \
   "$ROOT_DIR/openspec/specs/stage2/scope.md" \
-  "inbox -> work-centric -> knowledge" \
+  "inbox -> knowledge" \
   "decayed/reactivation"
 
 require_text \
