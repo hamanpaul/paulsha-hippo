@@ -416,9 +416,9 @@ class GitleaksContractTests(unittest.TestCase):
             with self.subTest(item=item), self.assertRaises(mod.PolicyExecutionError):
                 mod.parse_gitleaks_report(json.dumps([{"RuleID": "r", **item}]))
 
-    def test_parse_rejects_present_but_non_integer_end_line(self):
+    def test_parse_rejects_invalid_end_line(self):
         mod = load_policy(self)
-        for end_line in ("3", None, 2.5, True):
+        for end_line in ("3", None, 2.5, True, 1, 0, -1):
             with self.subTest(end_line=end_line), self.assertRaises(mod.PolicyExecutionError):
                 mod.parse_gitleaks_report(json.dumps([{"RuleID": "r", "StartLine": 2, "EndLine": end_line}]))
 

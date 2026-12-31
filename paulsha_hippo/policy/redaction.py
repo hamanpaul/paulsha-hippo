@@ -64,7 +64,9 @@ def parse_gitleaks_report(report_text: str) -> tuple[PolicyHit, ...]:
         if start_line < 1:
             raise PolicyExecutionError("gitleaks report field StartLine must be >= 1")
         end_line = _report_int(item, "EndLine") if "EndLine" in item else start_line
-        for line_no in range(start_line, max(start_line, end_line) + 1):
+        if end_line < start_line:
+            raise PolicyExecutionError("gitleaks report field EndLine must be >= StartLine")
+        for line_no in range(start_line, end_line + 1):
             hits.append(PolicyHit(rule_id, "gitleaks", line_no, "redact"))
     return tuple(hits)
 
