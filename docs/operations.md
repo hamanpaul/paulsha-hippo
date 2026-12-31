@@ -54,11 +54,11 @@ hippo dry-run-policy <session-id> --payload-file <檔案>
 
 ## 成效統計
 
-- `hippo usage funnel`：以 session 為單位的推薦 → 讀取 → 採用。
+- `hippo usage funnel --memory-root <root>`：以 session 為單位的推薦 → 讀取 → 採用。
 - `custom-skills/hippo-memory-kpi/`：7／30 天的唯讀稽核，另含 session 到筆記的轉換與 follow-up 數量。它不呼叫 `hippo recall`，不會影響統計的分母。
 
 ## 清理
 
 - `hippo archive gc --memory-root <root>`：回收已寫成筆記且滿 365 天的封存副本，預設只列出，加 `--apply` 才刪除。保留規則見[記憶庫佈局](storage-layout.md)。
 - `hippo locks cleanup-legacy --memory-root <root>`：清除舊版留下的 per-session lock，預設只列出。只在沒有 dream 或 importer 執行時使用。
-- `hippo recovery plan`：匯入中斷時的分批修復，不會自動重新呼叫 LLM。
+- `hippo recovery plan`：匯入中斷時的分批修復，參數見 `--help`。

@@ -60,13 +60,11 @@ hippo doctor                      # 健檢
 | `hippo search <關鍵字> --memory-root ~/.agents/memory` | 搜尋筆記 |
 | `hippo show --agent <slice_id> --memory-root ~/.agents/memory` | 讀一則筆記的精簡版，並列出相關筆記 |
 | `hippo recall --prompt <問題> --tool <名稱> --session-id <id>` | 取得與問題相關的筆記清單 |
-| `hippo usage funnel` | 推薦 → 讀取 → 採用的統計 |
+| `hippo usage funnel --memory-root ~/.agents/memory` | 推薦 → 讀取 → 採用的統計 |
 | `hippo dream status --memory-root ~/.agents/memory` | 最近一輪整理的結果 |
 | `hippo requeue --all-parked --memory-root ~/.agents/memory` | 重新處理蒸餾失敗的 session |
 
-設定檔是 `~/.config/paulsha-hippo/config.yaml`。Hippo 不管理 API key 或登入狀態，由各 CLI 自行負責。
-
-其他指令見 `hippo --help`。
+設定檔是 `~/.config/paulsha-hippo/config.yaml`。Hippo 不管理蒸餾 CLI 的 API key 或登入狀態。其他指令見 `hippo --help`。
 
 選用功能（設定後才會啟用）：[decision model 重排](docs/decision-model.md)、[跨電腦共用筆記](docs/storage-layout.md)。
 
