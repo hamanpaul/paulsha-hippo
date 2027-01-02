@@ -639,9 +639,10 @@ def task_request(mode="note_fetch", repo="git.example/Team/Proj") -> dict:
                          "host_scope": {"repo": repo, "allowed_evidence_sources": ["hippo"]}}}
 
 
-def task_provider(memory: Path, slug="proj", repo="git.example/Team/Proj") -> task_memory_provider.TaskMemoryProvider:
+def task_provider(memory: Path, slug="proj", repo="git.example/Team/Proj",
+                  environ=None) -> task_memory_provider.TaskMemoryProvider:
     projects = ProjectsConfig(projects=(ProjectConfig(slug=slug, remotes=(repo,)),))
-    return task_memory_provider.TaskMemoryProvider(memory_root=memory, projects=projects, environ={})
+    return task_memory_provider.TaskMemoryProvider(memory_root=memory, projects=projects, environ=environ or {})
 
 
 def note_ids(payload: dict) -> list[str]:
@@ -676,15 +677,43 @@ def test_task_memory_without_usable_sharing_stays_local(env, monkeypatch, case):
     assert note_ids(task_provider(memory).provide(task_request())) == [LOCAL]
 
 
-def test_task_memory_rerank_scope_stays_local(env):
-    """重排實驗範圍內的專案只用本機筆記，前後的結果才能比較。"""
+@pytest.mark.parametrize("damage", ["too-large", "not-utf8", "other-owner"])
+def test_task_memory_skips_only_the_unusable_shared_note(env, damage):
+    memory, shared = env
+    local_note(memory)
+    good = "sl-00000000000000c1"
+    other_note(shared, good, project="proj")
+    bad = other_note(shared, project="git.other/Else/Proj" if damage == "other-owner" else "git.example/Team/Proj")
+    refresh(memory)
+    if damage == "too-large":
+        bad.write_text(bad.read_text(encoding="utf-8") + "x" * 300_000, encoding="utf-8")
+    elif damage == "not-utf8":
+        bad.write_bytes(b"\xff\xfe")
+    assert note_ids(task_provider(memory).provide(task_request())) == [LOCAL, good]
+
+
+def test_task_memory_still_fails_for_a_broken_local_note(env):
+    memory, shared = env
+    path = local_note(memory)
+    other_note(shared)
+    refresh(memory)
+    path.write_bytes(b"\xff\xfe")
+    with pytest.raises(task_memory_provider.TaskMemoryProviderError):
+        task_provider(memory).provide(task_request())
+
+
+@pytest.mark.parametrize("mode, expected", [("", [LOCAL]), ("ab", [LOCAL]), ("shadow", [LOCAL]),
+                                            ("off", [LOCAL, OTHER])])
+def test_task_memory_rerank_scope_stays_local(env, mode, expected):
+    """正在套用或比較重排的專案只用本機筆記，前後的結果才能比較。"""
     memory, shared = env
     slug = sorted(task_memory_rerank.SHADOW_PROJECT_SLUGS)[0]
     repo = sorted(task_memory_rerank.SHADOW_REPOS)[0]
     local_note(memory, project=slug)
     other_note(shared, project=slug)
     refresh(memory)
-    assert note_ids(task_provider(memory, slug, repo).provide(task_request(repo=repo))) == [LOCAL]
+    provider = task_provider(memory, slug, repo, {"HIPPO_TASK_MEMORY_RERANK": mode} if mode else {})
+    assert note_ids(provider.provide(task_request(repo=repo))) == expected
 
 
 def test_orientation_appears_for_shared_only_project(env):

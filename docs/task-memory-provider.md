@@ -8,7 +8,7 @@
 - `delivery.host_scope.allowed_evidence_sources` 必須精確包含 `hippo`，否則回 `permission-denied` 且不呼叫搜尋。
 - envelope 的頂層 `project` 必須等於 `delivery.host_scope.repo`。Hippo 將 repo remote 正規化後，必須在既有 `projects.yaml` 與 generated `project-hippo.yaml` union registry 中唯一對應到一個 slug；沒有對應或對應多個 slug 都回 `scope-mismatch`。
 - MOC 搜尋固定傳入該 slug 及 `include_decayed=false`。基準排序 A 取前三名，R75 從最多 12 則中選出前三名。provider 不會以 `project=None` 執行全域搜尋。
-- 啟用[跨電腦共用筆記](storage-layout.md#跨電腦共用筆記)時，`provide` 與 `fetch` 也查別台同一個 repo 的筆記，範圍、遮蔽、大小與 symlink 的檢查都相同。R75 適用的專案仍只查本機，前後的重排成績才能比較。
+- 啟用[跨電腦共用筆記](storage-layout.md#跨電腦共用筆記)時，`provide` 與 `fetch` 也查別台同一個 repo 的筆記，遮蔽、大小與 symlink 的檢查都相同。別台的筆記寫明完整 remote 時必須與請求的 repo 相同；讀不到或過大的只略過該則。正在套用或比較 R75 的專案仍只查本機，前後的成績才能比較；設為 `off` 時不受此限。
 - 回傳 payload 的 `project` 保持 Cortex canonical repo；內部 Hippo slug 不作為跨程序 project identity。
 
 ## Provide
