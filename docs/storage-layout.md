@@ -198,7 +198,7 @@ shared_knowledge: ~/vault/hippo-shared
 
 之後每輪 dream 在本機索引建立成功後會（失敗時這一輪不同步）：
 
-1. 讀取其他子資料夾，另建 `runtime/indexes/shared.db`，供提問時的推薦、`hippo recall` 與 `hippo search --project` 使用。
+1. 讀取其他子資料夾，另建 `runtime/indexes/shared.db`，供提問時的推薦、`hippo recall`、`hippo search --project` 與 `hippo task-memory` 使用。
 2. 把本機可推薦的筆記複製到 `<shared_knowledge>/<本機主機名>/`；不再可推薦的會移除。原本的筆記不動。
 
 各台對同一個 repo 的命名可以不同，以名稱最後一段對應。結果記在 dream 紀錄 `moc` 階段的 `shared`：`exported` 是已複製出去的筆數，`notes` 是收到的筆數，`skipped` 是略過的檔案數。

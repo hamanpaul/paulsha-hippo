@@ -10,9 +10,10 @@ from pathlib import Path
 
 import pytest
 
-from paulsha_hippo import cli, decision_model, paths, task_memory_provider, usage_read
+from paulsha_hippo import cli, decision_model, paths, task_memory_provider, task_memory_rerank, usage_read
 from paulsha_hippo import shared_knowledge as SK
 from paulsha_hippo.hooks import _shortlist_common as SC
+from paulsha_hippo.importer.config import ProjectConfig, ProjectsConfig
 from paulsha_hippo.moc import runner
 from paulsha_hippo.moc import search as S
 from paulsha_hippo.moc import shared_index as SI
@@ -630,6 +631,88 @@ def test_task_memory_refuses_shared_path(env):
         task_memory_provider._read_note(memory, hit)
     assert error.value.code == "scope-mismatch"
     assert task_memory_provider._read_note(memory, hit, shared_root=shared)["summary"] == "SerialWrap 用法"
+
+
+def task_request(mode="note_fetch", repo="git.example/Team/Proj") -> dict:
+    return {"schema_version": "1", "task_id": "claim/job@1", "intent": "SerialWrap 燒錄", "project": repo,
+            "delivery": {"mode": mode, "capabilities": {mode: True},
+                         "host_scope": {"repo": repo, "allowed_evidence_sources": ["hippo"]}}}
+
+
+def task_provider(memory: Path, slug="proj", repo="git.example/Team/Proj",
+                  environ=None) -> task_memory_provider.TaskMemoryProvider:
+    projects = ProjectsConfig(projects=(ProjectConfig(slug=slug, remotes=(repo,)),))
+    return task_memory_provider.TaskMemoryProvider(memory_root=memory, projects=projects, environ=environ or {})
+
+
+def note_ids(payload: dict) -> list[str]:
+    return sorted(item["note_id"] for item in payload["candidates"])
+
+
+def test_task_memory_provides_and_fetches_shared_note(env):
+    memory, shared = env
+    local_note(memory)
+    other_note(shared, body="先釋放序列埠再燒錄。")
+    other_note(shared, "sl-00000000000000c1", project="git.example/Team/Else")
+    refresh(memory)
+    request = task_request()
+    provider = task_provider(memory)
+    payload = provider.provide(request)
+    assert note_ids(payload) == [LOCAL, OTHER]
+    assert {item["project"] for item in payload["candidates"]} == {request["project"]}
+    fetched = provider.fetch({"envelope": request, "manifest": payload["delivery"]["manifest"], "note_id": OTHER})
+    assert "先釋放序列埠再燒錄" in fetched["content"]
+
+
+@pytest.mark.parametrize("case", ["disabled", "index-missing"])
+def test_task_memory_without_usable_sharing_stays_local(env, monkeypatch, case):
+    memory, shared = env
+    local_note(memory)
+    other_note(shared)
+    refresh(memory)
+    if case == "disabled":
+        monkeypatch.setattr(SK, "shared_root", lambda memory_root: None)
+    else:
+        SI.index_path(memory).unlink()
+    assert note_ids(task_provider(memory).provide(task_request())) == [LOCAL]
+
+
+@pytest.mark.parametrize("damage", ["too-large", "not-utf8", "other-owner"])
+def test_task_memory_skips_only_the_unusable_shared_note(env, damage):
+    memory, shared = env
+    local_note(memory)
+    good = "sl-00000000000000c1"
+    other_note(shared, good, project="proj")
+    bad = other_note(shared, project="git.other/Else/Proj" if damage == "other-owner" else "git.example/Team/Proj")
+    refresh(memory)
+    if damage == "too-large":
+        bad.write_text(bad.read_text(encoding="utf-8") + "x" * 300_000, encoding="utf-8")
+    elif damage == "not-utf8":
+        bad.write_bytes(b"\xff\xfe")
+    assert note_ids(task_provider(memory).provide(task_request())) == [LOCAL, good]
+
+
+def test_task_memory_still_fails_for_a_broken_local_note(env):
+    memory, shared = env
+    path = local_note(memory)
+    other_note(shared)
+    refresh(memory)
+    path.write_bytes(b"\xff\xfe")
+    with pytest.raises(task_memory_provider.TaskMemoryProviderError):
+        task_provider(memory).provide(task_request())
+
+
+@pytest.mark.parametrize("mode", ["", "ab", "shadow", "off"])
+def test_task_memory_rerank_scope_stays_local(env, mode):
+    """重排適用的專案不論模式都只用本機筆記，各模式的輸出才能比較。"""
+    memory, shared = env
+    slug = sorted(task_memory_rerank.SHADOW_PROJECT_SLUGS)[0]
+    repo = sorted(task_memory_rerank.SHADOW_REPOS)[0]
+    local_note(memory, project=slug)
+    other_note(shared, project=slug)
+    refresh(memory)
+    provider = task_provider(memory, slug, repo, {"HIPPO_TASK_MEMORY_RERANK": mode} if mode else {})
+    assert note_ids(provider.provide(task_request(repo=repo))) == [LOCAL]
 
 
 def test_orientation_appears_for_shared_only_project(env):
