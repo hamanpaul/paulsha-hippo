@@ -14,13 +14,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping
 
-from . import paths
+from . import paths, shared_knowledge
 from .importer.config import ProjectsConfig, default_projects_path
 from .importer.project_resolver import normalize_remote
 from .importer.registry import default_registry_path, load_union_projects_config
 from .ledger.processing import redact_secret_text
 from .moc import frontmatter_io
 from .moc.search import search as moc_search
+from .moc.shared_index import repo_key
 from .task_memory_payload import build_task_memory_payload, validate_task_memory_payload
 
 
@@ -93,20 +94,8 @@ class TaskMemoryProvider:
         if arm is not None:
             from . import task_memory_rerank as rerank_module
 
-        try:
-            hits = self.search_fn(
-                self.memory_root,
-                request["intent"],
-                project=project_slug,
-                limit=MAX_CANDIDATES,
-                include_decayed=False,
-            )
-        except PermissionError:
-            raise TaskMemoryProviderError("permission-denied") from None
-        except TimeoutError:
-            raise TaskMemoryProviderError("timeout") from None
-        except Exception:
-            raise TaskMemoryProviderError("provider-error") from None
+        shared_root = self._shared_root(in_scope)
+        hits = self._search(request, project_slug, limit=MAX_CANDIDATES, shared_root=shared_root)
 
         delivery_mode = request["mode"]
 
@@ -116,7 +105,7 @@ class TaskMemoryProvider:
             for rank, hit in enumerate(candidate_hits[:MAX_CANDIDATES], start=1):
                 if not isinstance(hit, Mapping):
                     raise TaskMemoryProviderError("provider-error")
-                if hit.get("project") != project_slug:
+                if not _hit_in_project(hit, project_slug, shared_root):
                     raise TaskMemoryProviderError("scope-mismatch")
                 note_id = hit.get("slice_id")
                 if not isinstance(note_id, str) or _NOTE_ID_RE.fullmatch(note_id) is None:
@@ -124,7 +113,8 @@ class TaskMemoryProvider:
                 if note_id in seen:
                     continue
                 seen.add(note_id)
-                note = (notes_by_id or {}).get(note_id) or _read_note(self.memory_root, hit)
+                note = (notes_by_id or {}).get(note_id) or _read_note(
+                    self.memory_root, hit, shared_root=shared_root)
                 content_hash = _sha256(note["content"].encode("utf-8"))
                 excerpt = note["content"][:800].strip()
                 candidate = {
@@ -321,20 +311,8 @@ class TaskMemoryProvider:
             from .task_memory_rerank import SHADOW_LIMIT
 
             limit = SHADOW_LIMIT
-        try:
-            hits = self.search_fn(
-                self.memory_root,
-                request["intent"],
-                project=project_slug,
-                limit=limit,
-                include_decayed=False,
-            )
-        except PermissionError:
-            raise TaskMemoryProviderError("permission-denied") from None
-        except TimeoutError:
-            raise TaskMemoryProviderError("timeout") from None
-        except Exception:
-            raise TaskMemoryProviderError("provider-error") from None
+        shared_root = self._shared_root(in_scope)
+        hits = self._search(request, project_slug, limit=limit, shared_root=shared_root)
 
         selected = next(
             (
@@ -345,9 +323,9 @@ class TaskMemoryProvider:
         )
         if selected is None:
             raise TaskMemoryProviderError("manifest-mismatch")
-        if selected.get("project") != project_slug:
+        if not _hit_in_project(selected, project_slug, shared_root):
             raise TaskMemoryProviderError("scope-mismatch")
-        note = _read_note(self.memory_root, selected)
+        note = _read_note(self.memory_root, selected, shared_root=shared_root)
         actual_hash = _sha256(note["content"].encode("utf-8"))
         if (
             actual_hash != entry["content_hash"]
@@ -361,6 +339,29 @@ class TaskMemoryProvider:
             "content_hash": actual_hash,
             "content_version": note["content_version"],
         }
+
+    def _shared_root(self, in_scope: bool) -> Path | None:
+        """別台共用筆記的資料夾（議題 222）。重排實驗範圍內的專案只查本機，前後才能比較。"""
+        return None if in_scope else shared_knowledge.shared_root(self.memory_root)
+
+    def _search(self, request: Mapping[str, Any], project_slug: str, *, limit: int,
+                shared_root: Path | None) -> list[dict[str, Any]]:
+        options = {"shared": True} if shared_root is not None else {}
+        try:
+            return self.search_fn(
+                self.memory_root,
+                request["intent"],
+                project=project_slug,
+                limit=limit,
+                include_decayed=False,
+                **options,
+            )
+        except PermissionError:
+            raise TaskMemoryProviderError("permission-denied") from None
+        except TimeoutError:
+            raise TaskMemoryProviderError("timeout") from None
+        except Exception:
+            raise TaskMemoryProviderError("provider-error") from None
 
     def _resolve_project(self, repo: str) -> str:
         normalized = normalize_remote(repo)
@@ -509,8 +510,14 @@ def _validate_fetch_manifest(
     return found
 
 
+def _hit_in_project(hit: Mapping[str, Any], project_slug: str, shared_root: Path | None) -> bool:
+    # 混合索引以 repo_key 當專案名稱，不可用時會退回本機索引，兩種名稱都可能出現。
+    allowed = {project_slug} if shared_root is None else {project_slug, repo_key(project_slug)}
+    return hit.get("project") in allowed
+
+
 def _read_note(memory_root: Path, hit: Mapping[str, Any], *, shared_root: Path | None = None) -> dict[str, str]:
-    """``shared_root`` 只供短清單重排讀別台共用的筆記；task-memory 不傳，仍只接受本機 knowledge。"""
+    """``shared_root`` 是啟用中的共用資料夾；沒有傳入時只接受本機 knowledge。"""
     raw_path = hit.get("path")
     if not isinstance(raw_path, str) or not raw_path:
         raise TaskMemoryProviderError("scope-mismatch")
