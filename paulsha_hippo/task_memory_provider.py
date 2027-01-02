@@ -94,7 +94,7 @@ class TaskMemoryProvider:
         if arm is not None:
             from . import task_memory_rerank as rerank_module
 
-        shared_root = self._shared_root(in_scope)
+        shared_root = self._shared_root(request, project_slug)
         hits = self._search(request, project_slug, limit=MAX_CANDIDATES, shared_root=shared_root)
 
         delivery_mode = request["mode"]
@@ -315,7 +315,7 @@ class TaskMemoryProvider:
             from .task_memory_rerank import SHADOW_LIMIT
 
             limit = SHADOW_LIMIT
-        shared_root = self._shared_root(in_scope)
+        shared_root = self._shared_root(request, project_slug)
         hits = self._search(request, project_slug, limit=limit, shared_root=shared_root)
 
         selected = next(
@@ -344,9 +344,14 @@ class TaskMemoryProvider:
             "content_version": note["content_version"],
         }
 
-    def _shared_root(self, in_scope: bool) -> Path | None:
-        """別台共用筆記的資料夾（議題 222）。正在套用或比較重排的專案只查本機，前後才能比較。"""
-        return None if in_scope else shared_knowledge.shared_root(self.memory_root)
+    def _shared_root(self, request: Mapping[str, Any], project_slug: str) -> Path | None:
+        """別台共用筆記的資料夾（議題 222）。重排適用的專案不論模式都只查本機，各模式的輸出才能比較。"""
+        root = shared_knowledge.shared_root(self.memory_root)
+        if root is None:
+            return None
+        from . import task_memory_rerank
+
+        return None if task_memory_rerank.in_scope(request, project_slug) else root
 
     def _search(self, request: Mapping[str, Any], project_slug: str, *, limit: int,
                 shared_root: Path | None) -> list[dict[str, Any]]:

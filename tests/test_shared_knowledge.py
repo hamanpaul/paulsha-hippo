@@ -702,10 +702,9 @@ def test_task_memory_still_fails_for_a_broken_local_note(env):
         task_provider(memory).provide(task_request())
 
 
-@pytest.mark.parametrize("mode, expected", [("", [LOCAL]), ("ab", [LOCAL]), ("shadow", [LOCAL]),
-                                            ("off", [LOCAL, OTHER])])
-def test_task_memory_rerank_scope_stays_local(env, mode, expected):
-    """正在套用或比較重排的專案只用本機筆記，前後的結果才能比較。"""
+@pytest.mark.parametrize("mode", ["", "ab", "shadow", "off"])
+def test_task_memory_rerank_scope_stays_local(env, mode):
+    """重排適用的專案不論模式都只用本機筆記，各模式的輸出才能比較。"""
     memory, shared = env
     slug = sorted(task_memory_rerank.SHADOW_PROJECT_SLUGS)[0]
     repo = sorted(task_memory_rerank.SHADOW_REPOS)[0]
@@ -713,7 +712,7 @@ def test_task_memory_rerank_scope_stays_local(env, mode, expected):
     other_note(shared, project=slug)
     refresh(memory)
     provider = task_provider(memory, slug, repo, {"HIPPO_TASK_MEMORY_RERANK": mode} if mode else {})
-    assert note_ids(provider.provide(task_request(repo=repo))) == expected
+    assert note_ids(provider.provide(task_request(repo=repo))) == [LOCAL]
 
 
 def test_orientation_appears_for_shared_only_project(env):
