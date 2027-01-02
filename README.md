@@ -84,6 +84,6 @@ hippo doctor                      # 健檢
 
 ## Version
 
-目前版本 `1.0.4`，見 [Release 說明](https://github.com/hamanpaul/paulsha-hippo/releases/tag/v1.0.4)與 [CHANGELOG](CHANGELOG.md)。採 semver；repo policy 為 paulsha-conventions v1.0.20（`.project-policy.yml`）。
+目前版本 `1.0.5`，驗收中。最近一次公開發版是 `1.0.4`，見 [Release 說明](https://github.com/hamanpaul/paulsha-hippo/releases/tag/v1.0.4)與 [CHANGELOG](CHANGELOG.md)。採 semver；repo policy 為 paulsha-conventions v1.0.20（`.project-policy.yml`）。
 
 家族：[paulshaclaw](https://github.com/hamanpaul/paulshaclaw)（agent 框架）｜[paulsha-thala](https://github.com/hamanpaul/paulsha-thala)（任務調派）｜paulsha-hippo（記憶基座）｜[paulsha-conventions](https://github.com/hamanpaul/paulsha-conventions)（policy 引擎）
