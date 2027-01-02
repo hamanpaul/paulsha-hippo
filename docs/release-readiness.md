@@ -3,8 +3,8 @@
 The authoritative machine-readable gate list is
 [`reports/verify/release-readiness-matrix.json`](../reports/verify/release-readiness-matrix.json).
 綁定新的 candidate commit 與 wheel 時，先前 `passed` 的項目一律退回 `pending`
-（`readiness.bind_candidate()`），要用新的檔案重新驗收。目前綁定的是下一段的 1.0.4；
-更早各版的段落都是當時的紀錄。
+（`readiness.bind_candidate()`），要用新的檔案重新驗收。目前綁定的是已發布的 1.0.4，
+1.0.5 的 candidate 建置後才會改綁；更早各版的段落都是當時的紀錄。
 
 ## 1.0.5 release candidate readiness
 
