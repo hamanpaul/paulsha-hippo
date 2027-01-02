@@ -14,6 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Mapping
 
+from . import task_note_usage
 from .importer.pipeline import PipelineError, ingest_queue_item
 from .importer.project_resolver import normalize_remote
 from .task_memory_provider import TaskMemoryProvider, TaskMemoryProviderError
@@ -32,6 +33,10 @@ def submit(memory_root: str | Path, request: Mapping[str, Any]) -> dict[str, Any
     """
     root = Path(memory_root).expanduser()
     payload = _payload(request)
+    # 沒有帶這個欄位時，先前的紀錄保持不變。
+    note_usage = None
+    if "note_usage" in request and (note_usage := task_note_usage.validate(request["note_usage"])) is None:
+        raise TaskMemoryProviderError("invalid-request")
     TaskMemoryProvider(memory_root=root)._resolve_project(payload["remote_url"])
     queue = root / "runtime" / "queue"
     name = f"{PRODUCER}__{payload['session_id']}__{uuid.uuid4().hex}.json"
@@ -47,6 +52,14 @@ def submit(memory_root: str | Path, request: Mapping[str, Any]) -> dict[str, Any
         # 成功時 importer 已移走。失敗時由呼叫端重送，不留給沒有人處理的佇列。
         for path in (temporary, queue_path):
             path.unlink(missing_ok=True)
+    # 比已收下的舊時（例如送出端還原過備份）不取代較新的紀錄。
+    if note_usage is not None and decision["status"] in ("written", "updated", "hash-duplicate"):
+        try:
+            task_note_usage.record(
+                root, producer=PRODUCER, project=normalize_remote(payload["remote_url"]),
+                task_id=request["task_id"], closed_at=payload["ended_at"], items=note_usage)
+        except OSError as exc:
+            raise TaskMemoryProviderError("provider-error") from exc
     return {"schema_version": "1", "task_id": request["task_id"], "status": decision["status"],
             "project": decision.get("project")}
 
