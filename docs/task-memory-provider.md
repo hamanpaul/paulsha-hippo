@@ -1,6 +1,6 @@
 # Task memory provider CLI 契約
 
-`hippo task-memory provide` 與 `hippo task-memory fetch` 是供外部 task adapter 呼叫的可選 subprocess 邊界。Hippo 只處理 JSON；不匯入 Cortex、不寫 Cortex state，也不寫改既有 Hippo offered/read/applied ledger。
+`hippo task-memory provide`、`fetch` 與 `submit` 是供外部 task adapter 呼叫的可選 subprocess 邊界。Hippo 只處理 JSON；不匯入 Cortex、不寫 Cortex state，也不寫改既有 Hippo offered/read/applied ledger。
 
 ## 授權與搜尋範圍
 
@@ -40,6 +40,34 @@ stdin 是下列 wrapper。`envelope` 是原始 Cortex request；`manifest` 必�
 ```
 
 fetch 重新核對來源授權、registry project、task/project、manifest canonical hash、候選 membership 與 content version/hash，再以 note ID 從同一個 project-scoped MOC search 結果定位內容。它不接受路徑參數，也拒絕 manifest entry 含 `path` 等 locator 欄位。note 正文只寫到 stdout 的 JSON `content` 欄位，不寫 log 或 stderr。
+
+## Submit
+
+```sh
+hippo task-memory submit [--memory-root <root>] [--timeout-seconds <seconds>]
+```
+
+任務結案後，把整理好的經驗交給 Hippo。內容轉成一份 session 進入既有的 importer，由下一輪 dream 蒸餾。目前只接受 Thala。
+
+```json
+{
+  "schema_version": "1",
+  "producer": "thala",
+  "task_id": "claim-id",
+  "project": "github.com/owner/repo",
+  "closed_at": "2027-01-02T12:00:00Z",
+  "outcome": "merged",
+  "commit": "c0ffee1",
+  "goal": "這個任務要解決的問題",
+  "experience": ["審查退回的原因", "主 agent 的裁定", "有效的做法"]
+}
+```
+
+- `task_id` 最長 120 字，限英數與 `._+-`。`outcome` 為 `merged` 或 `withdrawn`。`commit` 可以是 `null`，其他欄位必填。`experience` 最多 50 則。
+- `project` 必須已在 project registry 登記，規則和 `provide` 相同，否則回 `scope-mismatch`。
+- 輸出 `status`：`written` 新收下、`updated` 取代同一個任務先前的內容、`hash-duplicate` 內容相同不重複處理、`stale-skip` 比已收下的舊。
+- 憑證與私人路徑依 importer 的規則遮蔽，但原始輸入會照既有規則保留在 `archive/queue/`。送出前請先移除不該留存的內容。
+- 失敗時不留下佇列檔，由呼叫端重送。產生標題可能呼叫外部模型，建議把逾時設為 60 秒。
 
 ## Bounds 與錯誤
 
