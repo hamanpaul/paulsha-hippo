@@ -3,8 +3,17 @@
 The authoritative machine-readable gate list is
 [`reports/verify/release-readiness-matrix.json`](../reports/verify/release-readiness-matrix.json).
 綁定新的 candidate commit 與 wheel 時，先前 `passed` 的項目一律退回 `pending`
-（`readiness.bind_candidate()`），要用新的檔案重新驗收。目前綁定的是下一段的 1.0.4；
-更早各版的段落都是當時的紀錄。
+（`readiness.bind_candidate()`），要用新的檔案重新驗收。目前綁定的是已發布的 1.0.4，
+1.0.5 的 candidate 建置後才會改綁；更早各版的段落都是當時的紀錄。
+
+## 1.0.5 release candidate readiness
+
+**目前狀態（2027-01-02）：建立候選版，16 項驗收從 `pending` 起算。** 全部通過才發布。
+建置後以 `readiness.bind_candidate()` 綁定，驗收結果在發布後另行提交，本版 tag 內仍是驗收前的敘述。
+
+本版讓外部任務系統用得到 Hippo：`hippo task-memory` 會取得別台共用的筆記（議題 244），並新增 `submit`，
+在任務結案後送入經驗（議題 246）。另修正 gitleaks 沒有有效報告時仍視為通過的問題（議題 239）、
+policy 錯誤印出 traceback 的問題（議題 237）。帳本、筆記與設定的格式不變，不需遷移。
 
 ## 1.0.4 release candidate readiness
 
