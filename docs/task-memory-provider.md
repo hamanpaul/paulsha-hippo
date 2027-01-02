@@ -63,7 +63,7 @@ hippo task-memory submit [--memory-root <root>] [--timeout-seconds <seconds>]
 }
 ```
 
-- `task_id` 最長 120 字，限英數與 `._+-`。`outcome` 為 `merged` 或 `withdrawn`。`commit` 可以是 `null`，其他欄位必填。`experience` 最多 50 則。
+- `task_id` 最長 120 字，限英數與 `._+-`。不同 repo 的同名任務分開保存。`outcome` 為 `merged` 或 `withdrawn`。`commit` 可以是 `null`，其他欄位必填。`experience` 最多 50 則。
 - `project` 必須已在 project registry 登記，規則和 `provide` 相同，否則回 `scope-mismatch`。
 - 輸出 `status`：`written` 新收下、`updated` 取代同一個任務先前的內容、`hash-duplicate` 內容相同不重複處理、`stale-skip` 比已收下的舊。
 - 憑證與私人路徑依 importer 的規則遮蔽，但原始輸入會照既有規則保留在 `archive/queue/`。送出前請先移除不該留存的內容。

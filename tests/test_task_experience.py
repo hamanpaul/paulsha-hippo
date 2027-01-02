@@ -30,8 +30,9 @@ def memory(tmp_path, monkeypatch):
     root = tmp_path / "agents" / "memory"
     registry = default_registry_path(root)
     registry.parent.mkdir(parents=True)
-    registry.write_text('schema_version: 1\nprojects:\n  - slug: "demo"\n    roots: []\n    remotes:\n'
-                        '      - "github.com/acme/demo"\n    aliases: []\n', encoding="utf-8")
+    registry.write_text("schema_version: 1\nprojects:\n" + "".join(
+        f'  - slug: "{name}"\n    roots: []\n    remotes:\n      - "github.com/acme/{name}"\n    aliases: []\n'
+        for name in ("demo", "twin")), encoding="utf-8")
     return root
 
 
@@ -44,7 +45,8 @@ def test_experience_reaches_the_inbox_once(memory):
     assert (first["status"], first["project"]) == ("written", "demo")
     (inbox,) = files(memory, "inbox")
     meta, body = frontmatter_io.read(inbox.read_text(encoding="utf-8"))
-    assert (meta["source_agent"], meta["source_session"], meta["project"]) == ("thala", "claim-1", "demo")
+    assert (meta["source_agent"], meta["project"]) == ("thala", "demo")
+    assert meta["source_session"].startswith("claim-1--")
     for text in ("修正重啟後的收取", "已合併，commit c0ffee1", "沒有處理中斷的寫入", "先寫暫存檔再改名"):
         assert text in body
     assert files(memory, "runtime", "queue") == []
@@ -116,6 +118,18 @@ def test_simultaneous_submissions_do_not_disturb_each_other(memory):
         results = list(pool.map(lambda _: task_experience.submit(memory, request())["status"], range(8)))
     assert sorted(results) == ["hash-duplicate"] * 7 + ["written"]
     assert len(files(memory, "inbox")) == 1 and files(memory, "runtime", "queue") == []
+
+
+def test_same_task_id_in_another_repo_is_kept_apart(memory):
+    other = request(project="https://github.com/acme/twin.git", experience=["另一個 repo"])
+    assert task_experience.submit(memory, request())["status"] == "written"
+    result = task_experience.submit(memory, other)
+    assert (result["status"], result["project"], result["task_id"]) == ("written", "twin", "claim-1")
+    assert len(files(memory, "inbox")) == 2
+    # 同一個 repo 的不同寫法視為同一個任務。
+    same = request(project="https://github.com/acme/demo.git")
+    task_experience.submit(memory, same)
+    assert len(files(memory, "inbox")) == 2
 
 
 def test_older_result_does_not_replace_a_newer_one(memory):

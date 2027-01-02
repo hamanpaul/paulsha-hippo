@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -14,6 +15,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from .importer.pipeline import PipelineError, ingest_queue_item
+from .importer.project_resolver import normalize_remote
 from .task_memory_provider import TaskMemoryProvider, TaskMemoryProviderError
 
 PRODUCER = "thala"
@@ -45,7 +47,7 @@ def submit(memory_root: str | Path, request: Mapping[str, Any]) -> dict[str, Any
         # 成功時 importer 已移走。失敗時由呼叫端重送，不留給沒有人處理的佇列。
         for path in (temporary, queue_path):
             path.unlink(missing_ok=True)
-    return {"schema_version": "1", "task_id": payload["session_id"], "status": decision["status"],
+    return {"schema_version": "1", "task_id": request["task_id"], "status": decision["status"],
             "project": decision.get("project")}
 
 
@@ -74,7 +76,8 @@ def _payload(request: Mapping[str, Any]) -> dict[str, Any]:
     result = OUTCOMES[request["outcome"]] + (f"，commit {commit}" if commit else "")
     return {
         "tool": PRODUCER,
-        "session_id": task_id,
+        # 任務 ID 只在送出的系統內唯一，加上 repo 才不會與別處的同名任務互相取代。
+        "session_id": f"{task_id}--{hashlib.sha256(normalize_remote(project).encode()).hexdigest()[:8]}",
         "ended_at": closed_at,
         "remote_url": project,
         "commit": commit,
