@@ -406,7 +406,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     task_memory_p = memory_subparsers.add_parser(
         "task-memory",
-        help="Cortex task-memory JSON protocol（唯讀、project scoped）",
+        help="外部任務系統的 JSON protocol：取得筆記，結案後送入經驗",
     )
     task_memory_sub = task_memory_p.add_subparsers(
         dest="task_memory_command", required=True
@@ -414,6 +414,7 @@ def _build_parser() -> argparse.ArgumentParser:
     for command, help_text in (
         ("provide", "從 stdin envelope 產生 task-memory payload，合格的公開 Cortex 任務預設使用 JEV R75"),
         ("fetch", "依原 envelope、manifest 與 note_id 取回 note"),
+        ("submit", "把已結案任務的經驗交給 importer 蒸餾"),
     ):
         task_memory_cmd = task_memory_sub.add_parser(command, help=help_text, description=help_text)
         task_memory_cmd.add_argument(
@@ -909,6 +910,10 @@ def _task_memory_protocol(args: argparse.Namespace) -> int:
                     response = provider.provide(request)
                 elif args.task_memory_command == "fetch":
                     response = provider.fetch(request)
+                elif args.task_memory_command == "submit":
+                    from .task_experience import submit
+
+                    response = submit(provider.memory_root, request)
                 else:
                     raise TaskMemoryProviderError("invalid-request")
                 encoded = serialize_protocol_json(response)
