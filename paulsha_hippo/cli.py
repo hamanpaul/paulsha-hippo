@@ -429,6 +429,10 @@ def _build_parser() -> argparse.ArgumentParser:
             help="provider 執行上限（0.05–60 秒，預設 10）",
         )
         task_memory_cmd.set_defaults(func=_task_memory_protocol)
+    usage_help = "每則筆記附給 job 幾次、agent 怎麼使用"
+    task_usage = task_memory_sub.add_parser("usage", help=usage_help, description=usage_help)
+    task_usage.add_argument("--memory-root", default=None, help="Hippo memory root；省略時採 HIPPO_MEMORY_ROOT／既有預設")
+    task_usage.set_defaults(func=_task_memory_usage)
 
     index_p = memory_subparsers.add_parser("index", help="檢索索引維護")
     index_subparsers = index_p.add_subparsers(dest="index_command", required=True)
@@ -939,6 +943,13 @@ def _task_memory_protocol(args: argparse.Namespace) -> int:
         return 18
     finally:
         logging.disable(previous_logging_disable)
+
+
+def _task_memory_usage(args: argparse.Namespace) -> int:
+    from .task_note_usage import summary
+
+    print(json.dumps(summary(args.memory_root or paths.memory_root()), ensure_ascii=False, indent=2))
+    return 0
 
 
 def _write_task_memory_stdout(stream, encoded: bytes) -> None:

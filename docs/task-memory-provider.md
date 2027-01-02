@@ -59,15 +59,25 @@ hippo task-memory submit [--memory-root <root>] [--timeout-seconds <seconds>]
   "outcome": "merged",
   "commit": "c0ffee1",
   "goal": "這個任務要解決的問題",
-  "experience": ["審查退回的原因", "主 agent 的裁定", "有效的做法"]
+  "experience": ["審查退回的原因", "主 agent 的裁定", "有效的做法"],
+  "note_usage": [{"note_id": "sl-0123456789abcdef", "job": "build-1@1", "usage": "applied"}]
 }
 ```
 
 - `task_id` 最長 120 字，限英數與 `._+-`。不同 repo 的同名任務分開保存。`outcome` 為 `merged` 或 `withdrawn`。`commit` 可以是 `null`，其他欄位必填。`experience` 最多 50 則。
+- `note_usage` 選填，列出附給每個 job 的筆記與 agent 回報的使用情形，最多 500 項。`usage` 為 `applied`、`consulted_no_change`、`not_relevant`、`stale_or_wrong`、`already_known` 或 `not_read`，沒有回報時為 `null`。同一個任務以最後收下的為準，重送相同內容不重複記錄，`stale-skip` 時不更新。
 - `project` 必須已在 project registry 登記，規則和 `provide` 相同，否則回 `scope-mismatch`。
 - 輸出 `status`：`written` 新收下、`updated` 取代同一個任務先前的內容、`hash-duplicate` 內容相同不重複處理、`stale-skip` 比已收下的舊。
 - 憑證與私人路徑依 importer 的規則遮蔽，但原始輸入會照既有規則保留在 `archive/queue/`。送出前請先移除不該留存的內容。
 - 失敗時不留下佇列檔，由呼叫端重送。產生標題可能呼叫外部模型，建議把逾時設為 60 秒。
+
+## Usage
+
+```sh
+hippo task-memory usage [--memory-root <root>]
+```
+
+以 JSON 列出每則筆記附給 job 的次數（`provided`，同一則附給一個任務的三個 job 算三次）、各種使用情形的次數與沒有回報的次數（`unreported`）。資料來自 `submit` 的 `note_usage`，存在 `runtime/ledger/task-note-usage.jsonl`。只供查詢，不影響檢索排序，也不併入 offered／read／applied 統計。
 
 ## Bounds 與錯誤
 
