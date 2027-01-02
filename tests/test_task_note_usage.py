@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import json
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -54,7 +55,7 @@ def test_resending_is_idempotent_and_a_correction_replaces(memory):
 
 
 @pytest.mark.parametrize("usage", [
-    "text", [item(A, "j", "liked")], [item("", "j", None)], [item("s" * 257, "j", None)], [item(A, "", None)], [item(A, 1, None)],
+    "text", [item(A, "j", "liked")], [item("", "j", None)], [item("s" * 257, "j", None)], [item("not a note/id", "j", None)], [item(A, "j" * 257, None)], [item(A, "", None)], [item(A, 1, None)],
     [{"note_id": A, "job": "j"}], [{**item(A, "j", None), "title": "x"}], [item(A, "j", None)] * 2,
     [item(A, str(index), None) for index in range(task_note_usage.MAX_ITEMS + 1)], [None], None,
 ])
@@ -69,6 +70,32 @@ def test_older_content_does_not_replace_newer_usage(memory):
     newer = request(closed_at="2027-01-03T12:00:00Z", experience=["新的做法"], note_usage=[item(A, "j", "applied")])
     task_experience.submit(memory, newer)
     assert task_experience.submit(memory, request(note_usage=[item(A, "j", None)]))["status"] == "stale-skip"
+    assert counts(memory, A) == {"provided": 1, "applied": 1}
+
+
+def test_concurrent_submissions_keep_one_line_and_the_newest_closure(memory):
+    def record(hour: int) -> None:
+        task_note_usage.record(memory, producer="thala", project="p", task_id="t",
+                               closed_at=f"2027-01-02T{hour:02}:00:00Z", items=[item(A, f"build@{hour}", "applied")])
+
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(record, [9] * 16))
+    assert len(lines(memory)) == 1
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(record, range(24)))
+    last = json.loads(lines(memory)[-1])
+    assert last["closed_at"] == "2027-01-02T23:00:00Z"
+    assert counts(memory, A) == {"provided": 1, "applied": 1}
+
+
+def test_a_later_closure_with_the_same_notes_still_moves_the_time(memory):
+    def record(hour: int, usage) -> None:
+        task_note_usage.record(memory, producer="thala", project="p", task_id="t",
+                               closed_at=f"2027-01-02T{hour:02}:00:00Z", items=[item(A, "j", usage)])
+
+    record(9, "applied")
+    record(12, "applied")
+    record(10, "not_read")
     assert counts(memory, A) == {"provided": 1, "applied": 1}
 
 
@@ -87,7 +114,8 @@ def test_requests_without_usage_leave_no_record(memory):
 def test_an_interrupted_line_is_ignored_and_repaired_by_resending(memory):
     task_experience.submit(memory, request(task_id="claim-2", note_usage=[item(B, "j", None)]))
     path = memory / "runtime" / "ledger" / "task-note-usage.jsonl"
-    path.write_text(path.read_text(encoding="utf-8") + '{"producer": "thala", "pro', encoding="utf-8")
+    # 斷在一個中文字的中間。
+    path.write_bytes(path.read_bytes() + '{"producer": "thala", "task_id": "工作'.encode("utf-8")[:-1])
     task_experience.submit(memory, request(note_usage=[item(A, "j", "applied")]))
     assert counts(memory, A) == {"provided": 1, "applied": 1} and counts(memory, B) == {"provided": 1, "unreported": 1}
 
